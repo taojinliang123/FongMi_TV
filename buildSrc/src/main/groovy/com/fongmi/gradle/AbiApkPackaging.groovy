@@ -48,9 +48,18 @@ class AbiApkPackaging {
     }
 
     private static void configureReleaseExport(Project project, def variant, String device, Object apkArtifact) {
-        project.tasks.register("export${device.capitalize()}ReleaseApks", Copy) { task ->
-            task.from(variant.artifacts.get(apkArtifact)) { include '*.apk' }
-            task.into(project.rootProject.layout.projectDirectory.dir('Release/apk'))
+        // 每个 device 有 arm64/arm32 两个 release 变体，导出任务按 device 只注册一次，
+        // 后续变体只追加自己的产物来源，避免同名任务重复注册
+        def name = "export${device.capitalize()}ReleaseApks"
+        if (project.tasks.names.contains(name)) {
+            project.tasks.named(name, Copy).configure { task ->
+                task.from(variant.artifacts.get(apkArtifact)) { include '*.apk' }
+            }
+        } else {
+            project.tasks.register(name, Copy) { task ->
+                task.from(variant.artifacts.get(apkArtifact)) { include '*.apk' }
+                task.into(project.rootProject.layout.projectDirectory.dir('Release/apk'))
+            }
         }
     }
 
