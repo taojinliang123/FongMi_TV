@@ -120,6 +120,9 @@ public class SeekBarView extends LinearLayout implements TimeBar.OnScrubListener
     @Override
     public void onScrubStop(TimeBar bar, long position, boolean canceled) {
         scrubbing = false;
+        // 拖动结束必须真正 seek（原实现只复位标志，进度条拖了等于没拖）
+        if (!canceled && player != null && player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) player.seekTo(position);
+        updateProgress();
     }
 
     @Override
