@@ -33,8 +33,11 @@ abstract class FetchPythonPayloadTask extends DefaultTask {
 
     @TaskAction
     void fetch() {
+        // 不用闭包遍历：Gradle 装饰后的任务类里，闭包内对私有方法的动态分发会找不到方法
         File root = outputDirectory.get().asFile
-        ARTIFACTS.each { abi, spec ->
+        for (Map.Entry<String, List<String>> artifact : ARTIFACTS.entrySet()) {
+            String abi = artifact.key
+            List<String> spec = artifact.value
             File apk = new File(root, "download/runtime-python-${abi}.apk")
             download(spec[0], apk, spec[1])
             extract(apk, abi, root)
@@ -42,7 +45,7 @@ abstract class FetchPythonPayloadTask extends DefaultTask {
         }
     }
 
-    private static void download(String url, File target, String expectedSha256) {
+    static void download(String url, File target, String expectedSha256) {
         if (target.isFile() && sha256(target) == expectedSha256) return
         target.parentFile.mkdirs()
         File temporary = new File(target.parentFile, target.name + '.tmp')
@@ -61,7 +64,7 @@ abstract class FetchPythonPayloadTask extends DefaultTask {
         Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
     }
 
-    private static void extract(File apk, String abi, File root) {
+    static void extract(File apk, String abi, File root) {
         File libs = new File(root, "libs/${abi}")
         File assets = new File(root, "${ASSET_DIRS[abi]}/chaquopy")
         new ZipFile(apk).withCloseable { zip ->
@@ -79,13 +82,13 @@ abstract class FetchPythonPayloadTask extends DefaultTask {
         }
     }
 
-    private static void verify(String abi, File root) {
+    static void verify(String abi, File root) {
         File library = new File(root, "libs/${abi}/libchaquopy_java.so")
         File buildJson = new File(root, "${ASSET_DIRS[abi]}/chaquopy/build.json")
         if (!library.isFile() || !buildJson.isFile()) throw new GradleException("Python runtime payload is incomplete for ${abi}")
     }
 
-    private static String sha256(File file) {
+    static String sha256(File file) {
         MessageDigest digest = MessageDigest.getInstance('SHA-256')
         file.withInputStream { input ->
             byte[] buffer = new byte[8192]
