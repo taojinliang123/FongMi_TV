@@ -6,8 +6,8 @@ import androidx.media3.common.C;
 import com.fongmi.android.tv.player.DecodeMode;
 
 import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.databinding.DialogDecodeModeBinding;
-import com.fongmi.android.tv.databinding.ViewDecodeModeRowBinding;
+import com.fongmi.android.tv.databinding.DialogDecoderModeBinding;
+import com.fongmi.android.tv.databinding.ViewDecoderModeRowBinding;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.google.android.material.button.MaterialButton;
@@ -16,11 +16,11 @@ import java.util.List;
 
 final class DecoderSettingPanel {
 
-    private final DialogDecodeModeBinding binding;
+    private final DialogDecoderModeBinding binding;
     private final PlayerManager player;
     private int trackType = C.TRACK_TYPE_VIDEO;
 
-    DecoderSettingPanel(DialogDecodeModeBinding binding, PlayerManager player) {
+    DecoderSettingPanel(DialogDecoderModeBinding binding, PlayerManager player) {
         this.binding = binding;
         this.player = player;
     }
@@ -66,7 +66,7 @@ final class DecoderSettingPanel {
         bindMode(binding.ffmpeg, DecodeMode.FFMPEG, modes, selected);
     }
 
-    private void bindMode(ViewDecodeModeRowBinding row, DecodeMode mode, List<DecodeMode> modes, DecodeMode selected) {
+    private void bindMode(ViewDecoderModeRowBinding row, DecodeMode mode, List<DecodeMode> modes, DecodeMode selected) {
         row.getRoot().setVisibility(modes.contains(mode) ? View.VISIBLE : View.GONE);
         row.getRoot().setSelected(mode == selected);
         row.getRoot().setContentDescription(row.title.getText() + ", " + row.summary.getText());
