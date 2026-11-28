@@ -188,7 +188,7 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
 
     private List<TrackAdapter.TrackItem> getTrack() {
         List<TrackAdapter.TrackItem> items = new ArrayList<>();
-        SubtitleSelectionSnapshot subtitleState = type == C.TRACK_TYPE_TEXT ? player.getSubtitleSelectionSnapshot() : SubtitleSelectionSnapshot.EMPTY;
+        SubtitleSelectionSnapshot subtitleState = type == C.TRACK_TYPE_TEXT ? player.getSubtitleSelectionState() : SubtitleSelectionSnapshot.EMPTY;
         int ordinal = 0;
         for (Tracks.Group trackGroup : player.getCurrentTracks().getGroups()) {
             if (trackGroup.getType() != type) continue;

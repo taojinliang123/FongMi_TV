@@ -57,8 +57,8 @@ final class DecoderSettingPanel {
     }
 
     private void showModes() {
-        List<DecodeMode> modes = player.getSupportedDecodeModes(trackType);
-        DecodeMode selected = player.getDecodeMode(trackType);
+        List<DecodeMode> modes = player.getSupportedDecoderModes(trackType);
+        DecodeMode selected = player.getDecoderMode(trackType);
         binding.unavailable.setVisibility(modes.isEmpty() ? View.VISIBLE : View.GONE);
         bindMode(binding.auto, DecodeMode.AUTO, modes, selected);
         bindMode(binding.hardware, DecodeMode.HARDWARE, modes, selected);
@@ -74,8 +74,8 @@ final class DecoderSettingPanel {
     }
 
     private void selectMode(DecodeMode mode) {
-        if (player.isReleased() || mode == player.getDecodeMode(trackType)) return;
-        player.setDecodeMode(trackType, mode);
+        if (player.isReleased() || mode == player.getDecoderMode(trackType)) return;
+        player.setDecoderMode(trackType, mode);
         showModes();
     }
 }

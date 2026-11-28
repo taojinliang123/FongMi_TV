@@ -616,7 +616,7 @@ final class SubtitleSettingPanel implements Player.Listener {
     }
 
     private SubtitleSelectionSnapshot getSubtitleSelectionSnapshot() {
-        return isPlayerAvailable() ? player.getSubtitleSelectionSnapshot() : SubtitleSelectionSnapshot.EMPTY;
+        return isPlayerAvailable() ? player.getSubtitleSelectionState() : SubtitleSelectionSnapshot.EMPTY;
     }
 
     private boolean isPlayerAvailable() {

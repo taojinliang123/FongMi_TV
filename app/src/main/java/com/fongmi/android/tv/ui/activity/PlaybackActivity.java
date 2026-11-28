@@ -807,7 +807,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         Player previous = playerView.getPlayer();
         boolean renderChanged = (playerView.getVideoSurfaceView() instanceof TextureView) != (render == OutputSetting.RENDER_TEXTURE);
         if (previous != null && previous != player && renderChanged) playerView.setPlayer(null);
-        playerView.setRender(render);
+        // 官方 PlayerView 不支持运行时切换渲染面（定制版 setRender 已摘除），渲染面类型由布局 surface_type 决定，render 设置仅作保存
         playerView.setPlayer(player);
     }
 

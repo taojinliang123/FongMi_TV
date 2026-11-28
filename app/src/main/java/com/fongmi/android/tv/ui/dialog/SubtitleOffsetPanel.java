@@ -60,17 +60,17 @@ final class SubtitleOffsetPanel {
 
     private void setOffset(long valueMs, boolean primary) {
         if (!isAvailable() || !primary && !hasSecondary()) return;
-        SubtitleDelay previous = player.getSubtitleDelay();
+        SubtitleDelay previous = player.getSubtitleOffsets();
         boolean linked = hasSecondary() && binding.linkOffsets.isChecked();
         long deltaMs = valueMs - (primary ? previous.primaryMs : previous.secondaryMs);
         SubtitleDelay next = SubtitleOffsetUtil.shift(previous, deltaMs, primary || linked, !primary || linked);
-        if (next != null) player.setSubtitleDelay(next);
+        if (next != null) player.setSubtitleOffsets(next);
         else Notify.show(R.string.subtitle_offset_limit);
         updateValues();
     }
 
     private void updateValues() {
-        SubtitleDelay offsets = isAvailable() ? player.getSubtitleDelay() : SubtitleDelay.EMPTY;
+        SubtitleDelay offsets = isAvailable() ? player.getSubtitleOffsets() : SubtitleDelay.EMPTY;
         updateValue(binding.timeOffset, offsets.primaryMs);
         updateValue(binding.secondaryOffset, offsets.secondaryMs);
     }
@@ -113,8 +113,8 @@ final class SubtitleOffsetPanel {
 
     private void reset(boolean primary, boolean secondary) {
         if (!isAvailable()) return;
-        SubtitleDelay previous = player.getSubtitleDelay();
-        player.setSubtitleDelay(new SubtitleDelay(primary ? 0 : previous.primaryMs, secondary ? 0 : previous.secondaryMs));
+        SubtitleDelay previous = player.getSubtitleOffsets();
+        player.setSubtitleOffsets(new SubtitleDelay(primary ? 0 : previous.primaryMs, secondary ? 0 : previous.secondaryMs));
         updateValues();
     }
 
@@ -127,6 +127,6 @@ final class SubtitleOffsetPanel {
     }
 
     private boolean isAvailable() {
-        return !player.isReleased() && player.supportsSubtitleDelay();
+        return !player.isReleased() && player.supportsSubtitleOffsets();
     }
 }

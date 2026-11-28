@@ -589,8 +589,8 @@ final class PlaybackButtonsPanel {
     }
 
     private void runOperationAndReload(Operation operation, boolean reloadStartupScripts, String reloadButtonId) {
-        PlayerManager manager = exoMode ? null : player();
-        operations.run(operation, manager == null ? null : () -> manager.reloadPlaybackScripts(reloadStartupScripts, reloadButtonId));
+        // 官方 Exo 引擎不执行启动脚本（仅保留数据兼容），且按钮列表由 PlaybackButtonsView 监听 Prefers 变化自动刷新，无需通知播放器重载脚本
+        operations.run(operation, null);
         updateBusy();
     }
 

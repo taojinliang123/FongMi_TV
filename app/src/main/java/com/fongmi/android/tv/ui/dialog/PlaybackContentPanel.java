@@ -257,6 +257,16 @@ final class PlaybackContentPanel implements PlaybackContentAdapter.OnClickListen
         executor.execute(() -> loadItems(token, context, keyword, message, loader));
     }
 
+    private List<PlaybackContent> buildDanmakuItems(List<DanmakuItem> comments, long timeOffsetMs) {
+        List<PlaybackContent> items = new ArrayList<>(comments.size());
+        for (DanmakuItem comment : comments) {
+            long startUs = Math.max(0, comment.time() + timeOffsetMs) * 1000;
+            items.add(new PlaybackContent(startUs, C.TIME_UNSET, comment.text(), "", true));
+        }
+        items.sort(PlaybackContent.BY_TIME);
+        return items;
+    }
+
     private void loadItems(int token, ContentContext context, String keyword, String message, Supplier<List<PlaybackContent>> loader) {
         if (token != generation) return;
         List<PlaybackContent> items = loader.get();
@@ -432,6 +442,14 @@ final class PlaybackContentPanel implements PlaybackContentAdapter.OnClickListen
 
     private boolean canRetry() {
         return false;
+    }
+
+    private void retry(PlayerManager player, TrackSelectionOverride selection) {
+        if (selection == null) return;
+        Player source = player.getPlayer();
+        if (source == null) return;
+        // 重新下发轨道选择覆盖，触发字幕轨重新加载
+        source.setTrackSelectionParameters(source.getTrackSelectionParameters().buildUpon().setOverrideForType(selection).build());
     }
 
     private void retry() {

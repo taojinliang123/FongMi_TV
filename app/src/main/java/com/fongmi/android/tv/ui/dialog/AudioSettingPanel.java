@@ -481,8 +481,9 @@ final class AudioSettingPanel implements Player.Listener {
 
     private boolean isAudioOutputReady() {
         if (eventSource == null || !isPlayerAvailable() || !SettingPanelViews.isPlaybackPrepared(eventSource)) return false;
-        if (player.getVideoSettingEventSource() instanceof ExoPlayer exo) {
-            if (exo.getAudioProcessingSupport() != ExoPlayer.AUDIO_PROCESSING_UNAVAILABLE) return true;
+        if (player.getVideoSettingEventSource() instanceof ExoPlayer) {
+            // 定制版的 getAudioProcessingSupport 查询在官方 Media3 中不存在，改以效果门面的可用性判断
+            if (player.canSetAudioSetting()) return true;
         } else if (player.getAudioSettingError() != 0) return true;
         Tracks tracks = eventSource.getCurrentTracks();
         return !tracks.isEmpty() && !tracks.isTypeSelected(C.TRACK_TYPE_AUDIO);
