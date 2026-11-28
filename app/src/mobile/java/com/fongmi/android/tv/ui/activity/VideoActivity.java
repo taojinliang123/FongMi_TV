@@ -1250,7 +1250,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         if (isLand() && !player().isPortrait()) setTransition();
         setRequestedOrientation(PlaybackOrientation.getExitFullscreenOrientation(isPort()));
         mBinding.episode.postDelayed(() -> mBinding.episode.scrollToPosition(mEpisodeAdapter.getPosition()), 100);
-        mBinding.control.heading.setVisibility(View.INVISIBLE);
+        // 竖屏也显示标题（原版退出全屏时隐藏，用户要求保留显示）
         setVideoView(false);
         mInput.resetScale();
         App.post(mR3, 2000);
