@@ -29,6 +29,8 @@ import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.SpeedSetting;
 import com.github.catvod.utils.Auth;
 
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -79,9 +81,10 @@ public final class ExoUtil {
     }
 
     /**
-     * 官方 DefaultRenderersFactory + 按解码模式过滤的 MediaCodecSelector：
+     * NextLib 的 NextRenderersFactory（继承官方 DefaultRenderersFactory）+ 按解码模式过滤的 MediaCodecSelector：
      * HARDWARE 只选硬件解码器（无可用时回退默认列表），SOFTWARE/FFMPEG 只选软件解码器（同上），
-     * AUTO 用默认选择。原定制版的 FFmpeg 扩展解码器、运动补偿、音频直通与 DV 策略开关均无官方等价物，已摘除。
+     * AUTO 用默认选择。FFmpeg 软解由 NextLib 扩展渲染器提供（扩展模式 ON，平台解码不支持时兜底）。
+     * 原定制版的运动补偿、音频直通与 DV 策略开关仍无等价物。
      */
     static DefaultRenderersFactory buildRenderersFactory(@Nullable AudioProcessor audioProcessor, DecodeMode audioMode, DecodeMode videoMode, boolean decoderPrewarmingEnabled) {
         return new ExoRenderersFactory(audioProcessor, audioMode, videoMode).experimentalSetEnableMediaCodecVideoRendererPrewarming(decoderPrewarmingEnabled);
@@ -119,7 +122,7 @@ public final class ExoUtil {
         }
     }
 
-    private static final class ExoRenderersFactory extends DefaultRenderersFactory {
+    private static final class ExoRenderersFactory extends NextRenderersFactory {
 
         @Nullable private final AudioProcessor audioProcessor;
 
@@ -127,7 +130,8 @@ public final class ExoUtil {
             super(App.get());
             this.audioProcessor = audioProcessor;
             setEnableDecoderFallback(true);
-            setExtensionRendererMode(EXTENSION_RENDERER_MODE_OFF);
+            // NextLib 的 FFmpeg 扩展渲染器以普通优先级加入：平台解码器不支持的编码自动落到 FFmpeg 软解
+            setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON);
             setMediaCodecSelector(new ModeMediaCodecSelector(audioMode, videoMode));
         }
 
