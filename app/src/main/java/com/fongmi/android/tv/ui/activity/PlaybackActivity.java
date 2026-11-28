@@ -238,6 +238,11 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
     protected abstract SeekBarView getSeekView();
 
+    /** 分辨率显示（点播页实现，TVBox 同款：控制层显示实际视频尺寸）；默认不显示 */
+    protected TextView getSizeView() {
+        return null;
+    }
+
     protected abstract DanmakuView getDanmakuView();
 
     protected abstract PlayerView getPlayerView();
@@ -1063,7 +1068,10 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
     @Override
     public void onVideoSizeChanged(@NonNull VideoSize size) {
-        if (isNativePlaybackCurrent()) onSizeChanged(size);
+        if (!isNativePlaybackCurrent()) return;
+        TextView sizeView = getSizeView();
+        if (sizeView != null) sizeView.setText(player().getSizeText());
+        onSizeChanged(size);
     }
 
     @Override

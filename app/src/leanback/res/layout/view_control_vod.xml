@@ -10,6 +10,15 @@
     android:paddingEnd="24dp"
     android:paddingBottom="16dp">
 
+    <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/size"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:singleLine="true"
+        android:textColor="@color/white_80"
+        android:textSize="14sp" />
+
     <com.fongmi.android.tv.ui.custom.SeekBarView
         android:id="@+id/seek"
         android:layout_width="match_parent"

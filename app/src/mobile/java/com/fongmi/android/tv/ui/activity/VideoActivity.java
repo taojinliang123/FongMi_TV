@@ -319,6 +319,11 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     }
 
     @Override
+    protected TextView getSizeView() {
+        return mBinding.control.size;
+    }
+
+    @Override
     protected DanmakuView getDanmakuView() {
         return mBinding.danmakuView;
     }
