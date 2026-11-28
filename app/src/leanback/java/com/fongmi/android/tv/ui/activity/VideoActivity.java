@@ -20,8 +20,10 @@ import androidx.fragment.app.FragmentActivity;
 import androidx.leanback.widget.OnChildViewHolderSelectedListener;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.C;
+import androidx.media3.common.Format;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.ui.PlayerView;
 import androidx.recyclerview.widget.RecyclerView;
@@ -1496,11 +1498,36 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private void refreshSizeText() {
-        // 分辨率显示：尺寸事件回调时机不可靠，改由播放中的每秒时钟直接从播放器现取尺寸刷新
-        Player player = player().getPlayer();
-        if (player == null) return;
-        VideoSize size = player.getVideoSize();
-        String text = size.width == 0 && size.height == 0 ? "" : size.width + " x " + size.height;
+        // 分辨率显示：尺寸事件回调时机不可靠，改由播放中的每秒时钟多路现取——
+        // 依次查界面绑定的播放器、引擎播放器、当前选中的视频轨格式（TVBox 取分辨率也是读 Format 的宽高）
+        int width = 0;
+        int height = 0;
+        Player viewPlayer = getPlayerView().getPlayer();
+        if (viewPlayer != null) {
+            VideoSize size = viewPlayer.getVideoSize();
+            width = size.width;
+            height = size.height;
+        }
+        Player enginePlayer = player().getPlayer();
+        if ((width == 0 || height == 0) && enginePlayer != null) {
+            VideoSize size = enginePlayer.getVideoSize();
+            width = size.width;
+            height = size.height;
+        }
+        if ((width == 0 || height == 0) && enginePlayer != null) {
+            for (Tracks.Group group : enginePlayer.getCurrentTracks().getGroups()) {
+                if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
+                for (int i = 0; i < group.length; i++) {
+                    if (!group.isTrackSelected(i)) continue;
+                    Format format = group.getTrackFormat(i);
+                    if (format.width > 0 && format.height > 0) {
+                        width = format.width;
+                        height = format.height;
+                    }
+                }
+            }
+        }
+        String text = width == 0 && height == 0 ? "" : width + " x " + height;
         if (!text.contentEquals(mBinding.control.size.getText())) mBinding.control.size.setText(text);
     }
 
