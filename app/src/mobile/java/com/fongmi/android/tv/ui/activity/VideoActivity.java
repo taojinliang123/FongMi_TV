@@ -822,7 +822,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         mBinding.control.title.setText(MediaItemFactory.getDisplayTitle(metadata));
         mBinding.control.title.setSelected(true);
         mBinding.control.subtitle.setText(metadata.subtitle);
-        mBinding.control.subtitle.setVisibility(TextUtils.isEmpty(metadata.subtitle) ? View.GONE : View.VISIBLE);
+        // 标题区只留片名与分辨率，集名（蓝光等）行不显示（用户要求）
+        mBinding.control.subtitle.setVisibility(View.GONE);
     }
 
     @Override
