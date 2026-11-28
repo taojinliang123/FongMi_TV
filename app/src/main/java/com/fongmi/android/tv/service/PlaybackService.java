@@ -26,7 +26,7 @@ import androidx.media3.session.SessionCommands;
 import androidx.media3.session.SessionError;
 import androidx.media3.session.SessionResult;
 import androidx.media3.session.SessionToken;
-import androidx.media3.ui.danmaku.DanmakuConfig;
+import com.fongmi.android.tv.setting.DanmakuOptions;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.BuildConfig;
@@ -795,7 +795,7 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     }
 
     @Override
-    public void onDanmakuConfigChanged(DanmakuConfig config) {
+    public void onDanmakuConfigChanged(DanmakuOptions config) {
         playerCallbacks.forEach(callback -> callback.onDanmakuConfigChanged(config));
     }
 
@@ -937,7 +937,7 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         default void onDanmakuSourceChanged(@Nullable Uri uri) {
         }
 
-        default void onDanmakuConfigChanged(DanmakuConfig config) {
+        default void onDanmakuConfigChanged(DanmakuOptions config) {
         }
 
         default void onDanmakuEnabledChanged(boolean enabled) {

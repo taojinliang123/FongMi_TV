@@ -1,7 +1,5 @@
 package com.fongmi.android.tv.setting;
 
-import androidx.media3.common.audio.AudioChannelMode;
-
 import com.fongmi.android.tv.player.effect.audio.AudioEffectBands;
 import com.fongmi.android.tv.player.effect.audio.AudioEffectPreset;
 import com.fongmi.android.tv.player.effect.audio.AudioPresetLevels;
@@ -22,15 +20,57 @@ public class AudioSetting {
     public static final int MIN_BALANCE = -100;
     public static final int MAX_BALANCE = 100;
 
+    // 声道模式（应用本地常量；数值与持久化 audio_channel_mode 对齐）
+    public static final int CHANNEL_AUTO = 0;
+    public static final int CHANNEL_STEREO = 1;
+    public static final int CHANNEL_MONO = 2;
+    public static final int CHANNEL_REVERSE = 3;
+
+    public static int clampChannelMode(int mode) {
+        return mode >= CHANNEL_AUTO && mode <= CHANNEL_REVERSE ? mode : CHANNEL_AUTO;
+    }
+
+    public static boolean isChannelModeAuto(int mode) {
+        return clampChannelMode(mode) == CHANNEL_AUTO;
+    }
+
+    public static boolean isChannelModeAvailable(int mode, int channelCount) {
+        return switch (clampChannelMode(mode)) {
+            case CHANNEL_AUTO -> true;
+            case CHANNEL_STEREO -> channelCount > 2;
+            case CHANNEL_MONO -> channelCount > 0;
+            case CHANNEL_REVERSE -> channelCount == 2;
+            default -> false;
+        };
+    }
+
+    public static boolean isChannelMixAvailable(int channelCount) {
+        return channelCount >= 2;
+    }
+
+    public static boolean canBalanceChannel(int mode) {
+        int clamped = clampChannelMode(mode);
+        return clamped == CHANNEL_AUTO || clamped == CHANNEL_STEREO;
+    }
+
+    public static int resolveChannelMode(int mode, int channelCount) {
+        int clamped = clampChannelMode(mode);
+        return isChannelModeAvailable(clamped, channelCount) ? clamped : CHANNEL_AUTO;
+    }
+
+    public static boolean isCenterGainAvailable(int channelCount) {
+        return channelCount == 6 || channelCount == 8;
+    }
+
     public static boolean isEnabled() {
         return Prefers.getBoolean("audio_enabled");
     }
 
     public static boolean hasEffect(int channelCount) {
-        int channelMode = AudioChannelMode.resolve(getChannelMode(), channelCount);
-        boolean centerGain = getCenterGain() != 0 && (channelCount == 6 || channelCount == 8);
-        boolean balance = AudioChannelMode.canBalance(channelMode) && getBalance() != 0;
-        boolean channelEffect = AudioChannelMode.isAvailable(channelMode, channelCount) && (!AudioChannelMode.isAuto(channelMode) || balance);
+        int channelMode = resolveChannelMode(getChannelMode(), channelCount);
+        boolean centerGain = getCenterGain() != 0 && isCenterGainAvailable(channelCount);
+        boolean balance = canBalanceChannel(channelMode) && getBalance() != 0;
+        boolean channelEffect = isChannelModeAvailable(channelMode, channelCount) && (!isChannelModeAuto(channelMode) || balance);
         return isEnabled() || getStability() != 0 || getDialogue() != 0 || getBoost() != 0 || getPreamp() != 0 || centerGain || isLoudnessEnabled() || channelEffect;
     }
 
@@ -140,11 +180,11 @@ public class AudioSetting {
     }
 
     public static int getChannelMode() {
-        return AudioChannelMode.clamp(Prefers.getInt("audio_channel_mode", AudioChannelMode.AUTO));
+        return clampChannelMode(Prefers.getInt("audio_channel_mode", CHANNEL_AUTO));
     }
 
     public static void putChannelMode(int mode) {
-        Prefers.put("audio_channel_mode", AudioChannelMode.clamp(mode));
+        Prefers.put("audio_channel_mode", clampChannelMode(mode));
     }
 
     public static void reset() {
@@ -163,7 +203,7 @@ public class AudioSetting {
         putLoudness(false);
         putCenterGain(0);
         putBalance(0);
-        putChannelMode(AudioChannelMode.AUTO);
+        putChannelMode(CHANNEL_AUTO);
     }
 
     private static String getCustomLevelsKey(AudioEffectBands bands) {

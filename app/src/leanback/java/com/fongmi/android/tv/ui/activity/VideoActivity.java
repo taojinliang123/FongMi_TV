@@ -20,10 +20,8 @@ import androidx.fragment.app.FragmentActivity;
 import androidx.leanback.widget.OnChildViewHolderSelectedListener;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.C;
-import androidx.media3.common.DiscMenuState;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
-import androidx.media3.ui.PlayerSeekView;
 import androidx.media3.ui.PlayerView;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewbinding.ViewBinding;
@@ -71,13 +69,12 @@ import com.fongmi.android.tv.ui.adapter.FlagAdapter;
 import com.fongmi.android.tv.ui.adapter.PartAdapter;
 import com.fongmi.android.tv.ui.adapter.QualityAdapter;
 import com.fongmi.android.tv.ui.adapter.QuickAdapter;
+import com.fongmi.android.tv.ui.custom.SeekBarView;
 import com.fongmi.android.tv.ui.custom.VodInput;
 import com.fongmi.android.tv.ui.custom.CustomMovement;
-import com.fongmi.android.tv.ui.dialog.ChapterDialog;
 import com.fongmi.android.tv.ui.dialog.ContentDialog;
 import com.fongmi.android.tv.ui.dialog.DanmakuDialog;
 import com.fongmi.android.tv.ui.dialog.DecoderSettingDialog;
-import com.fongmi.android.tv.ui.dialog.EditionDialog;
 import com.fongmi.android.tv.ui.dialog.ParseDialog;
 import com.fongmi.android.tv.ui.dialog.PlayerEngineDialog;
 import com.fongmi.android.tv.ui.dialog.SpeedSettingDialog;
@@ -93,6 +90,7 @@ import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Sniffer;
 import com.fongmi.android.tv.utils.Traffic;
 import com.fongmi.android.tv.utils.Util;
+import master.flame.danmaku.ui.widget.DanmakuView;
 import com.github.bassaer.library.MDColor;
 import com.github.catvod.utils.UriUtil;
 
@@ -294,8 +292,13 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     @Override
-    protected PlayerSeekView getSeekView() {
+    protected SeekBarView getSeekView() {
         return mBinding.control.seek;
+    }
+
+    @Override
+    protected DanmakuView getDanmakuView() {
+        return mBinding.danmakuView;
     }
 
     @Override
@@ -1135,12 +1138,12 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private void onEdition() {
-        EditionDialog.create().player(player()).show(this);
+        // 光盘版本选择已随 ISO 功能摘除，按钮由 haveEdition() 恒为 false 隐藏。
         hideControl();
     }
 
     private void onChapter() {
-        ChapterDialog.create().show(this);
+        // 光盘章节选择已随 ISO 功能摘除，按钮由 haveChapter() 恒为 false 隐藏。
         hideControl();
     }
 
@@ -1393,14 +1396,6 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     protected void onReclaim() {
         mVod.refresh();
-    }
-
-    @Override
-    public void onDiscMenuStateChanged(@NonNull DiscMenuState state) {
-        if (!isNativePlaybackCurrent()) return;
-        super.onDiscMenuStateChanged(state);
-        updateDiscMenuVisibility();
-        if (isDiscMenuTransition()) hideProgress();
     }
 
     private void updateDiscMenuVisibility() {

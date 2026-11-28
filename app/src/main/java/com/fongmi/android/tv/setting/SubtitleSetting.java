@@ -62,8 +62,9 @@ public class SubtitleSetting {
     private static final float DEFAULT_TEXT_OPACITY = 1.0f;
     private static final float DEFAULT_EDGE_OPACITY = 1.0f;
     private static final float DEFAULT_BACKGROUND_OPACITY = 1.0f;
-    private static final float DEFAULT_EDGE_WIDTH = CaptionStyleCompat.DEFAULT_EDGE_WIDTH;
-    private static final float DEFAULT_SHADOW = CaptionStyleCompat.DEFAULT_SHADOW_OFFSET;
+    // 官方 CaptionStyleCompat 没有 edgeWidth/shadowOffset 概念（原为定制渲染器参数），仅保留为设置默认值
+    private static final float DEFAULT_EDGE_WIDTH = 1.0f;
+    private static final float DEFAULT_SHADOW = 2.0f;
     private static final float SYSTEM_EDGE_WIDTH = 1.65f;
     private static final CaptionStyleCompat DEFAULT_STYLE = createCaptionStyle(DEFAULT_TEXT_COLOR, DEFAULT_BACKGROUND_COLOR, DEFAULT_EDGE_TYPE, DEFAULT_EDGE_COLOR, DEFAULT_EDGE_WIDTH, DEFAULT_SHADOW);
     private static final int DEFAULT_SECONDARY_MODE = SECONDARY_MODE_DEFAULT;
@@ -293,11 +294,12 @@ public class SubtitleSetting {
     }
 
     private static CaptionStyleCompat createCaptionStyle(int foregroundColor, int backgroundColor, int edgeType, int edgeColor, float edgeWidth, float shadowOffset) {
-        return new CaptionStyleCompat(foregroundColor, backgroundColor, Color.TRANSPARENT, edgeType, edgeColor, null, edgeWidth, shadowOffset);
+        // edgeWidth/shadowOffset 是原定制渲染器的参数，官方 CaptionStyleCompat 不支持，仅保留设置项
+        return new CaptionStyleCompat(foregroundColor, backgroundColor, Color.TRANSPARENT, edgeType, edgeColor, null);
     }
 
     private static CaptionStyleCompat withTypeface(CaptionStyleCompat style, @Nullable Typeface typeface) {
-        if (typeface != null) style = new CaptionStyleCompat(style.foregroundColor, style.backgroundColor, style.windowColor, style.edgeType, style.edgeColor, typeface, style.edgeWidth, style.shadowOffset);
+        if (typeface != null) style = new CaptionStyleCompat(style.foregroundColor, style.backgroundColor, style.windowColor, style.edgeType, style.edgeColor, typeface);
         return style;
     }
 
@@ -306,10 +308,10 @@ public class SubtitleSetting {
         subtitleView.setStyle(getStyle());
         subtitleView.setApplyEmbeddedStyles(!isStyleForced());
         subtitleView.setApplyEmbeddedFontSizes(true);
-        subtitleView.setBitmapSubtitleBrightness(getBitmapBrightness());
-        subtitleView.setBottomPaddingFraction(DEFAULT_BOTTOM_PADDING);
-        subtitleView.setTextSizeScale(getAppliedScale(), (float) DEFAULT_TEXT_SIZE_FRACTION);
-        subtitleView.setBottomPosition(getPosition() / 100.0f);
+        // 官方 SubtitleView 无位图字幕亮度与绝对定位 API：亮度设置失效；
+        // 位置（-100~100）近似映射为底部留白比例（默认 0.04，+100 时约 0.54，-100 时为 0）
+        subtitleView.setBottomPaddingFraction(Math.clamp(DEFAULT_BOTTOM_PADDING + getPosition() / 200.0f, 0.0f, 0.9f));
+        subtitleView.setFractionalTextSize((float) (DEFAULT_TEXT_SIZE_FRACTION * getAppliedScale()));
     }
 
     public static void resetAdjust() {

@@ -2,7 +2,7 @@ package com.fongmi.android.tv.utils;
 
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
-import androidx.media3.common.text.SubtitleOffsets;
+import com.fongmi.android.tv.player.subtitle.SubtitleDelay;
 
 public final class SubtitleOffsetUtil {
 
@@ -12,10 +12,10 @@ public final class SubtitleOffsetUtil {
     }
 
     @Nullable
-    public static SubtitleOffsets shift(SubtitleOffsets previous, long deltaMs, boolean primary, boolean secondary) {
+    public static SubtitleDelay shift(SubtitleDelay previous, long deltaMs, boolean primary, boolean secondary) {
         long main = primary ? shift(previous.primaryMs, deltaMs) : previous.primaryMs;
         long sub = secondary ? shift(previous.secondaryMs, deltaMs) : previous.secondaryMs;
-        return main == C.TIME_UNSET || sub == C.TIME_UNSET ? null : new SubtitleOffsets(main, sub);
+        return main == C.TIME_UNSET || sub == C.TIME_UNSET ? null : new SubtitleDelay(main, sub);
     }
 
     public static long shift(long previousMs, long deltaMs) {

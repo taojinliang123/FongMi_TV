@@ -8,9 +8,7 @@ import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
-import androidx.media3.common.util.LocalClearKeyLicense;
 import androidx.media3.common.util.Util;
-import androidx.media3.datasource.IsoUri;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.BuildConfig;
@@ -19,7 +17,6 @@ import com.fongmi.android.tv.bean.EpgData;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.player.track.LangUtil;
 import com.fongmi.android.tv.player.track.TrackUtil;
-import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.utils.ImgUtil;
 
 import java.nio.charset.StandardCharsets;
@@ -58,15 +55,13 @@ public final class MediaItemFactory {
     }
 
     public static MediaItem from(PlaySpec spec) {
-        Uri uri = spec.getUri();
-        if (spec.getIsoEditionIndex() != C.INDEX_UNSET) uri = IsoUri.withEditionIndex(uri, spec.getIsoEditionIndex());
-        return new MediaItem.Builder().setUri(uri)
+        // ISO 版本选择与 Exo 去广告标记均依赖已移除的定制库，已摘除
+        return new MediaItem.Builder().setUri(spec.getUri())
                 .setTag(spec.getAuth())
                 .setSubtitleConfigurations(buildSubtitleConfigs(spec.getSubs()))
                 .setDrmConfiguration(buildDrmConfig(spec.getDrm()))
                 .setRequestMetadata(buildRequestMetadata(spec))
                 .setMediaMetadata(spec.getMetadata())
-                .setAdblock(Setting.isAdblock())
                 .setMimeType(spec.getFormat())
                 .setImageDurationMs(15000)
                 .setMediaId(spec.getKey()).build();
@@ -116,7 +111,7 @@ public final class MediaItemFactory {
 
     private static MediaItem.DrmConfiguration buildDrmConfig(Drm drm) {
         if (drm == null) return null;
-        UUID scheme = LocalClearKeyLicense.parse(drm.getKey()).isEmpty() ? drm.getUUID() : C.CLEARKEY_UUID;
+        UUID scheme = ClearKeyUtil.isInlineClearKey(drm.getKey()) ? C.CLEARKEY_UUID : drm.getUUID();
         return new MediaItem.DrmConfiguration.Builder(scheme).setMultiSession(!C.CLEARKEY_UUID.equals(scheme)).setForceDefaultLicenseUri(drm.isForceKey()).setLicenseRequestHeaders(drm.getHeader()).setLicenseUri(drm.getKey()).build();
     }
 

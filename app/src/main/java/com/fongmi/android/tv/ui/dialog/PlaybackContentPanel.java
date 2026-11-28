@@ -13,14 +13,9 @@ import androidx.core.view.OneShotPreDrawListener;
 import androidx.core.view.ViewCompat;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.C;
-import androidx.media3.common.Format;
 import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
 import androidx.media3.common.TrackSelectionOverride;
-import androidx.media3.common.text.SubtitleContent;
-import androidx.media3.common.text.SubtitleOffsets;
-import androidx.media3.common.text.SubtitleSelectionState;
-import androidx.media3.ui.danmaku.Danmaku;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -28,7 +23,10 @@ import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.PlaybackContent;
 import com.fongmi.android.tv.databinding.DialogPlaybackContentBinding;
+import com.fongmi.android.tv.player.DanmakuItem;
 import com.fongmi.android.tv.player.PlayerManager;
+import com.fongmi.android.tv.player.subtitle.SubtitleDelay;
+import com.fongmi.android.tv.player.subtitle.SubtitleSelectionSnapshot;
 import com.fongmi.android.tv.ui.activity.PlaybackActivity;
 import com.fongmi.android.tv.ui.adapter.PlaybackContentAdapter;
 import com.fongmi.android.tv.ui.custom.CustomTextListener;
@@ -60,9 +58,7 @@ final class PlaybackContentPanel implements PlaybackContentAdapter.OnClickListen
     private final Runnable search;
     private final ViewTreeObserver.OnGlobalFocusChangeListener focusListener;
     private final Executor executor;
-    private SubtitleContent primary = SubtitleContent.LOADING;
-    private SubtitleContent secondary = SubtitleContent.LOADING;
-    private List<Danmaku> danmaku = List.of();
+    private List<DanmakuItem> danmaku = List.of();
     private long danmakuOffsetMs;
     private boolean running;
     private boolean updating;
@@ -186,8 +182,6 @@ final class PlaybackContentPanel implements PlaybackContentAdapter.OnClickListen
         generation++;
         cancelFocusList();
         locateCurrent = false;
-        PlayerManager player = player();
-        if (player != null) player.setSubtitleContentEnabled(false);
         App.removeCallbacks(runnable, search);
         saveScroll();
     }
@@ -236,41 +230,30 @@ final class PlaybackContentPanel implements PlaybackContentAdapter.OnClickListen
         if (player == null) return;
         boolean isSubtitle = state.tab == PlaybackContentDialog.SUBTITLE;
         SubtitleSelections selections = isSubtitle ? getSelectedSelections(player) : SubtitleSelections.EMPTY;
-        player.setSubtitleContentEnabled(running && isSubtitle);
         int empty = R.string.content_empty;
         String status = "";
         if (isSubtitle) {
-            SubtitleContent first = selections.primary() == null ? SubtitleContent.UNSUPPORTED : player.getSubtitleContent(selections.primary());
-            SubtitleContent second = selections.secondary() == null ? SubtitleContent.UNSUPPORTED : player.getSubtitleContent(selections.secondary());
-            if (first.state != SubtitleContent.State.LOADING && second.state != SubtitleContent.State.LOADING) retrying = false;
-            empty = getEmptyMessage(first.state);
-            if (!player.supportsSubtitleTranscript()) empty = R.string.content_subtitle_unsupported;
-            else if (selections.primary() == null) empty = R.string.content_subtitle_unselected;
-            status = getStatus(first, second, selections);
-            binding.status.setText(status);
-            binding.status.setVisibility(status.isEmpty() || first.entries.isEmpty() && second.entries.isEmpty() ? View.GONE : View.VISIBLE);
-            if (!force && primary == first && secondary == second && isCurrent(requestedContext)) return;
-            primary = first;
-            secondary = second;
+            // 字幕台词（逐句文本）依赖原定制版字幕内容管线，已摘除：字幕页签固定提示不支持。
+            empty = R.string.content_subtitle_unsupported;
+            binding.status.setText("");
+            binding.status.setVisibility(View.GONE);
         } else {
             binding.status.setVisibility(View.GONE);
-            List<Danmaku> source = activity.getDanmakuItems();
+            List<DanmakuItem> source = activity.getDanmakuItems();
             long timeOffset = player.getDanmakuConfig().timeOffsetMs;
             if (!force && danmaku == source && danmakuOffsetMs == timeOffset && isCurrent(requestedContext)) return;
             danmaku = source;
             danmakuOffsetMs = timeOffset;
         }
         String keyword = state.keyword[state.tab];
-        SubtitleContent first = primary;
-        SubtitleContent second = secondary;
-        List<Danmaku> comments = danmaku;
+        List<DanmakuItem> comments = danmaku;
         long timeOffset = danmakuOffsetMs;
         String message = status.isEmpty() ? ResUtil.getString(empty) : status;
         Player source = player.getPlayer();
         ContentContext context = new ContentContext(source, player.getKey() + "\n" + player.getUrl(), state.tab, selections, timeOffset, player.getSubtitleOffsets(), source == null ? null : source.getCurrentTimeline());
         requestedContext = context;
         int token = ++generation;
-        Supplier<List<PlaybackContent>> loader = isSubtitle ? () -> buildSubtitleItems(first, second) : () -> buildDanmakuItems(comments, timeOffset);
+        Supplier<List<PlaybackContent>> loader = isSubtitle ? List::of : () -> buildDanmakuItems(comments, timeOffset);
         executor.execute(() -> loadItems(token, context, keyword, message, loader));
     }
 
@@ -337,38 +320,6 @@ final class PlaybackContentPanel implements PlaybackContentAdapter.OnClickListen
         }
     }
 
-    private List<PlaybackContent> buildSubtitleItems(SubtitleContent first, SubtitleContent second) {
-        List<PlaybackContent> items = PlaybackContent.merge(subtitles(first.entries, false), subtitles(second.entries, true));
-        return new ArrayList<>(new LinkedHashSet<>(items));
-    }
-
-    private List<PlaybackContent> buildDanmakuItems(List<Danmaku> comments, long timeOffset) {
-        List<PlaybackContent> items = new ArrayList<>(comments.size());
-        for (Danmaku item : comments) items.add(new PlaybackContent(item.timeMs * 1000, C.TIME_UNSET, item.text, "", true).offset(timeOffset));
-        return PlaybackContent.collapseDanmaku(items);
-    }
-
-    private List<PlaybackContent> subtitles(List<SubtitleContent.Entry> entries, boolean secondary) {
-        List<PlaybackContent> items = new ArrayList<>(entries.size());
-        for (SubtitleContent.Entry entry : entries) {
-            String text = entry.image ? ResUtil.getString(R.string.content_image_subtitle) : entry.text;
-            items.add(new PlaybackContent(entry.startTimeUs, entry.endTimeUs, secondary ? "" : text, secondary ? text : "", false));
-        }
-        items.sort(PlaybackContent.BY_TIME);
-        return items;
-    }
-
-    private int getEmptyMessage(SubtitleContent.State state) {
-        return switch (state) {
-            case LOADING -> R.string.content_subtitle_loading;
-            case ERROR -> R.string.content_subtitle_error;
-            case UNSUPPORTED -> R.string.content_subtitle_unsupported;
-            case PARTIAL -> R.string.content_subtitle_partial;
-            case TRUNCATED -> R.string.content_subtitle_truncated;
-            default -> R.string.content_empty;
-        };
-    }
-
     private boolean isCurrent(ContentContext context) {
         PlayerManager player = player();
         if (context == null || player == null || context.source() != player.getPlayer() || context.tab() != state.tab || !context.media().equals(player.getKey() + "\n" + player.getUrl())) return false;
@@ -380,20 +331,12 @@ final class PlaybackContentPanel implements PlaybackContentAdapter.OnClickListen
 
         private static final SubtitleSelections EMPTY = new SubtitleSelections(null, null);
 
-        private static SubtitleSelections from(SubtitleSelectionState state) {
+        private static SubtitleSelections from(SubtitleSelectionSnapshot state) {
             return new SubtitleSelections(state.primarySelection, state.activeSecondarySelection);
         }
     }
 
-    private record ContentContext(Player source, String media, int tab, SubtitleSelections selections, long offset, SubtitleOffsets offsets, Timeline timeline) {
-    }
-
-    private String getStatus(SubtitleContent first, SubtitleContent second, SubtitleSelections selections) {
-        if (selections.primary() == null) return "";
-        if (selections.secondary() == null || first.state == second.state) return first.state == SubtitleContent.State.COMPLETE ? "" : ResUtil.getString(getEmptyMessage(first.state));
-        String main = first.state == SubtitleContent.State.COMPLETE ? "" : ResUtil.getString(R.string.subtitle_primary_role) + "：" + ResUtil.getString(getEmptyMessage(first.state));
-        String sub = second.state == SubtitleContent.State.COMPLETE ? "" : ResUtil.getString(R.string.subtitle_secondary_role) + "：" + ResUtil.getString(getEmptyMessage(second.state));
-        return main.isEmpty() ? sub : sub.isEmpty() ? main : main + "\n" + sub;
+    private record ContentContext(Player source, String media, int tab, SubtitleSelections selections, long offset, SubtitleDelay offsets, Timeline timeline) {
     }
 
     private SubtitleSelections getSelectedSelections(PlayerManager player) {
@@ -488,10 +431,7 @@ final class PlaybackContentPanel implements PlaybackContentAdapter.OnClickListen
     }
 
     private boolean canRetry() {
-        PlayerManager player = player();
-        if (state.tab != PlaybackContentDialog.SUBTITLE || player == null || !isCurrent(renderedContext)) return false;
-        SubtitleSelections selections = renderedContext.selections();
-        return canRetry(player, selections.primary()) || canRetry(player, selections.secondary());
+        return false;
     }
 
     private void retry() {
@@ -507,18 +447,4 @@ final class PlaybackContentPanel implements PlaybackContentAdapter.OnClickListen
         refresh(true);
     }
 
-    private static boolean canRetry(PlayerManager player, @Nullable TrackSelectionOverride selection) {
-        Format format = getFormat(selection);
-        return format != null && player.canRetrySubtitleContent(format);
-    }
-
-    private static void retry(PlayerManager player, @Nullable TrackSelectionOverride selection) {
-        Format format = getFormat(selection);
-        if (format != null && player.canRetrySubtitleContent(format)) player.retrySubtitleContent(format);
-    }
-
-    @Nullable
-    private static Format getFormat(@Nullable TrackSelectionOverride selection) {
-        return selection == null || selection.trackIndices.size() != 1 ? null : selection.mediaTrackGroup.getFormat(selection.trackIndices.get(0));
-    }
 }

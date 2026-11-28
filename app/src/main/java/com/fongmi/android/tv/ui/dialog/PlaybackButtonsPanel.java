@@ -32,8 +32,7 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.DialogMpvScriptButtonBinding;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.player.exo.ExoCommand;
-import com.fongmi.android.tv.player.mpv.MpvScriptSession;
-import com.fongmi.android.tv.player.mpv.MpvScripts;
+import com.fongmi.android.tv.player.PlaybackScripts;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.ui.activity.PlaybackActivity;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
@@ -58,8 +57,8 @@ final class PlaybackButtonsPanel {
     private SpaceItemDecoration itemDecoration;
     private ItemAdapter adapter;
     private Operations operations;
-    private List<MpvScripts.Item> items = List.of();
-    private MpvScripts.Item selected;
+    private List<PlaybackScripts.Item> items = List.of();
+    private PlaybackScripts.Item selected;
     private boolean automatic;
     private boolean exoMode;
     private String replaceId;
@@ -98,7 +97,7 @@ final class PlaybackButtonsPanel {
         if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) return;
         boolean mode = automatic;
         String target = replaceId;
-        runOperationAndReloadMpv(() -> MpvScripts.importFrom(result.getData().getData(), mode, target).id, mode, mode ? null : target);
+        runOperationAndReload(() -> PlaybackScripts.importFrom(result.getData().getData(), mode, target).id, mode, mode ? null : target);
     }
 
     void bind(DialogMpvScriptButtonBinding binding, Bundle savedInstanceState) {
@@ -124,8 +123,8 @@ final class PlaybackButtonsPanel {
         binding.items.setItemAnimator(null);
         itemDecoration = null;
         itemSpacing = -1;
-        binding.title.setFilters(new InputFilter[]{new InputFilter.LengthFilter(MpvScripts.MAX_TITLE_LENGTH)});
-        binding.command.setFilters(new InputFilter[]{new InputFilter.LengthFilter(MpvScripts.MAX_COMMAND_LENGTH)});
+        binding.title.setFilters(new InputFilter[]{new InputFilter.LengthFilter(PlaybackScripts.MAX_TITLE_LENGTH)});
+        binding.command.setFilters(new InputFilter[]{new InputFilter.LengthFilter(PlaybackScripts.MAX_COMMAND_LENGTH)});
     }
 
     private void bindEvents() {
@@ -145,7 +144,7 @@ final class PlaybackButtonsPanel {
         editPosition = state.getInt("editPosition");
         String id = state.getString("selected");
         selected = null;
-        for (MpvScripts.Item item : readItems(automatic)) if (item.id.equals(id)) selected = item;
+        for (PlaybackScripts.Item item : readItems(automatic)) if (item.id.equals(id)) selected = item;
         if (selected != null && savedInstanceState == null) {
             automatic = selected.automatic;
             page = EDIT;
@@ -163,7 +162,7 @@ final class PlaybackButtonsPanel {
             Notify.show(Notify.getError(exoMode ? R.string.exo_command_error : R.string.mpv_script_error, result.error));
         } else {
             page = LIST;
-            if (result.id != null) for (MpvScripts.Item item : readStoredItems()) if (item.id.equals(result.id)) selected = item;
+            if (result.id != null) for (PlaybackScripts.Item item : readStoredItems()) if (item.id.equals(result.id)) selected = item;
             if (result.applyError != null) Notify.show(Notify.getError(exoMode ? R.string.exo_command_error : R.string.mpv_script_error, result.applyError));
         }
         render(true);
@@ -202,9 +201,9 @@ final class PlaybackButtonsPanel {
 
     private void renameSelected() {
         String title = binding.title.getText().toString();
-        MpvScripts.Item item = selected;
+        PlaybackScripts.Item item = selected;
         runOperation(() -> {
-            MpvScripts.rename(item.id, title);
+            PlaybackScripts.rename(item.id, title);
             return item.id;
         });
     }
@@ -216,12 +215,12 @@ final class PlaybackButtonsPanel {
             Notify.show(R.string.exo_command_unsupported);
             return;
         }
-        MpvScripts.Item item = selected;
+        PlaybackScripts.Item item = selected;
         if (item == null) {
-            runOperation(() -> MpvScripts.addCommand(title, command).id);
+            runOperation(() -> PlaybackScripts.addCommand(title, command).id);
         } else {
-            runOperationAndReloadMpv(() -> {
-                MpvScripts.updateCommand(item.id, title, command);
+            runOperationAndReload(() -> {
+                PlaybackScripts.updateCommand(item.id, title, command);
                 return item.id;
             }, false, null);
         }
@@ -270,13 +269,13 @@ final class PlaybackButtonsPanel {
         return owner.getActivity() instanceof PlaybackActivity activity ? activity.getPlaybackPlayer() : null;
     }
 
-    private List<MpvScripts.Item> readItems(boolean automatic) {
+    private List<PlaybackScripts.Item> readItems(boolean automatic) {
         return readStoredItems().stream().filter(item -> item.automatic == automatic && (!exoMode || item.isCommand() && ExoCommand.isSupported(item.command))).toList();
     }
 
-    private List<MpvScripts.Item> readStoredItems() {
+    private List<PlaybackScripts.Item> readStoredItems() {
         try {
-            return MpvScripts.read();
+            return PlaybackScripts.read();
         } catch (JSONException e) {
             Notify.show(Notify.getError(exoMode ? R.string.exo_command_error : R.string.mpv_script_error, e));
             return List.of();
@@ -374,18 +373,16 @@ final class PlaybackButtonsPanel {
         items = readItems(automatic);
         PlayerManager player = player();
         for (int i = 0; i < items.size(); i++) {
-            MpvScripts.Item item = items.get(i);
+            PlaybackScripts.Item item = items.get(i);
             if (selected != null && item.id.equals(selected.id)) listPosition = i;
             rows.add(createItemRow(item, player));
         }
     }
 
-    private Row createItemRow(MpvScripts.Item item, PlayerManager player) {
+    private Row createItemRow(PlaybackScripts.Item item, PlayerManager player) {
         String suffix = getString(item.enabled ? R.string.mpv_script_enabled : R.string.mpv_script_disabled);
         if (!automatic && item.hidden) suffix += " · " + getString(R.string.mpv_script_hidden);
         if (!exoMode && item.isCommand()) suffix += " · " + getString(R.string.mpv_script_command);
-        MpvScriptSession.Status status = automatic && player != null ? player.getMpvScriptStatus(item.id) : null;
-        if (status != null && status.state() == MpvScriptSession.State.ERROR) suffix += " · " + getString(R.string.mpv_script_failed);
         return new Row(item.title, suffix);
     }
 
@@ -408,7 +405,7 @@ final class PlaybackButtonsPanel {
         rows.add(new Row(getString(R.string.mpv_script_command), getString(R.string.mpv_script_command_detail)));
         try {
             PlayerManager player = player();
-            scriptActions = player == null ? List.of() : player.getMpvScriptBindings();
+            scriptActions = List.of();
             for (String action : scriptActions) rows.add(new Row(action, getString(R.string.mpv_script_action)));
         } catch (JSONException e) {
             Notify.show(Notify.getError(R.string.mpv_script_error, e));
@@ -434,8 +431,8 @@ final class PlaybackButtonsPanel {
         if (neighboringButton(false) != null) actions.add(R.string.mpv_script_move_later);
     }
 
-    private MpvScripts.Item neighboringButton(boolean moveEarlier) {
-        List<MpvScripts.Item> buttons = readItems(false);
+    private PlaybackScripts.Item neighboringButton(boolean moveEarlier) {
+        List<PlaybackScripts.Item> buttons = readItems(false);
         for (int i = 0; i < buttons.size(); i++) {
             if (!buttons.get(i).id.equals(selected.id)) continue;
             int neighborIndex = i + (moveEarlier ? -1 : 1);
@@ -446,23 +443,7 @@ final class PlaybackButtonsPanel {
 
     private void renderStatus() {
         if (page != STATUS) return;
-        PlayerManager player = player();
-        MpvScriptSession.Status status = selected == null || player == null ? null : player.getMpvScriptStatus(selected.id);
-        String state = getString(getStatusText(status));
-        String error = status == null ? "" : status.error();
-        binding.status.setText(error.isEmpty() ? state : state + "\n\n" + error);
-    }
-
-    private int getStatusText(MpvScriptSession.Status status) {
-        if (status == null) return R.string.mpv_script_no_status;
-        return switch (status.state()) {
-            case RUNNING -> R.string.mpv_script_running;
-            case DONE -> R.string.mpv_script_done;
-            case ERROR -> R.string.mpv_script_failed;
-            case TIMEOUT -> R.string.mpv_script_timeout;
-            case LOADING -> R.string.mpv_script_loading;
-            case LOADED -> R.string.mpv_script_loaded;
-        };
+        binding.status.setText(R.string.mpv_script_no_status);
     }
 
     private void editCommand(String title, String command) {
@@ -489,7 +470,7 @@ final class PlaybackButtonsPanel {
     }
 
     private void selectAction(int actionResId) {
-        MpvScripts.Item item = selected;
+        PlaybackScripts.Item item = selected;
         if (actionResId == R.string.mpv_script_edit_command) {
             editCommand(item.title, item.command);
         } else if (actionResId == R.string.mpv_script_rename) {
@@ -499,8 +480,8 @@ final class PlaybackButtonsPanel {
         } else if (actionResId == R.string.mpv_script_replace) {
             pick(item.id);
         } else if (actionResId == R.string.mpv_script_delete) {
-            runOperationAndReloadMpv(() -> {
-                MpvScripts.delete(item.id);
+            runOperationAndReload(() -> {
+                PlaybackScripts.delete(item.id);
                 return null;
             }, item.automatic, null);
         } else if (actionResId == R.string.mpv_script_status) {
@@ -508,18 +489,18 @@ final class PlaybackButtonsPanel {
             render(true);
         } else if (actionResId == R.string.mpv_script_hide || actionResId == R.string.mpv_script_show) {
             runOperation(() -> {
-                MpvScripts.setHidden(item.id, !item.hidden);
+                PlaybackScripts.setHidden(item.id, !item.hidden);
                 return item.id;
             });
         } else if (actionResId == R.string.mpv_script_move_earlier || actionResId == R.string.mpv_script_move_later) {
-            MpvScripts.Item neighbor = neighboringButton(actionResId == R.string.mpv_script_move_earlier);
+            PlaybackScripts.Item neighbor = neighboringButton(actionResId == R.string.mpv_script_move_earlier);
             if (neighbor != null) runOperation(() -> {
-                MpvScripts.move(item.id, neighbor.id);
+                PlaybackScripts.move(item.id, neighbor.id);
                 return item.id;
             });
         } else if (actionResId == R.string.mpv_script_enable || actionResId == R.string.mpv_script_disable) {
-            runOperationAndReloadMpv(() -> {
-                MpvScripts.setEnabled(item.id, !item.enabled);
+            runOperationAndReload(() -> {
+                PlaybackScripts.setEnabled(item.id, !item.enabled);
                 return item.id;
             }, item.automatic, null);
         }
@@ -607,9 +588,9 @@ final class PlaybackButtonsPanel {
         updateBusy();
     }
 
-    private void runOperationAndReloadMpv(Operation operation, boolean reloadStartupScripts, String reloadButtonId) {
+    private void runOperationAndReload(Operation operation, boolean reloadStartupScripts, String reloadButtonId) {
         PlayerManager manager = exoMode ? null : player();
-        operations.run(operation, manager == null ? null : () -> manager.reloadMpvScripts(reloadStartupScripts, reloadButtonId));
+        operations.run(operation, manager == null ? null : () -> manager.reloadPlaybackScripts(reloadStartupScripts, reloadButtonId));
         updateBusy();
     }
 

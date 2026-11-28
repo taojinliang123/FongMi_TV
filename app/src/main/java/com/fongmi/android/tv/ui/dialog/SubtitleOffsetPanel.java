@@ -5,7 +5,7 @@ import android.view.View;
 import androidx.appcompat.app.AlertDialog;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.Player;
-import androidx.media3.common.text.SubtitleOffsets;
+import com.fongmi.android.tv.player.subtitle.SubtitleDelay;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.ViewSettingSliderBinding;
@@ -60,17 +60,17 @@ final class SubtitleOffsetPanel {
 
     private void setOffset(long valueMs, boolean primary) {
         if (!isAvailable() || !primary && !hasSecondary()) return;
-        SubtitleOffsets previous = player.getSubtitleOffsets();
+        SubtitleDelay previous = player.getSubtitleDelay();
         boolean linked = hasSecondary() && binding.linkOffsets.isChecked();
         long deltaMs = valueMs - (primary ? previous.primaryMs : previous.secondaryMs);
-        SubtitleOffsets next = SubtitleOffsetUtil.shift(previous, deltaMs, primary || linked, !primary || linked);
-        if (next != null) player.setSubtitleOffsets(next);
+        SubtitleDelay next = SubtitleOffsetUtil.shift(previous, deltaMs, primary || linked, !primary || linked);
+        if (next != null) player.setSubtitleDelay(next);
         else Notify.show(R.string.subtitle_offset_limit);
         updateValues();
     }
 
     private void updateValues() {
-        SubtitleOffsets offsets = isAvailable() ? player.getSubtitleOffsets() : SubtitleOffsets.ZERO;
+        SubtitleDelay offsets = isAvailable() ? player.getSubtitleDelay() : SubtitleDelay.EMPTY;
         updateValue(binding.timeOffset, offsets.primaryMs);
         updateValue(binding.secondaryOffset, offsets.secondaryMs);
     }
@@ -113,8 +113,8 @@ final class SubtitleOffsetPanel {
 
     private void reset(boolean primary, boolean secondary) {
         if (!isAvailable()) return;
-        SubtitleOffsets previous = player.getSubtitleOffsets();
-        player.setSubtitleOffsets(new SubtitleOffsets(primary ? 0 : previous.primaryMs, secondary ? 0 : previous.secondaryMs));
+        SubtitleDelay previous = player.getSubtitleDelay();
+        player.setSubtitleDelay(new SubtitleDelay(primary ? 0 : previous.primaryMs, secondary ? 0 : previous.secondaryMs));
         updateValues();
     }
 
@@ -127,6 +127,6 @@ final class SubtitleOffsetPanel {
     }
 
     private boolean isAvailable() {
-        return !player.isReleased() && player.supportsSubtitleOffsets();
+        return !player.isReleased() && player.supportsSubtitleDelay();
     }
 }

@@ -16,7 +16,7 @@ import androidx.lifecycle.Observer;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.player.exo.ExoCommand;
-import com.fongmi.android.tv.player.mpv.MpvScripts;
+import com.fongmi.android.tv.player.PlaybackScripts;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.ui.activity.PlaybackActivity;
 import com.fongmi.android.tv.ui.dialog.PlaybackButtonsDialog;
@@ -66,7 +66,7 @@ public final class PlaybackButtonsView extends LinearLayout implements SharedPre
 
     @Override
     public void onSharedPreferenceChanged(SharedPreferences preferences, String key) {
-        if (MpvScripts.PREFERENCE_KEY.equals(key)) refresh();
+        if (PlaybackScripts.PREFERENCE_KEY.equals(key)) refresh();
     }
 
     private void refresh() {
@@ -86,7 +86,7 @@ public final class PlaybackButtonsView extends LinearLayout implements SharedPre
 
     private void addScriptButtons(TextView manage, boolean exo) {
         try {
-            for (MpvScripts.Item button : MpvScripts.read()) {
+            for (PlaybackScripts.Item button : PlaybackScripts.read()) {
                 if (button.automatic || button.hidden || (exo && (!button.isCommand() || !ExoCommand.isSupported(button.command)))) continue;
                 addScriptButton(button);
             }
@@ -95,7 +95,7 @@ public final class PlaybackButtonsView extends LinearLayout implements SharedPre
         }
     }
 
-    private void addScriptButton(MpvScripts.Item button) {
+    private void addScriptButton(PlaybackScripts.Item button) {
         TextView view = addButton(button.title);
         view.setAlpha(button.enabled ? 1f : 0.5f);
         if (!button.enabled) view.setContentDescription(button.title + " · " + getContext().getString(R.string.mpv_script_disabled));
@@ -134,7 +134,7 @@ public final class PlaybackButtonsView extends LinearLayout implements SharedPre
 
     private void updateVisibility(PlayerManager manager) {
         int engine = manager == null ? -1 : manager.getEngine();
-        boolean visible = engine == PlayerSetting.ENGINE_MPV || engine == PlayerSetting.ENGINE_EXO;
+        boolean visible = engine == PlayerSetting.ENGINE_EXO;
         boolean restoreFocus = !visible && hasFocus();
         if (activeEngine != engine) {
             activeEngine = engine;
@@ -153,16 +153,14 @@ public final class PlaybackButtonsView extends LinearLayout implements SharedPre
         if (activity != null) PlaybackButtonsDialog.show(activity, id);
     }
 
-    private void run(MpvScripts.Item item) {
+    private void run(PlaybackScripts.Item item) {
         FragmentActivity activity = activity();
         PlayerManager manager = activity instanceof PlaybackActivity playback ? playback.getPlaybackPlayer() : null;
         if (manager == null) {
-            Notify.show(activeEngine == PlayerSetting.ENGINE_MPV ? R.string.mpv_script_unavailable : R.string.exo_command_unavailable);
+            Notify.show(R.string.exo_command_unavailable);
             return;
         }
-        if (manager.getEngine() == PlayerSetting.ENGINE_MPV) {
-            if (!manager.runMpvScript(item)) Notify.show(R.string.mpv_script_unavailable);
-        } else if (manager.getEngine() == PlayerSetting.ENGINE_EXO) {
+        if (manager.getEngine() == PlayerSetting.ENGINE_EXO) {
             ExoCommand.Result result = manager.runExoCommand(item, ((PlaybackActivity) activity).getPlaybackPlayerView());
             if (result == ExoCommand.Result.UNAVAILABLE) Notify.show(R.string.exo_command_unavailable);
             else if (result == ExoCommand.Result.UNSUPPORTED) Notify.show(R.string.exo_command_unsupported);

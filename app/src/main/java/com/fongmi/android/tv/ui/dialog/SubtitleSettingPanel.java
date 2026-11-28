@@ -13,7 +13,7 @@ import androidx.media3.common.MimeTypes;
 import androidx.media3.common.Player;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
-import androidx.media3.common.text.SubtitleSelectionState;
+import com.fongmi.android.tv.player.subtitle.SubtitleSelectionSnapshot;
 import androidx.media3.ui.CaptionStyleCompat;
 import androidx.media3.ui.DefaultTrackNameProvider;
 import androidx.media3.ui.SubtitleView;
@@ -335,7 +335,7 @@ final class SubtitleSettingPanel implements Player.Listener {
     }
 
     private SecondarySubtitleUiState getSecondarySubtitleUiState() {
-        SubtitleSelectionState state = getSubtitleSelectionState();
+        SubtitleSelectionSnapshot state = getSubtitleSelectionSnapshot();
         List<SecondaryTrackOption> options = buildSecondaryTrackOptions(state.secondaryCandidates);
         SecondaryTrackOption selectedOption = findSecondaryTrackOption(options, state.requestedSecondarySelection);
         int mode = state.secondaryPromotedToPrimary ? SubtitleSetting.SECONDARY_MODE_OFF : SubtitleSetting.getSecondaryMode();
@@ -402,7 +402,7 @@ final class SubtitleSettingPanel implements Player.Listener {
     }
 
     private void updateStyleEnabled() {
-        boolean textStyle = canApplyTextStyle(getSubtitleSelectionState());
+        boolean textStyle = canApplyTextStyle(getSubtitleSelectionSnapshot());
         boolean custom = SubtitleSetting.isCustomStyle();
         updateSystemSettingVisibility();
         binding.appearance.fontHeader.setVisibility(textStyle ? View.VISIBLE : View.GONE);
@@ -416,7 +416,7 @@ final class SubtitleSettingPanel implements Player.Listener {
 
     private void updateEdgeControls() {
         var appearance = binding.appearance;
-        boolean custom = canApplyTextStyle(getSubtitleSelectionState()) && SubtitleSetting.isCustomStyle();
+        boolean custom = canApplyTextStyle(getSubtitleSelectionSnapshot()) && SubtitleSetting.isCustomStyle();
         int edgeType = SubtitleSetting.getEdgeType();
         boolean hasEdge = edgeType != CaptionStyleCompat.EDGE_TYPE_NONE;
         appearance.edgeColorSection.setVisibility(custom && hasEdge ? View.VISIBLE : View.GONE);
@@ -425,7 +425,7 @@ final class SubtitleSettingPanel implements Player.Listener {
     }
 
     private void updateBackgroundControls() {
-        boolean custom = canApplyTextStyle(getSubtitleSelectionState()) && SubtitleSetting.isCustomStyle();
+        boolean custom = canApplyTextStyle(getSubtitleSelectionSnapshot()) && SubtitleSetting.isCustomStyle();
         int color = SubtitleSetting.getBackgroundBaseColor();
         binding.appearance.backgroundOpacity.getRoot().setVisibility(custom && Color.alpha(color) > 0 ? View.VISIBLE : View.GONE);
     }
@@ -443,7 +443,7 @@ final class SubtitleSettingPanel implements Player.Listener {
 
     private void updatePositionControls() {
         var adjust = binding.adjust;
-        SubtitleSelectionState state = getSubtitleSelectionState();
+        SubtitleSelectionSnapshot state = getSubtitleSelectionSnapshot();
         boolean active = state.activeSecondarySelection != null;
         boolean image = hasImageSubtitles(state);
         boolean restoreFocus = (!active && adjust.secondaryPosition.getRoot().hasFocus()) || (!image && adjust.brightness.getRoot().hasFocus());
@@ -471,11 +471,11 @@ final class SubtitleSettingPanel implements Player.Listener {
         if (isPlayerAvailable()) player.applySubtitleStyle();
     }
 
-    static boolean canApplyTextStyle(SubtitleSelectionState state) {
+    static boolean canApplyTextStyle(SubtitleSelectionSnapshot state) {
         return (state.primarySelection == null && state.activeSecondarySelection == null) || (state.primarySelection != null && !isImageSubtitle(state.primarySelection)) || (state.activeSecondarySelection != null && !isImageSubtitle(state.activeSecondarySelection));
     }
 
-    static boolean hasImageSubtitles(SubtitleSelectionState state) {
+    static boolean hasImageSubtitles(SubtitleSelectionSnapshot state) {
         return isImageSubtitle(state.primarySelection) || isImageSubtitle(state.activeSecondarySelection);
     }
 
@@ -615,8 +615,8 @@ final class SubtitleSettingPanel implements Player.Listener {
         updatePositionControls();
     }
 
-    private SubtitleSelectionState getSubtitleSelectionState() {
-        return isPlayerAvailable() ? player.getSubtitleSelectionState() : SubtitleSelectionState.EMPTY;
+    private SubtitleSelectionSnapshot getSubtitleSelectionSnapshot() {
+        return isPlayerAvailable() ? player.getSubtitleSelectionSnapshot() : SubtitleSelectionSnapshot.EMPTY;
     }
 
     private boolean isPlayerAvailable() {

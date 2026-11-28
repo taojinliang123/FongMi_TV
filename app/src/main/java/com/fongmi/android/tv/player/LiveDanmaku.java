@@ -4,7 +4,7 @@ import android.net.Uri;
 
 import androidx.annotation.MainThread;
 import androidx.annotation.Nullable;
-import androidx.media3.ui.danmaku.Danmaku;
+
 
 import com.fongmi.android.tv.api.SiteApi;
 import com.github.catvod.crawler.SpiderDebug;
@@ -20,7 +20,7 @@ import java.util.function.Consumer;
 
 public final class LiveDanmaku implements AutoCloseable {
 
-    private final Consumer<Danmaku> emit;
+    private final Consumer<DanmakuItem> emit;
     private final BiConsumer<String, String> status;
 
     private volatile long generation;
@@ -32,7 +32,7 @@ public final class LiveDanmaku implements AutoCloseable {
     private String state = "";
     private String msg = "";
 
-    public LiveDanmaku(Consumer<Danmaku> emit, BiConsumer<String, String> status) {
+    public LiveDanmaku(Consumer<DanmakuItem> emit, BiConsumer<String, String> status) {
         this.emit = emit;
         this.status = status;
     }
@@ -123,12 +123,12 @@ public final class LiveDanmaku implements AutoCloseable {
         return msg;
     }
 
-    static Danmaku parseItem(JSONObject item) {
+    static DanmakuItem parseItem(JSONObject item) {
         String text = parseText(item);
         int type = parseType(item);
         float size = parseSize(item);
         int color = toArgb(number(item, "color", 0xffffff));
-        return new Danmaku(text, 0, type, color, size, colors(item));
+        return new DanmakuItem(text, 0, type, color, size, colors(item));
     }
 
     private static String parseText(JSONObject item) {
@@ -137,14 +137,14 @@ public final class LiveDanmaku implements AutoCloseable {
     }
 
     private static int parseType(JSONObject item) {
-        double value = number(item, "type", Danmaku.TYPE_SCROLL);
+        double value = number(item, "type", DanmakuItem.TYPE_SCROLL);
         int type = (int) value;
         if (value != type || !isSupportedType(type)) throw new IllegalArgumentException("Invalid danmaku type");
         return type;
     }
 
     private static boolean isSupportedType(int type) {
-        return type == Danmaku.TYPE_SCROLL || type == Danmaku.TYPE_BOTTOM || type == Danmaku.TYPE_TOP || type == Danmaku.TYPE_REVERSE;
+        return type == DanmakuItem.TYPE_SCROLL || type == DanmakuItem.TYPE_BOTTOM || type == DanmakuItem.TYPE_TOP || type == DanmakuItem.TYPE_REVERSE;
     }
 
     private static float parseSize(JSONObject item) {

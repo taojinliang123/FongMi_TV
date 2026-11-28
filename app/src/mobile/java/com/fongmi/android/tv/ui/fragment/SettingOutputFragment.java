@@ -12,7 +12,6 @@ import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.FragmentSettingOutputBinding;
-import com.fongmi.android.tv.player.mpv.MpvUtil;
 import com.fongmi.android.tv.setting.OutputSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
@@ -56,9 +55,9 @@ public class SettingOutputFragment extends BaseFragment {
 
     private void setVisible() {
         boolean exo = PlayerSetting.isExo();
-        boolean vulkan = !exo && MpvUtil.isVulkanSupported();
+        boolean vulkan = false;
         boolean motionSupported = exo ? Build.VERSION.SDK_INT >= Build.VERSION_CODES.O : vulkan;
-        boolean showMpvOptions = !exo && !MpvUtil.isMotionEnabled();
+        boolean showMpvOptions = false;
         mBinding.tunnel.setVisibility(exo ? View.VISIBLE : View.GONE);
         mBinding.motion.setVisibility(motionSupported ? View.VISIBLE : View.GONE);
         mBinding.mpvGpuNext.setVisibility(showMpvOptions ? View.VISIBLE : View.GONE);
@@ -94,17 +93,17 @@ public class SettingOutputFragment extends BaseFragment {
 
     private void showDolbyVisionOutput(View view) {
         String[] items = ResUtil.getStringArray(R.array.select_dolby_vision_output);
-        new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.player_dolby_vision_output).setNegativeButton(R.string.dialog_negative, null).setSingleChoiceItems(items, OutputSetting.getDolbyVisionOutputPolicy(), this::onDolbyVisionOutput).show();
+        new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.player_dolby_vision_output).setNegativeButton(R.string.dialog_negative, null).setSingleChoiceItems(items, OutputSetting.getDolbyVisionPolicy(), this::onDolbyVisionOutput).show();
     }
 
     private void onDolbyVisionOutput(DialogInterface dialog, int which) {
-        OutputSetting.putDolbyVisionOutputPolicy(which);
+        OutputSetting.putDolbyVisionPolicy(which);
         updateDolbyVisionOutput();
         dialog.dismiss();
     }
 
     private void updateDolbyVisionOutput() {
-        mBinding.dolbyVisionOutputText.setText(ResUtil.getStringArray(R.array.select_dolby_vision_output)[OutputSetting.getDolbyVisionOutputPolicy()]);
+        mBinding.dolbyVisionOutputText.setText(ResUtil.getStringArray(R.array.select_dolby_vision_output)[OutputSetting.getDolbyVisionPolicy()]);
     }
 
     private void setAudioPassThrough(View view) {

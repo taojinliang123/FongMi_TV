@@ -6,12 +6,11 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 
-import androidx.media3.common.DolbyVisionOutputPolicy;
+import com.fongmi.android.tv.setting.DolbyVisionPolicy;
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.ActivitySettingOutputBinding;
-import com.fongmi.android.tv.player.mpv.MpvUtil;
 import com.fongmi.android.tv.setting.OutputSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
@@ -55,9 +54,9 @@ public class SettingOutputActivity extends BaseActivity {
 
     private void setVisible() {
         boolean exo = PlayerSetting.isExo();
-        boolean vulkan = !exo && MpvUtil.isVulkanSupported();
+        boolean vulkan = false;
         boolean motionSupported = exo ? Build.VERSION.SDK_INT >= Build.VERSION_CODES.O : vulkan;
-        boolean showMpvOptions = !exo && !MpvUtil.isMotionEnabled();
+        boolean showMpvOptions = false;
         mBinding.tunnel.setVisibility(exo ? View.VISIBLE : View.GONE);
         mBinding.motion.setVisibility(motionSupported ? View.VISIBLE : View.GONE);
         mBinding.mpvGpuNext.setVisibility(showMpvOptions ? View.VISIBLE : View.GONE);
@@ -68,7 +67,7 @@ public class SettingOutputActivity extends BaseActivity {
     private void refresh() {
         updateRenderAndTunnel();
         updateMotion();
-        updateDolbyVisionOutput(OutputSetting.getDolbyVisionOutputPolicy());
+        updateDolbyVisionOutput(OutputSetting.getDolbyVisionPolicy());
         mBinding.audioPassThroughText.setText(Setting.getSwitch(OutputSetting.isAudioPassThrough()));
         mBinding.mpvGpuNextText.setText(Setting.getSwitch(OutputSetting.isMpvGpuNext()));
         mBinding.mpvVulkanText.setText(Setting.getSwitch(OutputSetting.isMpvVulkan()));
@@ -92,12 +91,12 @@ public class SettingOutputActivity extends BaseActivity {
     }
 
     private void setDolbyVisionOutput(View view) {
-        int mode = (OutputSetting.getDolbyVisionOutputPolicy() + 1) % (DolbyVisionOutputPolicy.ASSUME_UNSUPPORTED + 1);
-        OutputSetting.putDolbyVisionOutputPolicy(mode);
+        int mode = (OutputSetting.getDolbyVisionPolicy() + 1) % (DolbyVisionPolicy.ASSUME_UNSUPPORTED + 1);
+        OutputSetting.putDolbyVisionPolicy(mode);
         updateDolbyVisionOutput(mode);
     }
 
-    private void updateDolbyVisionOutput(@DolbyVisionOutputPolicy.Mode int mode) {
+    private void updateDolbyVisionOutput(@DolbyVisionPolicy.Mode int mode) {
         mBinding.dolbyVisionOutputText.setText(ResUtil.getStringArray(R.array.select_dolby_vision_output)[mode]);
     }
 

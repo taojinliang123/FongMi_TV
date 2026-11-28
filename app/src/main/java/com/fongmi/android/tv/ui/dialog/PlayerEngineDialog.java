@@ -53,11 +53,9 @@ public final class PlayerEngineDialog extends BaseBottomSheetDialog {
         this.player = player;
         if (player == null) return;
         int engine = PlaybackAction.getEngine(player);
-        boolean mpv = RuntimeModule.MPV.isInstalled();
-        binding.mpv.setVisibility(mpv ? View.VISIBLE : View.GONE);
+        binding.mpv.setVisibility(View.GONE);
         binding.exo.setSelected(engine == PlayerSetting.ENGINE_EXO);
-        binding.mpv.setSelected(mpv && engine == PlayerSetting.ENGINE_MPV);
-        (binding.mpv.isSelected() ? binding.mpv : binding.exo).requestFocus();
+        binding.exo.requestFocus();
     }
 
     @Override
@@ -65,7 +63,6 @@ public final class PlayerEngineDialog extends BaseBottomSheetDialog {
         binding.debug.setOnClickListener(this::selectDebug);
         binding.other.setOnClickListener(this::selectOther);
         binding.exo.setOnClickListener(view -> selectEngine(PlayerSetting.ENGINE_EXO));
-        binding.mpv.setOnClickListener(view -> selectEngine(PlayerSetting.ENGINE_MPV));
     }
 
     private void selectDebug(View view) {

@@ -11,7 +11,7 @@ def module = providers.gradleProperty('tvRuntimeModule').getOrElse('')
 def profile = AbiApkPackaging.RUNTIME_PROFILES[module]
 def engines = [python: 'chaquo', nodejs: 'nodejs', quickjs: 'quickjs', thunder: 'thunder']
 def engine = engines[module]
-if (!profile) throw new GradleException('Set -PtvRuntimeModule=python|nodejs|quickjs|thunder|bdj|mpv')
+if (!profile) throw new GradleException('Set -PtvRuntimeModule=python|nodejs|quickjs|thunder|bdj')
 
 def repository = layout.projectDirectory.dir('..')
 def appDirectory = repository.dir('app')
@@ -139,8 +139,6 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
         dependencies.add("${variant.name}Implementation", files(archive))
     } else if (module == 'bdj') {
         archive = appDirectory.dir(providers.gradleProperty('tvBdjRuntimeDirectory')).map { it.file("j2re-zero-${abi}.zip") }
-    } else if (module == 'mpv') {
-        archive = repository.file('app/libs/lib-mpvplayer-release.aar')
     }
     def payload = tasks.register("prepare${variant.name.capitalize()}Runtime", PrepareRuntimeTask) { task ->
         task.module.set(module)
@@ -150,8 +148,6 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
         task.inputArchive.set(archive)
         if (engine != null) task.dependsOn(":${engine}:bundle${variant.buildType.capitalize()}Aar")
         if (module == 'quickjs') task.bridgeArchive.set(bridgeArchive)
-        if (module == 'python') task.cxxAar.set(repository.file('app/libs/lib-mpvplayer-release.aar'))
-        if (module == 'mpv') task.ffmpegAar.set(repository.file('app/libs/lib-decoder-ffmpeg-release.aar'))
         task.outputDirectory.set(layout.buildDirectory.dir("generated/${variant.name}/payload"))
     }
     if (!(module in ['python', 'nodejs', 'thunder'])) variant.sources.jniLibs.addGeneratedSourceDirectory(payload, { it.jniDirectory })

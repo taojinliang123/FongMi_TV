@@ -7,8 +7,6 @@ import android.text.TextUtils;
 import android.util.LruCache;
 
 import androidx.annotation.Nullable;
-import androidx.media3.common.text.SubtitleFontFile;
-import androidx.media3.exoplayer.libass.LibassFontFile;
 
 import com.fongmi.android.tv.utils.FileUtil;
 import com.github.catvod.utils.Crypto;
@@ -243,7 +241,7 @@ public final class ExternalFont {
     }
 
     private static String requireFamilyName(File file) throws IOException {
-        String familyName = LibassFontFile.getFamilyName(file);
+        String familyName = FontFileInfo.getFamilyName(file);
         if (TextUtils.isEmpty(familyName)) throw new IOException("Font family name is missing");
         return familyName;
     }
@@ -285,10 +283,10 @@ public final class ExternalFont {
             List<Item> items = new ArrayList<>();
             long revision = getRevision(file);
             File source = additional ? file.getAbsoluteFile() : null;
-            for (LibassFontFile.Face face : LibassFontFile.listFaces(file)) {
-                if (face.index != 0 && Build.VERSION.SDK_INT < Build.VERSION_CODES.O) continue;
-                String label = face.inCollection ? getFaceLabel(face) : file.getName();
-                items.add(new Item(file.getName(), face.familyName, revision, source, face.index, label));
+            for (FontFileInfo.Face face : FontFileInfo.listFaces(file)) {
+                if (face.index() != 0 && Build.VERSION.SDK_INT < Build.VERSION_CODES.O) continue;
+                String label = face.inCollection() ? getFaceLabel(face) : file.getName();
+                items.add(new Item(file.getName(), face.familyName(), revision, source, face.index(), label));
             }
             return List.copyOf(items);
         } catch (IOException | RuntimeException e) {
@@ -296,8 +294,8 @@ public final class ExternalFont {
         }
     }
 
-    private static String getFaceLabel(LibassFontFile.Face face) {
-        return face.styleName == null ? face.familyName + " " + (face.index + 1) : face.familyName + " " + face.styleName;
+    private static String getFaceLabel(FontFileInfo.Face face) {
+        return face.styleName() == null ? face.familyName() + " " + (face.index() + 1) : face.familyName() + " " + face.styleName();
     }
 
     private static void removeTypeface(@Nullable CachedItem cached) {
@@ -454,10 +452,6 @@ public final class ExternalFont {
 
         public boolean sameFace(Item other) {
             return faceIndex == other.faceIndex && file().equals(other.file());
-        }
-
-        public SubtitleFontFile subtitleFontFile() {
-            return new SubtitleFontFile(file(), faceIndex);
         }
 
         private String cacheKey() {
