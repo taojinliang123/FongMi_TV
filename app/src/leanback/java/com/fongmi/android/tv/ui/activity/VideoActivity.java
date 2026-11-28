@@ -22,6 +22,7 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
 import androidx.media3.ui.PlayerView;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewbinding.ViewBinding;
@@ -297,8 +298,9 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     @Override
-    protected TextView getSizeView() {
-        return mBinding.control.size;
+    protected void onSizeChanged(VideoSize size) {
+        // 分辨率显示（控制层进度条上方）：直接用回调给的尺寸
+        mBinding.control.size.setText(size.width == 0 && size.height == 0 ? "" : size.width + " x " + size.height);
     }
 
     @Override

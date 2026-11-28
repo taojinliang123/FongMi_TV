@@ -319,11 +319,6 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     }
 
     @Override
-    protected TextView getSizeView() {
-        return mBinding.control.size;
-    }
-
-    @Override
     protected DanmakuView getDanmakuView() {
         return mBinding.danmakuView;
     }
@@ -1608,6 +1603,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
 
     @Override
     protected void onSizeChanged(VideoSize size) {
+        // 分辨率显示（标题下方）：直接用回调给的尺寸，不经 PlayerManager 中转
+        mBinding.control.size.setText(size.width == 0 && size.height == 0 ? "" : size.width + " x " + size.height);
         changeHeight(size);
         checkOrientation(size);
     }

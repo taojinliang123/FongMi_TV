@@ -9,7 +9,8 @@
     <androidx.appcompat.widget.LinearLayoutCompat
         android:id="@+id/top"
         android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
+        android:layout_height="wrap_content"
+        android:minHeight="?attr/actionBarSize"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="4dp"
@@ -55,6 +56,16 @@
                 tools:text="第1集"
                 tools:visibility="visible" />
 
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/size"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:textColor="@color/white_80"
+                android:textSize="12sp"
+                tools:text="1920 x 1080" />
+
         </androidx.appcompat.widget.LinearLayoutCompat>
 
         <androidx.appcompat.widget.LinearLayoutCompat
@@ -96,18 +107,6 @@
 
         </androidx.appcompat.widget.LinearLayoutCompat>
     </androidx.appcompat.widget.LinearLayoutCompat>
-
-    <com.google.android.material.textview.MaterialTextView
-        android:id="@+id/size"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_below="@id/top"
-        android:layout_marginStart="56dp"
-        android:layout_marginTop="2dp"
-        android:singleLine="true"
-        android:textColor="@color/white_80"
-        android:textSize="12sp"
-        tools:text="1920 x 1080" />
 
     <androidx.appcompat.widget.LinearLayoutCompat
         android:id="@+id/center"
