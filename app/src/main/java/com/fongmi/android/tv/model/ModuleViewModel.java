@@ -292,7 +292,7 @@ public final class ModuleViewModel extends AndroidViewModel {
         RuntimeModule.refresh();
         String installed = module.getVersionName();
         boolean restart = module.isRestartRequired();
-        boolean removable = installed != null;
+        boolean removable = installed != null && module != RuntimeModule.PYTHON;
         return new Status(RuntimeInstaller.getAbi(), installed, installed, false, restart, removable);
     }
 
@@ -331,6 +331,7 @@ public final class ModuleViewModel extends AndroidViewModel {
         if (runtime.abi() == null) return R.string.module_unsupported;
         if (runtime.restartRequired()) return R.string.module_restart;
         if (runtime.installedVersion() == null) return runtime.availableVersion() == null ? R.string.module_unavailable : R.string.module_not_installed;
+        if (module == RuntimeModule.PYTHON) return R.string.module_bundled;
         return runtime.updateAvailable() ? R.string.module_available : R.string.module_current;
     }
 

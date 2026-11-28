@@ -1,5 +1,6 @@
 import com.android.build.api.artifact.SingleArtifact
 import com.fongmi.gradle.AbiApkPackaging
+import com.fongmi.gradle.FetchPythonPayloadTask
 
 plugins {
     alias libs.plugins.android.application
@@ -29,7 +30,7 @@ android {
         }
     }
 
-    flavorDimensions = ["device"]
+    flavorDimensions = ["device", "abi"]
 
     productFlavors {
         leanback {
@@ -38,14 +39,38 @@ android {
         mobile {
             dimension "device"
         }
+        // ABI 改用 flavor 而非 splits：Python 集成载荷的 assets 需按 ABI 区分，
+        // splits 的各分包共享同一份 assets，做不到
+        arm64 {
+            dimension "abi"
+            ndk {
+                abiFilters "arm64-v8a"
+            }
+        }
+        arm32 {
+            dimension "abi"
+            ndk {
+                abiFilters "armeabi-v7a"
+            }
+        }
     }
 
-    splits {
-        abi {
-            enable = true
-            reset()
-            include "arm64-v8a", "armeabi-v7a"
-            universalApk = false
+    packaging {
+        jniLibs {
+            // Python 原生库需以 STORED 方式打包，运行时经由 APK 内路径直接 System.load
+            useLegacyPackaging = false
+        }
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDirs = ['src/main/jniLibs', layout.buildDirectory.dir('generated/pythonPayload/libs').get().asFile]
+        }
+        arm64 {
+            assets.srcDirs = ['src/arm64/assets', layout.buildDirectory.dir('generated/pythonPayload/assetsArm64').get().asFile]
+        }
+        arm32 {
+            assets.srcDirs = ['src/arm32/assets', layout.buildDirectory.dir('generated/pythonPayload/assetsArm32').get().asFile]
         }
     }
 
@@ -98,9 +123,18 @@ android {
 
 AbiApkPackaging.configure(project, SingleArtifact.APK.INSTANCE)
 
+// Python 集成载荷不入仓库：构建时由该任务从官方插件包拉取并校验、解压到 generated 目录
+def fetchPythonPayload = tasks.register('fetchPythonPayload', FetchPythonPayloadTask) { task ->
+    task.outputDirectory.set(layout.buildDirectory.dir('generated/pythonPayload'))
+}
+tasks.configureEach { task ->
+    if (task.name.startsWith('merge') && (task.name.endsWith('Assets') || task.name.endsWith('JniLibFolders'))) task.dependsOn(fetchPythonPayload)
+}
+
 dependencies {
     implementation fileTree(dir: "libs", include: ["*.aar"])
     implementation project(':catvod')
+    implementation project(':chaquo')
     implementation libs.appcompat
     implementation libs.lifecycle.service
     implementation libs.media

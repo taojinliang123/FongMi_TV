@@ -25,19 +25,19 @@ class AbiApkPackaging {
         components.onVariants(components.selector().all()) { variant ->
             def device = variant.productFlavors.find { it.first == 'device' }?.second
             if (!device) throw new GradleException("Missing device flavor for ${variant.name}")
-            def abis = configureOutputs(variant, device)
+            def abi = ABI_FLAVORS[variant.productFlavors.find { it.first == 'abi' }?.second]
+            if (!abi) throw new GradleException("Missing or unsupported ABI flavor for ${variant.name}")
+            def abis = configureOutputs(variant, device, abi)
             configureNativeLibraries(project, variant, abis)
             if (variant.buildType == 'release') configureReleaseExport(project, variant, device, apkArtifact)
         }
     }
 
-    private static List<String> configureOutputs(def variant, String device) {
-        return variant.outputs.collect { output -> configureOutput(variant, device, output) }
+    private static List<String> configureOutputs(def variant, String device, String abi) {
+        return variant.outputs.collect { output -> configureOutput(variant, device, output, abi) }
     }
 
-    private static String configureOutput(def variant, String device, def output) {
-        def abi = output.filters.find { it.filterType.toString() == 'ABI' }?.identifier
-        if (!ABI_FLAVORS.containsValue(abi)) throw new GradleException("Missing or unsupported ABI for ${variant.name}")
+    private static String configureOutput(def variant, String device, def output, String abi) {
         output.outputFileName.set(hostFileName(device, abi, variant.buildType))
         return abi
     }

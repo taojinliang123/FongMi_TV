@@ -64,8 +64,14 @@ public enum RuntimeModule {
         this.library = library;
     }
 
+    // Python 运行时已集成进主程序（chaquo 源码编入 + 载荷随 APK 分发），不再依赖外部模块包；
+    // 其余模块仍走外部包加载，路径不变
+    private boolean isBundled() {
+        return this == PYTHON;
+    }
+
     public boolean isInstalled() {
-        return external().info != null;
+        return isBundled() || external().info != null;
     }
 
     public boolean isExternal() {
@@ -158,6 +164,7 @@ public enum RuntimeModule {
 
     public synchronized Context getPackageContext() throws IOException, PackageManager.NameNotFoundException {
         require();
+        if (isBundled()) return Runtime.context();
         External state = external();
         Metadata metadata = state.loadedMetadata != null ? state.loadedMetadata : getMetadata();
         Context context = Runtime.context().createPackageContext(getPackageName(), 0);
@@ -207,6 +214,11 @@ public enum RuntimeModule {
         clean();
         prepare(metadata);
         pinAssets(metadata);
+        if (isBundled()) {
+            state.loadedMetadata = metadata;
+            Class<?> implementation = Class.forName(getEntryClass(), true, RuntimeModule.class.getClassLoader());
+            return type.cast(implementation.getConstructor().newInstance());
+        }
         String nativePath = nativeDirectory(metadata).getPath() + File.pathSeparator + Runtime.context().getApplicationInfo().nativeLibraryDir
                 + File.pathSeparator + Runtime.context().getApplicationInfo().sourceDir + "!/lib/" + metadata.abi;
         DexClassLoader loader = new PluginLoader(this, metadata.info.applicationInfo.sourceDir, optimizedDirectory(metadata), nativePath);
@@ -426,7 +438,7 @@ public enum RuntimeModule {
     private Metadata readMetadata(File file, PackageInfo info) throws IOException {
         verifyPackage(info);
         try (ZipFile apk = new ZipFile(file)) {
-            ZipEntry entry = apk.getEntry("assets/runtime.json");
+            ZipEntry entry = apk.getEntry(isBundled() ? "assets/chaquopy-runtime.json" : "assets/runtime.json");
             if (entry == null || entry.getSize() <= 0 || entry.getSize() > 64 * 1024) throw new IOException("Invalid runtime metadata");
             JSONObject json;
             byte[] bytes;
@@ -465,7 +477,8 @@ public enum RuntimeModule {
     }
 
     private void verifyMetadata(JSONObject json, PackageInfo info, String abi) throws IOException, JSONException {
-        if (!id.equals(json.getString("module")) || !getPackageName().equals(json.getString("packageName")) || versionCode(info) != json.getLong("versionCode") || !json.getString("versionName").equals(info.versionName) || !getCompatibilityId().equals(json.getString("compatibilityId"))) throw new IOException("Incompatible runtime metadata");
+        if (!id.equals(json.getString("module")) || !getCompatibilityId().equals(json.getString("compatibilityId"))) throw new IOException("Incompatible runtime metadata");
+        if (!isBundled() && (!getPackageName().equals(json.getString("packageName")) || versionCode(info) != json.getLong("versionCode") || !json.getString("versionName").equals(info.versionName))) throw new IOException("Incompatible runtime metadata");
         if (!abi.equals(json.getString("abi"))) throw new IOException("Incompatible runtime ABI");
         if (this != BDJ && !("lib/" + abi + "/" + library).equals(json.getString("library"))) throw new IOException("Incompatible runtime ABI");
     }
@@ -475,7 +488,7 @@ public enum RuntimeModule {
     }
 
     private void verifyPackage(PackageInfo info) throws IOException {
-        if (info == null || info.applicationInfo == null || versionCode(info) <= 0 || info.versionName == null || info.versionName.isEmpty() || !getPackageName().equals(info.packageName) || info.splitNames != null && info.splitNames.length != 0) throw new IOException("Invalid runtime package");
+        if (info == null || info.applicationInfo == null || versionCode(info) <= 0 || info.versionName == null || info.versionName.isEmpty() || !(isBundled() ? Runtime.context().getPackageName() : getPackageName()).equals(info.packageName) || info.splitNames != null && info.splitNames.length != 0) throw new IOException("Invalid runtime package");
         try {
             PackageInfo host = Runtime.context().getPackageManager().getPackageInfo(Runtime.context().getPackageName(), signatureFlags());
             Signature[] expected = signatures(host);
@@ -706,7 +719,7 @@ public enum RuntimeModule {
 
     private PackageInfo getExternalInfo() {
         try {
-            return Runtime.context().getPackageManager().getPackageInfo(getPackageName(), signatureFlags());
+            return Runtime.context().getPackageManager().getPackageInfo(isBundled() ? Runtime.context().getPackageName() : getPackageName(), signatureFlags());
         } catch (PackageManager.NameNotFoundException e) {
             return null;
         }
