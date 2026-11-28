@@ -120,7 +120,7 @@ dependencies {
     implementation libs.media3.effect
     implementation libs.media3.session
     implementation libs.media3.ui
-    implementation libs.danmaku
+    implementation project(':danmaku')
     implementation libs.palette
     implementation libs.recyclerview
     implementation libs.room.runtime

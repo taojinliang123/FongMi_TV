@@ -22,7 +22,7 @@ import java.util.concurrent.Executors;
 import master.flame.danmaku.controller.DrawHandler;
 import master.flame.danmaku.danmaku.model.BaseDanmaku;
 import master.flame.danmaku.danmaku.model.DanmakuTimer;
-import master.flame.danmaku.danmaku.model.IDrawingCache;
+import master.flame.danmaku.danmaku.model.IDisplayer;
 import master.flame.danmaku.danmaku.model.android.DanmakuContext;
 import master.flame.danmaku.ui.widget.DanmakuView;
 import okhttp3.OkHttpClient;
@@ -83,10 +83,6 @@ public final class FlameDanmakuController {
             view.start(player == null ? 0 : Math.max(0, player.getCurrentPosition()));
             syncPlayState();
             if (!enabled) view.hide();
-        }
-
-        @Override
-        public void startProgress(long startTime) {
         }
 
         @Override
@@ -282,10 +278,10 @@ public final class FlameDanmakuController {
         if (options.textBold) typeface = Typeface.create(typeface == null ? Typeface.DEFAULT : typeface, Typeface.BOLD);
         if (typeface != null) context.setTypeface(typeface);
         switch (options.styleMode) {
-            case DanmakuOptions.STYLE_NONE -> context.setDanmakuStyle(IDrawingCache.STYLE_NONE, 0f);
-            case DanmakuOptions.STYLE_SHADOW -> context.setDanmakuStyle(IDrawingCache.STYLE_SHADOW, Math.max(0f, (1f - options.shadowTransparency) * 4f));
-            case DanmakuOptions.STYLE_PROJECTION -> context.setDanmakuStyle(IDrawingCache.STYLE_PROJECTION, Math.max(1f, options.projectionOffsetXMultiplier * 100f), Math.max(1f, options.projectionOffsetYMultiplier * 100f), Math.max(0f, (1f - options.projectionTransparency) * 255f));
-            default -> context.setDanmakuStyle(IDrawingCache.STYLE_STROKE, Math.max(1f, options.strokeWidthMultiplier * 25f));
+            case DanmakuOptions.STYLE_NONE -> context.setDanmakuStyle(IDisplayer.DANMAKU_STYLE_NONE, 0f);
+            case DanmakuOptions.STYLE_SHADOW -> context.setDanmakuStyle(IDisplayer.DANMAKU_STYLE_SHADOW, Math.max(0f, (1f - options.shadowTransparency) * 4f));
+            case DanmakuOptions.STYLE_PROJECTION -> context.setDanmakuStyle(IDisplayer.DANMAKU_STYLE_PROJECTION, Math.max(1f, options.projectionOffsetXMultiplier * 100f), Math.max(1f, options.projectionOffsetYMultiplier * 100f), Math.max(0f, (1f - options.projectionTransparency) * 255f));
+            default -> context.setDanmakuStyle(IDisplayer.DANMAKU_STYLE_STROKEN, Math.max(1f, options.strokeWidthMultiplier * 25f));
         }
         context.setScaleTextSize(options.textScale);
         context.setDanmakuTransparency(1f - options.transparency);
