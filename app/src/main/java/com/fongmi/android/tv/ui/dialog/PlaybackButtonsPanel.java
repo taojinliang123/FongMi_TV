@@ -403,13 +403,9 @@ final class PlaybackButtonsPanel {
     private void addNewRows(List<Row> rows) {
         rows.add(new Row(getString(R.string.mpv_script_import), getString(R.string.mpv_script_import_detail)));
         rows.add(new Row(getString(R.string.mpv_script_command), getString(R.string.mpv_script_command_detail)));
-        try {
-            PlayerManager player = player();
-            scriptActions = List.of();
-            for (String action : scriptActions) rows.add(new Row(action, getString(R.string.mpv_script_action)));
-        } catch (JSONException e) {
-            Notify.show(Notify.getError(R.string.mpv_script_error, e));
-        }
+        // 原向播放器查询脚本动作的调用已随 mpv 摘除，scriptActions 恒为空，相应的 try/catch 一并去掉
+        scriptActions = List.of();
+        for (String action : scriptActions) rows.add(new Row(action, getString(R.string.mpv_script_action)));
     }
 
     private void updateItemSpacing() {
