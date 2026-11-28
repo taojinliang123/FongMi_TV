@@ -11,7 +11,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          ref: fongmi  # 强制拉取 AI 修复的那个分支
+          ref: fongmi  # 强制拉取 AI 修复的那个 fongmi 分支
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -19,12 +19,13 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      # 这里已经按 AI 的提示，把 android-37 改成了 android-37.0
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4.0.4
         with:
-          packages: 'platform-tools platforms;android-37 build-tools;37.0.0'
+          packages: 'platform-tools platforms;android-37.0 build-tools;37.0.0'
 
-      # 核心：指向你刚上传的于俊版证书，密码全部为 TVBoxOSC
+      # 使用你上传到根目录的于俊版证书（密码和别名都是 TVBoxOSC）
       - name: Setup Signing and SDK path
         run: |
           echo "sdk.dir=${ANDROID_HOME}" > local.properties
