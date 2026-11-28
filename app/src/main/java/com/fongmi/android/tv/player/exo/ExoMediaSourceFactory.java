@@ -1,6 +1,7 @@
 package com.fongmi.android.tv.player.exo;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.database.StandaloneDatabaseProvider;
@@ -28,6 +29,8 @@ import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Auth;
 import com.github.catvod.utils.Path;
 import com.github.catvod.utils.UriUtil;
+
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegMediaSourceFactory;
 
 import java.io.File;
 import java.util.List;
@@ -129,6 +132,18 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
         ConcatenatingMediaSource2.Builder builder = new ConcatenatingMediaSource2.Builder().setMediaItem(mediaItem);
         for (ConcatenatingUrl.Segment segment : segments) builder.add(factory.createMediaSource(mediaItem.buildUpon().setUri(UriUtil.uri(segment.url())).build()), segment.durationMs());
         return builder.build();
+    }
+
+    /**
+     * FFmpeg 拆封装兜底：官方提取器不认的封装改走 NextLib 的 FfmpegMediaSourceFactory（FFmpeg 拆封装、
+     * 仍用 Media3 的渲染器播放）。DRM 与多段拼接地址不支持，返回 null 表示不兜底。
+     */
+    @Nullable
+    static MediaSource createFfmpegMediaSource(MediaItem mediaItem) {
+        if (mediaItem.localConfiguration == null || mediaItem.localConfiguration.drmConfiguration != null) return null;
+        if (!ConcatenatingUrl.parse(mediaItem.localConfiguration.uri.toString()).isEmpty()) return null;
+        DataSource.Factory dataSourceFactory = createDataSourceFactory(ExoUtil.extractHeaders(mediaItem), ExoUtil.extractAuth(mediaItem));
+        return new FfmpegMediaSourceFactory(dataSourceFactory).createMediaSource(mediaItem);
     }
 
     private MediaSource.Factory createMediaSourceFactory(MediaItem mediaItem) {

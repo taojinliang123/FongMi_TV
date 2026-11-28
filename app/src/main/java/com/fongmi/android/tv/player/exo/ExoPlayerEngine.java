@@ -58,6 +58,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     private final Runnable logListener = () -> App.post(updateLog);
     @Nullable private Runnable audioOutputListener;
     private EventLogger eventLogger;
+    private boolean ffmpegRetried;
     private PlaySpec spec;
     private PlaySpec preloadSpec;
     private MediaItem preloadItem;
@@ -250,6 +251,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     public boolean setMediaItem(PlaySpec spec, long startPositionMs) {
         this.spec = spec;
         this.endingMs = spec.getEnding();
+        ffmpegRetried = false;
         session.clearPreloadAudioPreference();
         clearPreloadQueue();
         MediaItem item = MediaItemFactory.from(this.spec);
@@ -435,9 +437,25 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     public ErrorAction handleError(PlaybackException e) {
         return switch (e.errorCode) {
             case PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> seekToDefaultPosition();
+            case PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> retryWithFfmpegExtractor();
             case PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> ErrorAction.REFRESH;
             default -> ErrorAction.FATAL;
         };
+    }
+
+    private ErrorAction retryWithFfmpegExtractor() {
+        MediaItem item = player.getCurrentMediaItem();
+        if (item == null || ffmpegRetried) return ErrorAction.FATAL;
+        MediaSource source = ExoMediaSourceFactory.createFfmpegMediaSource(item);
+        if (source == null) return ErrorAction.FATAL;
+        ffmpegRetried = true;
+        long position = player.getCurrentPosition();
+        boolean playWhenReady = player.getPlayWhenReady();
+        player.setMediaSource(source);
+        player.prepare();
+        if (position > 0) player.seekTo(position);
+        player.setPlayWhenReady(playWhenReady);
+        return ErrorAction.RECOVERED;
     }
 
     private ErrorAction seekToDefaultPosition() {
