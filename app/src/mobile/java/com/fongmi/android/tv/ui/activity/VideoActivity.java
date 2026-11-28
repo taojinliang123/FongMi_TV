@@ -1611,11 +1611,22 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
 
     @Override
     public void onTimeChanged(long time) {
+        refreshSizeText();
         if (!canTrackPlaybackProgress()) return;
         long position = getPlayerPosition();
         long duration = getPlayerDuration();
         if (position < 0) return;
         mVod.onTimeChanged(time, position, duration);
+    }
+
+    private void refreshSizeText() {
+        // 分辨率显示：尺寸事件回调多在尺寸未定时的 onPrepare 阶段触发（那时还是 0），不可靠；
+        // 改由播放中的每秒时钟直接从播放器现取尺寸刷新
+        Player player = player().getPlayer();
+        if (player == null) return;
+        VideoSize size = player.getVideoSize();
+        String text = size.width == 0 && size.height == 0 ? "" : size.width + " x " + size.height;
+        if (!text.contentEquals(mBinding.control.size.getText())) mBinding.control.size.setText(text);
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
