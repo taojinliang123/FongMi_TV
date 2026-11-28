@@ -135,8 +135,9 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
     }
 
     /**
-     * FFmpeg 拆封装兜底：官方提取器不认的封装改走 NextLib 的 FfmpegMediaSourceFactory（FFmpeg 拆封装、
-     * 仍用 Media3 的渲染器播放）。DRM 与多段拼接地址不支持，返回 null 表示不兜底。
+     * FFmpeg 拆封装兜底：官方提取器不认（CONTAINER_UNSUPPORTED）或解析失败（CONTAINER_MALFORMED）的封装
+     * 改走 NextLib 的 FfmpegMediaSourceFactory（FFmpeg 拆封装、仍用 Media3 的渲染器播放）。
+     * DRM 与多段拼接地址不支持，返回 null 表示不兜底。
      */
     @Nullable
     static MediaSource createFfmpegMediaSource(MediaItem mediaItem) {
