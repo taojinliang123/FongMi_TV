@@ -1,21 +1,21 @@
 package com.fongmi.android.tv.player.exo;
 
+import android.view.View;
+
 import androidx.media3.common.C;
-import androidx.media3.common.MediaChapter;
 import androidx.media3.common.Player;
-import androidx.media3.common.VideoTransform;
-import androidx.media3.common.text.SubtitleOffsets;
-import androidx.media3.common.util.TrackSelectionUtil;
 import androidx.media3.ui.PlayerView;
 
 import com.fongmi.android.tv.player.PlayerManager;
+import com.fongmi.android.tv.player.subtitle.SubtitleDelay;
 import com.fongmi.android.tv.setting.SpeedSetting;
 
 import java.util.List;
 
 public final class ExoCommand {
 
-    private static final long CHAPTER_RESTART_THRESHOLD_MS = 5_000;
+    // 视频缩放上限（本地常量，近似值）
+    private static final float MAX_VIDEO_SCALE = 4.0f;
 
     public enum Result {
         APPLIED, UNAVAILABLE, UNSUPPORTED
@@ -39,17 +39,17 @@ public final class ExoCommand {
         if (player == null || manager.isEmpty()) return Result.UNAVAILABLE;
         switch (parsed.property) {
             case "video-scale-x", "video-scale-y" -> {
+                // 官方 PlayerView 无视频变换 API：改用视频 Surface 自身的 scale（平移量保持不变）
                 if (playerView == null || playerView.getPlayer() != player || playerView.getVideoSurfaceView() == null) return Result.UNAVAILABLE;
-                VideoTransform current = playerView.getVideoTransform();
+                View surface = playerView.getVideoSurfaceView();
                 boolean horizontal = parsed.property.equals("video-scale-x");
-                float scale = (float) propertyValue(parsed, horizontal ? current.scaleX : current.scaleY);
-                playerView.setVideoTransform(new VideoTransform(horizontal ? scale : current.scaleX,
-                        horizontal ? current.scaleY : scale, current.panX, current.panY));
+                float scale = (float) propertyValue(parsed, horizontal ? surface.getScaleX() : surface.getScaleY());
+                if (horizontal) surface.setScaleX(scale);
+                else surface.setScaleY(scale);
             }
             case "video-aspect-override" -> {
-                if (playerView == null || playerView.getPlayer() != player || playerView.getVideoSurfaceView() == null) return Result.UNAVAILABLE;
-                float aspectRatio = (float) propertyValue(parsed, playerView.getVideoAspectRatioOverride());
-                playerView.setVideoAspectRatioOverride(aspectRatio);
+                // 官方 PlayerView 无宽高比覆盖 API
+                return Result.UNAVAILABLE;
             }
             case "seek" -> {
                 if (!player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) || !player.isCurrentMediaItemSeekable()) return Result.UNAVAILABLE;
@@ -100,53 +100,34 @@ public final class ExoCommand {
     private static Result executeAudioTrack(Player player, Parsed parsed) {
         boolean applied;
         if (parsed.mode.equals("cycle")) {
-            applied = TrackSelectionUtil.cycleTrack(player, C.TRACK_TYPE_AUDIO, !parsed.reverse, true);
+            applied = TrackCycleUtil.cycleTrack(player, C.TRACK_TYPE_AUDIO, !parsed.reverse, true);
         } else if (parsed.mode.equals("cycle-values")) {
-            applied = TrackSelectionUtil.cycleTrack(player, C.TRACK_TYPE_AUDIO, parsed.trackIds, !parsed.reverse, false);
+            applied = TrackCycleUtil.cycleTrack(player, C.TRACK_TYPE_AUDIO, parsed.trackIds, !parsed.reverse, false);
         } else {
             applied = switch (parsed.trackIds.get(0)) {
-                case "no" -> TrackSelectionUtil.setTrackTypeDisabled(player, C.TRACK_TYPE_AUDIO, true);
-                case "auto" -> TrackSelectionUtil.resetTrackSelection(player, C.TRACK_TYPE_AUDIO);
-                default -> TrackSelectionUtil.selectTrack(player, C.TRACK_TYPE_AUDIO, parsed.trackIds.get(0));
+                case "no" -> TrackCycleUtil.setTrackTypeDisabled(player, C.TRACK_TYPE_AUDIO, true);
+                case "auto" -> TrackCycleUtil.resetTrackSelection(player, C.TRACK_TYPE_AUDIO);
+                default -> TrackCycleUtil.selectTrack(player, C.TRACK_TYPE_AUDIO, parsed.trackIds.get(0));
             };
         }
         return applied ? Result.APPLIED : Result.UNAVAILABLE;
     }
 
     private static Result executeChapter(PlayerManager manager, Player player, Parsed parsed) {
-        List<MediaChapter> chapters = manager.getCurrentMediaChapters();
-        if (chapters.isEmpty()) return Result.UNAVAILABLE;
-        int targetIndex;
-        MediaChapter current = null;
-        for (MediaChapter chapter : chapters) if (chapter.selected) current = chapter;
-        if (!parsed.mode.equals("add")) targetIndex = (int) propertyValue(parsed, current == null ? -1 : current.index);
-        else {
-            if (current == null) {
-                if (parsed.number < 0) return Result.UNAVAILABLE;
-                targetIndex = chapters.get(0).index;
-            } else {
-                targetIndex = current.index + (int) parsed.number;
-                if (parsed.number < 0 && current.timeUs != C.TIME_UNSET && player.getCurrentPosition() - current.timeUs / 1000 > CHAPTER_RESTART_THRESHOLD_MS) targetIndex = current.index;
-            }
-        }
-        MediaChapter target = null;
-        for (MediaChapter chapter : chapters) if (chapter.index == targetIndex) target = chapter;
-        if (target == null) return Result.UNAVAILABLE;
-        if (!manager.selectChapter(target)) return Result.UNAVAILABLE;
-        return Result.APPLIED;
+        // 章节信息来自光盘/定制管线，已摘除
+        return Result.UNAVAILABLE;
     }
 
     private static Result executeOffset(PlayerManager manager, Player player, Parsed parsed) {
         boolean subtitle = parsed.property.equals("sub-delay");
         if (subtitle && !manager.supportsSubtitleOffsets()) return Result.UNAVAILABLE;
-        if (!subtitle && (!player.isCommandAvailable(Player.COMMAND_SET_AUDIO_OFFSET) || (parsed.mode.equals("add") || parsed.values != null) && !player.isCommandAvailable(Player.COMMAND_GET_AUDIO_OFFSET))) return Result.UNAVAILABLE;
-        SubtitleOffsets subtitles = subtitle ? manager.getSubtitleOffsets() : null;
+        SubtitleDelay subtitles = subtitle ? manager.getSubtitleOffsets() : null;
         long currentOffsetMs = 0;
         if (parsed.mode.equals("add") || parsed.values != null) currentOffsetMs = subtitle ? subtitles.primaryMs : manager.getAudioOffsetMs();
         double offset = parsed.values == null ? currentOffsetMs + parsed.number * 1000
                 : propertyValue(parsed, currentOffsetMs / 1000.0) * 1000;
         if (!isMillis(offset)) return Result.UNAVAILABLE;
-        if (subtitle) manager.setSubtitleOffsets(new SubtitleOffsets(Math.round(offset), subtitles.secondaryMs));
+        if (subtitle) manager.setSubtitleOffsets(new SubtitleDelay(Math.round(offset), subtitles.secondaryMs));
         else manager.setAudioOffsetMs(Math.round(offset));
         return Result.APPLIED;
     }
@@ -279,7 +260,7 @@ public final class ExoCommand {
         Parsed parsed = parseNumeric(property, "set", text);
         if (parsed == null) return null;
         double value = parsed.number;
-        if (isVideoScale(property) && ((float) value <= 0 || value > VideoTransform.MAX_SCALE)) return null;
+        if (isVideoScale(property) && ((float) value <= 0 || value > MAX_VIDEO_SCALE)) return null;
         if (property.equals("speed") && ((float) value < SpeedSetting.MIN || (float) value > SpeedSetting.MAX)) return null;
         if (property.equals("volume") && (value < 0 || value > 100)) return null;
         if ((property.equals("sub-delay") || property.equals("audio-delay")) && !isMillis(value * 1000)) return null;

@@ -17,7 +17,6 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
-import androidx.media3.ui.PlayerSeekView;
 import androidx.media3.ui.PlayerView;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewbinding.ViewBinding;
@@ -57,6 +56,7 @@ import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.ui.adapter.ChannelAdapter;
 import com.fongmi.android.tv.ui.adapter.EpgDataAdapter;
 import com.fongmi.android.tv.ui.adapter.GroupAdapter;
+import com.fongmi.android.tv.ui.custom.SeekBarView;
 import com.fongmi.android.tv.ui.custom.PinchScaleFeedback;
 import com.fongmi.android.tv.ui.custom.TouchInput;
 import com.fongmi.android.tv.ui.dialog.CastDialog;
@@ -79,6 +79,7 @@ import com.fongmi.android.tv.utils.Util;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
+import master.flame.danmaku.ui.widget.DanmakuView;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -147,8 +148,13 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
     }
 
     @Override
-    protected PlayerSeekView getSeekView() {
+    protected SeekBarView getSeekView() {
         return mBinding.control.seek;
+    }
+
+    @Override
+    protected DanmakuView getDanmakuView() {
+        return mBinding.danmakuView;
     }
 
     @Override

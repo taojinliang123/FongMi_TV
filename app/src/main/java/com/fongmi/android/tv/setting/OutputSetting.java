@@ -1,7 +1,5 @@
 package com.fongmi.android.tv.setting;
 
-import androidx.media3.common.DolbyVisionOutputPolicy;
-
 import com.github.catvod.utils.Prefers;
 
 public class OutputSetting {
@@ -18,12 +16,11 @@ public class OutputSetting {
         if (PlayerSetting.isExo() && isTunnel() && getRender() == RENDER_TEXTURE) putTunnel(false);
     }
 
-    public static @DolbyVisionOutputPolicy.Mode int getDolbyVisionOutputPolicy() {
-        int mode = Prefers.getInt("output_dolby_vision_policy", DolbyVisionOutputPolicy.AUTO);
-        return mode >= DolbyVisionOutputPolicy.AUTO && mode <= DolbyVisionOutputPolicy.ASSUME_UNSUPPORTED ? mode : DolbyVisionOutputPolicy.AUTO;
+    public static @DolbyVisionPolicy.Mode int getDolbyVisionPolicy() {
+        return DolbyVisionPolicy.clamp(Prefers.getInt("output_dolby_vision_policy", DolbyVisionPolicy.AUTO));
     }
 
-    public static void putDolbyVisionOutputPolicy(@DolbyVisionOutputPolicy.Mode int mode) {
+    public static void putDolbyVisionPolicy(@DolbyVisionPolicy.Mode int mode) {
         Prefers.put("output_dolby_vision_policy", mode);
     }
 

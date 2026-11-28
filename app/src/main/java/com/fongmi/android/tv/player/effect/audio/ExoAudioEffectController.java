@@ -1,50 +1,89 @@
 package com.fongmi.android.tv.player.effect.audio;
 
-import android.os.Build;
+import android.media.audiofx.Equalizer;
 
-import androidx.media3.common.audio.AudioEffectParameters;
-import androidx.media3.common.audio.AudioEffectProcessor;
+import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.audio.AudioEqualizerController;
 
-import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.setting.AudioSetting;
 
+/**
+ * 音频效果（官方路径）：
+ * 均衡器改用系统 android.media.audiofx.Equalizer，挂在播放器当前音频会话上，
+ * 把 AudioSetting 的 10 段电平（millibel）按中心频率就近映射到设备均衡器频段。
+ * 原软件 DSP 的声道模式/平衡/中置增益/响度/稳定性/增益提升等无系统等价物，已摘除（设置项保留但不生效）。
+ */
 public final class ExoAudioEffectController {
 
-    private final AudioEqualizerController equalizer;
-    private final AudioEffectProcessor processor;
+    private Equalizer equalizer;
+    private int sessionId = -1;
 
-    public ExoAudioEffectController() {
-        this.equalizer = new AudioEqualizerController(App.get());
-        this.processor = new AudioEffectProcessor();
+    /** 官方路径没有可插入渲染管线的软件 AudioProcessor，恒为 null。 */
+    public AudioProcessor getProcessor() {
+        return null;
     }
 
-    public AudioEffectProcessor getProcessor() {
-        return processor;
+    public boolean apply(ExoPlayer player, boolean bypass) {
+        if (bypass) {
+            release();
+            return true;
+        }
+        boolean hasEffect = AudioSetting.isEnabled() || AudioSetting.getDialogue() != 0;
+        short[] levels = hasEffect ? AudioSetting.getAppliedLevels(AudioEffectBands.STANDARD) : new short[0];
+        boolean allZero = true;
+        for (short level : levels) if (level != 0) {
+            allZero = false;
+            break;
+        }
+        if (levels.length == 0 || allZero) {
+            release();
+            return true;
+        }
+        int session = player.getAudioSessionId();
+        if (session <= 0) return false;
+        try {
+            if (equalizer == null || sessionId != session) {
+                release();
+                equalizer = new Equalizer(0, session);
+                sessionId = session;
+            }
+            short[] range = equalizer.getBandLevelRange();
+            int bandCount = equalizer.getNumberOfBands();
+            for (int i = 0; i < levels.length; i++) {
+                int band = nearestBand(equalizer, bandCount, AudioEffectBands.STANDARD.getCenterFrequency(i) / 1000);
+                if (band < 0) continue;
+                short level = (short) Math.clamp(levels[i], range[0], range[1]);
+                equalizer.setBandLevel((short) band, level);
+            }
+            equalizer.setEnabled(true);
+            return true;
+        } catch (RuntimeException e) {
+            release();
+            return false;
+        }
     }
 
-    public boolean apply(ExoPlayer player, AudioEffectParameters config) {
-        if (config.hasEffect()) return applyEffect(player, config);
-        release();
-        return true;
-    }
-
-    private boolean applyEffect(ExoPlayer player, AudioEffectParameters config) {
-        boolean softwareEqualizer = config.hasBands() && Build.VERSION.SDK_INT < Build.VERSION_CODES.P;
-        boolean success = applyEqualizer(player, config, softwareEqualizer);
-        if (success) processor.setParameters(config, softwareEqualizer);
-        else processor.resetParameters();
-        return success;
-    }
-
-    private boolean applyEqualizer(ExoPlayer player, AudioEffectParameters config, boolean softwareEqualizer) {
-        if (!softwareEqualizer && config.hasBands()) return equalizer.apply(player, config);
-        equalizer.release();
-        return true;
+    private static int nearestBand(Equalizer equalizer, int bandCount, int frequencyHz) {
+        int best = -1;
+        int bestDistance = Integer.MAX_VALUE;
+        for (short band = 0; band < bandCount; band++) {
+            int distance = Math.abs(equalizer.getCenterFreq(band) / 1000 - frequencyHz);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = band;
+            }
+        }
+        return best;
     }
 
     public void release() {
-        equalizer.release();
-        processor.resetParameters();
+        if (equalizer != null) {
+            try {
+                equalizer.release();
+            } catch (RuntimeException ignored) {
+            }
+            equalizer = null;
+        }
+        sessionId = -1;
     }
 }

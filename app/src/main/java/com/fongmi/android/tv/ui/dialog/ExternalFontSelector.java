@@ -13,7 +13,6 @@ import androidx.fragment.app.Fragment;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.player.mpv.MpvConfigFile;
 import com.fongmi.android.tv.player.subtitle.ExternalFont;
 import com.fongmi.android.tv.utils.FileChooser;
 import com.fongmi.android.tv.utils.Notify;
@@ -87,7 +86,7 @@ final class ExternalFontSelector {
 
     private void readFonts(@Nullable ExternalFont.Item selected, int generation) {
         try {
-            File directory = MpvConfigFile.getSubtitleFontsDirectory();
+            File directory = ExternalFont.getMpvDirectory();
             List<ExternalFont.Entry> loaded = subtitles ? ExternalFont.getSubtitleEntries(directory, selected) : ExternalFont.getAll(directory);
             postResult(generation, () -> onLoaded(loaded));
         } catch (RuntimeException e) {

@@ -13,7 +13,6 @@ import android.view.View;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
-import androidx.media3.ui.PlayerSeekView;
 import androidx.media3.ui.PlayerView;
 import androidx.viewbinding.ViewBinding;
 
@@ -29,6 +28,7 @@ import com.fongmi.android.tv.player.media.MediaItemFactory;
 import com.fongmi.android.tv.service.DLNARendererService;
 import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.setting.PlayerSetting;
+import com.fongmi.android.tv.ui.custom.SeekBarView;
 import com.fongmi.android.tv.ui.custom.VodInput;
 import com.fongmi.android.tv.ui.dialog.DecoderSettingDialog;
 import com.fongmi.android.tv.ui.dialog.PlayerEngineDialog;
@@ -85,8 +85,13 @@ public class CastActivity extends PlaybackActivity implements VodInput.Listener 
     }
 
     @Override
-    protected PlayerSeekView getSeekView() {
+    protected SeekBarView getSeekView() {
         return mBinding.control.seek;
+    }
+
+    @Override
+    protected DanmakuView getDanmakuView() {
+        return mBinding.danmakuView;
     }
 
     @Override

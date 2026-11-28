@@ -8,7 +8,6 @@ import android.os.SystemClock;
 import androidx.annotation.Nullable;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
-import androidx.media3.common.DecoderMode;
 import androidx.media3.common.Format;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
@@ -56,10 +55,10 @@ public final class PlaybackLog {
         }
         body.add("engineRuntime", manager == null ? null : manager.getPlaybackLog());
         if (player == null) return;
-        DecoderMode audioMode = manager.getDecoderMode(C.TRACK_TYPE_AUDIO);
-        DecoderMode videoMode = manager.getDecoderMode(C.TRACK_TYPE_VIDEO);
+        DecodeMode audioMode = manager.getDecoderMode(C.TRACK_TYPE_AUDIO);
+        DecodeMode videoMode = manager.getDecoderMode(C.TRACK_TYPE_VIDEO);
         body.addProperty("playerId", Integer.toHexString(System.identityHashCode(player)));
-        body.addProperty("engine", manager.getEngine() == PlayerSetting.ENGINE_MPV ? "mpv" : "ExoPlayer");
+        body.addProperty("engine", "ExoPlayer");
         addUrl(body, manager.getUrl());
         if (player.isCommandAvailable(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)) body.addProperty("positionMs", manager.getPosition());
         body.addProperty("playbackState", player.getPlaybackState());

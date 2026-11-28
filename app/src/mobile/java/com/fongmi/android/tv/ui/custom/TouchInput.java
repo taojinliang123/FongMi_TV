@@ -9,8 +9,9 @@ import android.view.ScaleGestureDetector;
 import android.view.WindowManager;
 
 import androidx.annotation.NonNull;
-import androidx.media3.common.VideoTransform;
 import androidx.media3.ui.PlayerView;
+
+import android.view.View;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.setting.LiveSetting;
@@ -42,6 +43,7 @@ public final class TouchInput extends BaseInput<TouchInput.Listener> implements 
     private float translationY;
     private float initialBrightness;
     private float initialVolume;
+    private Transform transform = Transform.DEFAULT;
 
     public static TouchInput create(Activity activity, PlayerView videoView, Listener listener) {
         return new TouchInput(activity, videoView, listener);
@@ -76,7 +78,7 @@ public final class TouchInput extends BaseInput<TouchInput.Listener> implements 
         scaling = false;
         pinchScale.reset();
         listener.onPinchScaleEnd();
-        if (!videoView.getVideoTransform().equals(VideoTransform.DEFAULT)) videoView.animateVideoTransform(VideoTransform.DEFAULT, 250);
+        if (!transform.equals(Transform.DEFAULT)) animateVideoTransform(Transform.DEFAULT, 250);
     }
 
     public void setLock(boolean locked) {
@@ -85,7 +87,7 @@ public final class TouchInput extends BaseInput<TouchInput.Listener> implements 
     }
 
     public boolean isScaled() {
-        return !videoView.getVideoTransform().equals(VideoTransform.DEFAULT);
+        return !transform.equals(Transform.DEFAULT);
     }
 
     private boolean isMultiTouch(MotionEvent e) {
@@ -229,10 +231,10 @@ public final class TouchInput extends BaseInput<TouchInput.Listener> implements 
     public boolean onScaleBegin(@NonNull ScaleGestureDetector detector) {
         App.removeCallbacks(endScaleCooldown);
         if (!listener.isScaleEnabled() || hasScrollAction() || isSpeedPressActive() || locked || animating) return scaling = false;
-        videoView.finishVideoTransformAnimation();
-        VideoTransform transform = videoView.getVideoTransform();
+        finishVideoTransformAnimation();
+        Transform transform = this.transform;
         pinchScale.setScale(transform.scaleX, transform.scaleY);
-        pinchContentBounds.set(videoView.getVideoBounds());
+        pinchContentBounds.set(getVideoBounds());
         if (pinchContentBounds.isEmpty()) pinchContentBounds.set(0, 0, videoView.getWidth(), videoView.getHeight());
         pivotX = pinchContentBounds.centerX();
         pivotY = pinchContentBounds.centerY();
@@ -270,8 +272,8 @@ public final class TouchInput extends BaseInput<TouchInput.Listener> implements 
         if (scaling && listener.isScaleEnabled()) {
             float releasedX = PinchScale.releaseTranslation(translationX, pinchContentBounds.left, pinchContentBounds.right, pivotX, pinchScale.getScaleX(), pinchScale.getVisualScaleX(), videoView.getWidth());
             float releasedY = PinchScale.releaseTranslation(translationY, pinchContentBounds.top, pinchContentBounds.bottom, pivotY, pinchScale.getScaleY(), pinchScale.getVisualScaleY(), videoView.getHeight());
-            VideoTransform target = videoTransform(pinchScale.getScaleX(), pinchScale.getScaleY(), releasedX, releasedY);
-            if (!target.equals(videoView.getVideoTransform())) videoView.animateVideoTransform(target, 180);
+            Transform target = videoTransform(pinchScale.getScaleX(), pinchScale.getScaleY(), releasedX, releasedY);
+            if (!target.equals(transform)) animateVideoTransform(target, 180);
         }
         pinchScale.end();
         listener.onPinchScaleEnd();
@@ -289,17 +291,68 @@ public final class TouchInput extends BaseInput<TouchInput.Listener> implements 
         pinchScale.update(factor);
         if (PinchScale.shouldConstrainTranslation(previousScaleX, previousVisualScaleX, pinchScale.getScaleX(), pinchScale.getVisualScaleX())) translationX = PinchScale.constrainTranslation(translationX, pinchContentBounds.left, pinchContentBounds.right, pivotX, pinchScale.getVisualScaleX(), videoView.getWidth());
         if (PinchScale.shouldConstrainTranslation(previousScaleY, previousVisualScaleY, pinchScale.getScaleY(), pinchScale.getVisualScaleY())) translationY = PinchScale.constrainTranslation(translationY, pinchContentBounds.top, pinchContentBounds.bottom, pivotY, pinchScale.getVisualScaleY(), videoView.getHeight());
-        videoView.setVideoTransform(videoTransform(pinchScale.getVisualScaleX(), pinchScale.getVisualScaleY(), translationX, translationY));
+        setVideoTransform(videoTransform(pinchScale.getVisualScaleX(), pinchScale.getVisualScaleY(), translationX, translationY));
         listener.onPinchScale(pinchScale.getScaleX(), pinchScale.getScaleY());
         return true;
     }
 
-    private VideoTransform videoTransform(float scaleX, float scaleY, float translationX, float translationY) {
+    private Transform videoTransform(float scaleX, float scaleY, float translationX, float translationY) {
         float offsetX = translationX + (1 - scaleX) * (pivotX - pinchContentBounds.centerX());
         float offsetY = translationY + (1 - scaleY) * (pivotY - pinchContentBounds.centerY());
-        return new VideoTransform(scaleX, scaleY,
+        return new Transform(scaleX, scaleY,
                 offsetX / (pinchContentBounds.width() * scaleX),
                 offsetY / (pinchContentBounds.height() * scaleY));
+    }
+
+    // 官方 PlayerView 无视频变换 API：变换状态保存在本地，视觉上作用于视频 Surface
+    // （以画面中心为轴缩放 + 平移；与原定制实现的变换模型为近似等价）。
+    private record Transform(float scaleX, float scaleY, float panX, float panY) {
+        private static final Transform DEFAULT = new Transform(1f, 1f, 0f, 0f);
+    }
+
+    private RectF getVideoBounds() {
+        View surface = videoView.getVideoSurfaceView();
+        if (surface == null) return new RectF(0, 0, videoView.getWidth(), videoView.getHeight());
+        return new RectF(surface.getLeft(), surface.getTop(), surface.getRight(), surface.getBottom());
+    }
+
+    private void setVideoTransform(Transform target) {
+        transform = target;
+        applyTransform(target);
+    }
+
+    private void animateVideoTransform(Transform target, long durationMs) {
+        transform = target;
+        View surface = videoView.getVideoSurfaceView();
+        if (surface == null) return;
+        surface.animate().scaleX(target.scaleX).scaleY(target.scaleY)
+                .translationX(target.panX * contentWidth() * target.scaleX)
+                .translationY(target.panY * contentHeight() * target.scaleY)
+                .setDuration(durationMs).start();
+    }
+
+    private void finishVideoTransformAnimation() {
+        View surface = videoView.getVideoSurfaceView();
+        if (surface == null) return;
+        surface.animate().cancel();
+        applyTransform(transform);
+    }
+
+    private void applyTransform(Transform target) {
+        View surface = videoView.getVideoSurfaceView();
+        if (surface == null) return;
+        surface.setScaleX(target.scaleX);
+        surface.setScaleY(target.scaleY);
+        surface.setTranslationX(target.panX * contentWidth() * target.scaleX);
+        surface.setTranslationY(target.panY * contentHeight() * target.scaleY);
+    }
+
+    private float contentWidth() {
+        return pinchContentBounds.isEmpty() ? videoView.getWidth() : pinchContentBounds.width();
+    }
+
+    private float contentHeight() {
+        return pinchContentBounds.isEmpty() ? videoView.getHeight() : pinchContentBounds.height();
     }
 
     public interface Listener extends BaseInput.Listener {

@@ -5,7 +5,7 @@ import android.widget.CompoundButton;
 import android.widget.TextView;
 
 import androidx.annotation.Nullable;
-import androidx.media3.ui.danmaku.DanmakuConfig;
+import com.fongmi.android.tv.setting.DanmakuOptions;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.DialogDanmakuSettingBinding;
@@ -179,9 +179,9 @@ final class DanmakuSettingPanel {
 
     private void updateStyleSubSettings(int mode) {
         var appearance = binding.appearance;
-        applyVisible(mode == DanmakuConfig.STYLE_SHADOW, appearance.shadowAlphaRow, appearance.shadowAlphaSlider);
-        applyVisible(mode == DanmakuConfig.STYLE_STROKE, appearance.strokeWidthRow, appearance.strokeWidthSlider);
-        applyVisible(mode == DanmakuConfig.STYLE_PROJECTION, appearance.projectionOffsetXRow, appearance.projectionOffsetXSlider, appearance.projectionOffsetYRow, appearance.projectionOffsetYSlider, appearance.projectionAlphaRow, appearance.projectionAlphaSlider);
+        applyVisible(mode == DanmakuOptions.STYLE_SHADOW, appearance.shadowAlphaRow, appearance.shadowAlphaSlider);
+        applyVisible(mode == DanmakuOptions.STYLE_STROKE, appearance.strokeWidthRow, appearance.strokeWidthSlider);
+        applyVisible(mode == DanmakuOptions.STYLE_PROJECTION, appearance.projectionOffsetXRow, appearance.projectionOffsetXSlider, appearance.projectionOffsetYRow, appearance.projectionOffsetYSlider, appearance.projectionAlphaRow, appearance.projectionAlphaSlider);
     }
 
     private void applyVisible(boolean visible, View... views) {
@@ -190,7 +190,7 @@ final class DanmakuSettingPanel {
     }
 
     private void updateColorOverrideHint(int mode) {
-        binding.appearance.colorOverrideHint.setVisibility(mode != DanmakuConfig.COLOR_MODE_DEFAULT ? View.VISIBLE : View.GONE);
+        binding.appearance.colorOverrideHint.setVisibility(mode != DanmakuOptions.COLOR_MODE_DEFAULT ? View.VISIBLE : View.GONE);
     }
 
     private void onStyleModeChanged(int mode) {
@@ -221,32 +221,32 @@ final class DanmakuSettingPanel {
 
     private int styleChipForMode(int mode) {
         var appearance = binding.appearance;
-        if (mode == DanmakuConfig.STYLE_NONE) return appearance.styleNone.getId();
-        if (mode == DanmakuConfig.STYLE_SHADOW) return appearance.styleShadow.getId();
-        if (mode == DanmakuConfig.STYLE_PROJECTION) return appearance.styleProjection.getId();
+        if (mode == DanmakuOptions.STYLE_NONE) return appearance.styleNone.getId();
+        if (mode == DanmakuOptions.STYLE_SHADOW) return appearance.styleShadow.getId();
+        if (mode == DanmakuOptions.STYLE_PROJECTION) return appearance.styleProjection.getId();
         return appearance.styleStroke.getId();
     }
 
     private int styleModeForChip(int chipId) {
         var appearance = binding.appearance;
-        if (chipId == appearance.styleNone.getId()) return DanmakuConfig.STYLE_NONE;
-        if (chipId == appearance.styleShadow.getId()) return DanmakuConfig.STYLE_SHADOW;
-        if (chipId == appearance.styleProjection.getId()) return DanmakuConfig.STYLE_PROJECTION;
-        return DanmakuConfig.STYLE_STROKE;
+        if (chipId == appearance.styleNone.getId()) return DanmakuOptions.STYLE_NONE;
+        if (chipId == appearance.styleShadow.getId()) return DanmakuOptions.STYLE_SHADOW;
+        if (chipId == appearance.styleProjection.getId()) return DanmakuOptions.STYLE_PROJECTION;
+        return DanmakuOptions.STYLE_STROKE;
     }
 
     private int colorChipForMode(int mode) {
         var appearance = binding.appearance;
-        if (mode == DanmakuConfig.COLOR_MODE_COLORFUL) return appearance.colorColorful.getId();
-        if (mode == DanmakuConfig.COLOR_MODE_GRADIENT) return appearance.colorGradient.getId();
+        if (mode == DanmakuOptions.COLOR_MODE_COLORFUL) return appearance.colorColorful.getId();
+        if (mode == DanmakuOptions.COLOR_MODE_GRADIENT) return appearance.colorGradient.getId();
         return appearance.colorDefault.getId();
     }
 
     private int colorModeForChip(int chipId) {
         var appearance = binding.appearance;
-        if (chipId == appearance.colorColorful.getId()) return DanmakuConfig.COLOR_MODE_COLORFUL;
-        if (chipId == appearance.colorGradient.getId()) return DanmakuConfig.COLOR_MODE_GRADIENT;
-        return DanmakuConfig.COLOR_MODE_DEFAULT;
+        if (chipId == appearance.colorColorful.getId()) return DanmakuOptions.COLOR_MODE_COLORFUL;
+        if (chipId == appearance.colorGradient.getId()) return DanmakuOptions.COLOR_MODE_GRADIENT;
+        return DanmakuOptions.COLOR_MODE_DEFAULT;
     }
 
     private void setupFloat(Slider slider, TextView label, float value, String format, Consumer<Float> setter) {

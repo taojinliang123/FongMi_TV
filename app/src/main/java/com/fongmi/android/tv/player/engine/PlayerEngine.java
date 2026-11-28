@@ -2,31 +2,23 @@ package com.fongmi.android.tv.player.engine;
 
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
-import androidx.media3.common.DecoderMode;
-import androidx.media3.common.DiscMenuController;
-import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.TrackSelectionOverride;
-import androidx.media3.common.text.SubtitleContent;
-import androidx.media3.common.text.SubtitleOffsets;
-import androidx.media3.common.text.SubtitleSelectionState;
 import androidx.media3.ui.PlayerView;
 
 import com.fongmi.android.tv.bean.Sub;
+import com.fongmi.android.tv.player.DecodeMode;
 import com.fongmi.android.tv.player.effect.PlayerEffect;
 import com.fongmi.android.tv.player.media.PlaySpec;
+import com.fongmi.android.tv.player.subtitle.SubtitleDelay;
+import com.fongmi.android.tv.player.subtitle.SubtitleSelectionSnapshot;
 import com.google.gson.JsonObject;
 
 import java.util.List;
 
 public interface PlayerEngine {
-
-    @Nullable
-    default DiscMenuController getDiscMenuController() {
-        return null;
-    }
 
     Type getType();
 
@@ -52,16 +44,16 @@ public interface PlayerEngine {
 
     void release();
 
-    default List<DecoderMode> getSupportedDecoderModes(@C.TrackType int trackType) {
+    default List<DecodeMode> getSupportedDecoderModes(@C.TrackType int trackType) {
         return List.of();
     }
 
     @Nullable
-    default DecoderMode getDecoderMode(@C.TrackType int trackType) {
+    default DecodeMode getDecoderMode(@C.TrackType int trackType) {
         return null;
     }
 
-    default void setDecoderMode(@C.TrackType int trackType, DecoderMode mode) {
+    default void setDecoderMode(@C.TrackType int trackType, DecodeMode mode) {
     }
 
     default void prepareForNewMedia() {
@@ -121,34 +113,15 @@ public interface PlayerEngine {
     default void applySubtitleStyle() {
     }
 
-    default SubtitleSelectionState getSubtitleSelectionState() {
-        return SubtitleSelectionState.EMPTY;
+    default SubtitleSelectionSnapshot getSubtitleSelectionState() {
+        return SubtitleSelectionSnapshot.EMPTY;
     }
 
-    default SubtitleContent getSubtitleContent(TrackSelectionOverride selection) {
-        return SubtitleContent.UNSUPPORTED;
+    default SubtitleDelay getSubtitleOffsets() {
+        return SubtitleDelay.EMPTY;
     }
 
-    default void setSubtitleContentEnabled(boolean enabled) {
-    }
-
-    default boolean canRetrySubtitleContent(Format format) {
-        return false;
-    }
-
-    default void retrySubtitleContent(Format format) {
-    }
-
-    default boolean supportsSubtitleTranscript() {
-        return false;
-    }
-
-    default SubtitleOffsets getSubtitleOffsets() {
-        long offset = getPlayer().isCommandAvailable(Player.COMMAND_GET_TEXT_OFFSET) ? getPlayer().getTextOffsetMs() : 0;
-        return new SubtitleOffsets(offset, offset);
-    }
-
-    default void setSubtitleOffsets(SubtitleOffsets offsets) {
+    default void setSubtitleOffsets(SubtitleDelay offsets) {
     }
 
     default boolean supportsSubtitleOffsets() {
@@ -174,7 +147,6 @@ public interface PlayerEngine {
     }
 
     enum Type {
-        EXO,
-        MPV
+        EXO
     }
 }

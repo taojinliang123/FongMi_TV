@@ -112,7 +112,7 @@ abstract class PrepareRuntimeTask extends DefaultTask {
 
     private void prepareArchive(File output, String module, String abi, List<Map> files) {
         ZipFile.builder().setFile(inputArchive.get().asFile).get().withCloseable { source ->
-            if (module == 'python') PreparePythonAarTask.verifyPrepared(source, cxxAar.get().asFile, abi)
+            if (module == 'python' && cxxAar.isPresent()) PreparePythonAarTask.verifyPrepared(source, cxxAar.get().asFile, abi)
             def entries = source.entries
             while (entries.hasMoreElements()) PrepareRuntimeTask.collectArchiveEntry(source, entries.nextElement(), output, module, abi, files)
         }

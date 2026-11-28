@@ -11,7 +11,6 @@ import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
-import androidx.media3.common.audio.AudioChannelMode;
 import androidx.media3.exoplayer.ExoPlayer;
 
 import com.fongmi.android.tv.R;
@@ -19,7 +18,6 @@ import com.fongmi.android.tv.databinding.DialogAudioSettingBinding;
 import com.fongmi.android.tv.databinding.ViewSettingSliderBinding;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.player.effect.audio.AudioEffectBands;
-import com.fongmi.android.tv.player.effect.audio.AudioEffectConfig;
 import com.fongmi.android.tv.player.effect.audio.AudioEffectPreset;
 import com.fongmi.android.tv.player.effect.audio.AudioPresetLevels;
 import com.fongmi.android.tv.setting.AudioSetting;
@@ -214,7 +212,7 @@ final class AudioSettingPanel implements Player.Listener {
     }
 
     private void setChannelMode(int mode) {
-        if (!AudioChannelMode.isAvailable(mode, getAudioChannelCount())) return;
+        if (!AudioSetting.isChannelModeAvailable(mode, getAudioChannelCount())) return;
         if (AudioSetting.getChannelMode() == mode) return;
         previewOriginal(false);
         AudioSetting.putChannelMode(mode);
@@ -223,7 +221,7 @@ final class AudioSettingPanel implements Player.Listener {
 
     private void bindChannelMode() {
         int channelCount = getAudioChannelCount();
-        int mode = AudioChannelMode.resolve(AudioSetting.getChannelMode(), channelCount);
+        int mode = AudioSetting.resolveChannelMode(AudioSetting.getChannelMode(), channelCount);
         binding.channelModeGroup.setOnCheckedStateChangeListener(null);
         binding.channelModeGroup.check(chipForChannelMode(mode));
         binding.channelModeGroup.setOnCheckedStateChangeListener(this::onChannelModeChecked);
@@ -392,9 +390,9 @@ final class AudioSettingPanel implements Player.Listener {
         boolean hasBands = !bands.isEmpty();
         int channelCount = getAudioChannelCount();
         boolean active = AudioSetting.hasEffect(channelCount);
-        boolean channelMix = AudioChannelMode.isAvailable(channelCount);
-        boolean centerGain = AudioEffectConfig.isCenterGainAvailable(channelCount);
-        boolean balance = channelMix && AudioChannelMode.canBalance(AudioSetting.getChannelMode());
+        boolean channelMix = AudioSetting.isChannelMixAvailable(channelCount);
+        boolean centerGain = AudioSetting.isCenterGainAvailable(channelCount);
+        boolean balance = channelMix && AudioSetting.canBalanceChannel(AudioSetting.getChannelMode());
         unsupportedReason = !supported && isAudioOutputReady() ? getUnsupportedText() : 0;
         updateUnsupported();
         updateVisibility(hasBands, channelCount, channelMix, centerGain, balance);
@@ -530,17 +528,17 @@ final class AudioSettingPanel implements Player.Listener {
 
     private int chipForChannelMode(int mode) {
         int chip = binding.channelAuto.getId();
-        if (mode == AudioChannelMode.STEREO) chip = binding.channelStereo.getId();
-        else if (mode == AudioChannelMode.MONO) chip = binding.channelMono.getId();
-        else if (mode == AudioChannelMode.REVERSE) chip = binding.channelReverse.getId();
+        if (mode == AudioSetting.CHANNEL_STEREO) chip = binding.channelStereo.getId();
+        else if (mode == AudioSetting.CHANNEL_MONO) chip = binding.channelMono.getId();
+        else if (mode == AudioSetting.CHANNEL_REVERSE) chip = binding.channelReverse.getId();
         return chip;
     }
 
     private int channelModeForChip(int chipId) {
-        int mode = AudioChannelMode.AUTO;
-        if (chipId == binding.channelStereo.getId()) mode = AudioChannelMode.STEREO;
-        else if (chipId == binding.channelMono.getId()) mode = AudioChannelMode.MONO;
-        else if (chipId == binding.channelReverse.getId()) mode = AudioChannelMode.REVERSE;
+        int mode = AudioSetting.CHANNEL_AUTO;
+        if (chipId == binding.channelStereo.getId()) mode = AudioSetting.CHANNEL_STEREO;
+        else if (chipId == binding.channelMono.getId()) mode = AudioSetting.CHANNEL_MONO;
+        else if (chipId == binding.channelReverse.getId()) mode = AudioSetting.CHANNEL_REVERSE;
         return mode;
     }
 

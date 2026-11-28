@@ -5,10 +5,10 @@ import android.text.TextUtils;
 
 import androidx.annotation.Nullable;
 
-import androidx.media3.ui.danmaku.DanmakuConfig;
+
 
 import com.fongmi.android.tv.api.config.VodConfig;
-import com.fongmi.android.tv.player.mpv.MpvConfigFile;
+
 import com.fongmi.android.tv.player.subtitle.ExternalFont;
 import com.github.catvod.utils.Prefers;
 
@@ -106,7 +106,7 @@ public class DanmakuSetting {
 
     @Nullable
     public static ExternalFont.Item getFont() {
-        return ExternalFont.find(Prefers.getString("danmaku_font", ""), MpvConfigFile.getSubtitleFontsDirectory());
+        return ExternalFont.find(Prefers.getString("danmaku_font", ""), ExternalFont.getMpvDirectory());
     }
 
     public static void putFont(@Nullable ExternalFont.Item font) {
@@ -119,7 +119,7 @@ public class DanmakuSetting {
     }
 
     public static int getStyleMode() {
-        return Prefers.getInt("danmaku_style_mode", DanmakuConfig.STYLE_STROKE);
+        return Prefers.getInt("danmaku_style_mode", DanmakuOptions.STYLE_STROKE);
     }
 
     public static void putStyleMode(int value) {
@@ -127,7 +127,7 @@ public class DanmakuSetting {
     }
 
     public static int getColorMode() {
-        return Prefers.getInt("danmaku_color_mode", DanmakuConfig.COLOR_MODE_DEFAULT);
+        return Prefers.getInt("danmaku_color_mode", DanmakuOptions.COLOR_MODE_DEFAULT);
     }
 
     public static void putColorMode(int value) {
@@ -309,7 +309,7 @@ public class DanmakuSetting {
     }
 
     public static void resetAppearance() {
-        DanmakuConfig config = DanmakuConfig.DEFAULT;
+        DanmakuOptions config = DanmakuOptions.DEFAULT;
         putTextScale(config.textScale);
         putTransparency(config.transparency);
         putTextBold(config.textBold);
@@ -324,13 +324,13 @@ public class DanmakuSetting {
     }
 
     public static void resetTiming() {
-        DanmakuConfig config = DanmakuConfig.DEFAULT;
+        DanmakuOptions config = DanmakuOptions.DEFAULT;
         putDurationMs(config.durationMs);
         putFixedDurationMs(config.fixedDurationMs);
     }
 
     public static void resetDensity() {
-        DanmakuConfig config = DanmakuConfig.DEFAULT;
+        DanmakuOptions config = DanmakuOptions.DEFAULT;
         putMaxOnScreen(config.maxOnScreen);
         putScrollAreaRatio(config.scrollAreaRatio);
         putScrollGapRatio(config.scrollGapRatio);
@@ -341,7 +341,7 @@ public class DanmakuSetting {
     }
 
     public static void resetDisplay() {
-        DanmakuConfig config = DanmakuConfig.DEFAULT;
+        DanmakuOptions config = DanmakuOptions.DEFAULT;
         putShowScroll(config.showScroll);
         putShowTop(config.showTop);
         putShowBottom(config.showBottom);
@@ -351,8 +351,8 @@ public class DanmakuSetting {
         putShowSpecial(config.showSpecial);
     }
 
-    public static DanmakuConfig getConfig() {
-        return new DanmakuConfig.Builder()
+    public static DanmakuOptions getConfig() {
+        return new DanmakuOptions.Builder()
                 .setTextScale(getTextScale())
                 .setTransparency(getTransparency())
                 .setTextBold(isTextBold())

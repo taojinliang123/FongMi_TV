@@ -11,12 +11,10 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.ActivitySettingPlayerBinding;
 import com.fongmi.android.tv.impl.BufferListener;
 import com.fongmi.android.tv.impl.UaListener;
-import com.fongmi.android.tv.player.mpv.MpvUtil;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.dialog.BufferDialog;
-import com.fongmi.android.tv.ui.dialog.MpvConfDialog;
 import com.fongmi.android.tv.ui.dialog.UaDialog;
 import com.fongmi.android.tv.utils.ResUtil;
 
@@ -49,7 +47,6 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.engine.setOnClickListener(this::setEngine);
         mBinding.output.setOnClickListener(this::onOutputSetting);
         mBinding.adblock.setOnClickListener(this::setAdblock);
-        mBinding.mpvConf.setOnClickListener(this::onMpvConf);
         mBinding.background.setOnClickListener(this::onBackground);
         mBinding.buffer.setOnClickListener(this::onBuffer);
         mBinding.preload.setOnClickListener(this::onPreloadSetting);
@@ -60,7 +57,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         boolean exo = PlayerSetting.isExo();
         if (PlayerSetting.isBackgroundPiP()) PlayerSetting.putBackground(1);
         mBinding.buffer.setVisibility(exo ? View.VISIBLE : View.GONE);
-        mBinding.mpvConf.setVisibility(exo ? View.GONE : View.VISIBLE);
+        mBinding.mpvConf.setVisibility(View.GONE);
         int nextFocusDownId = exo ? R.id.buffer : R.id.ua;
         mBinding.adblock.setNextFocusDownId(nextFocusDownId);
         mBinding.background.setNextFocusDownId(nextFocusDownId);
@@ -69,14 +66,9 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
 
     private void setEngine(View view) {
         int index = (PlayerSetting.getEngine() + 1) % PlayerSetting.getEngineCount();
-        if (index == PlayerSetting.ENGINE_MPV && !MpvUtil.checkInstalled()) return;
         PlayerSetting.putEngine(index);
         updateEngine();
         setVisible();
-    }
-
-    private void onMpvConf(View view) {
-        MpvConfDialog.show(this);
     }
 
     private void updateEngine() {

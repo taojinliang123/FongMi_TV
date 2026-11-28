@@ -1,14 +1,11 @@
 package com.fongmi.android.tv.player.exo;
 
-import androidx.media3.common.Format;
-import androidx.media3.common.audio.AudioEffectParameters;
 import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.exoplayer.ExoPlayer;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.player.effect.PlayerEffect;
 import com.fongmi.android.tv.player.effect.audio.AudioEffectBands;
-import com.fongmi.android.tv.player.effect.audio.AudioEffectConfig;
 import com.fongmi.android.tv.player.effect.audio.ExoAudioEffectController;
 import com.fongmi.android.tv.player.effect.video.ExoVideoEffectController;
 import com.fongmi.android.tv.player.effect.video.VideoEffectProfile;
@@ -16,6 +13,11 @@ import com.fongmi.android.tv.setting.VideoSetting;
 
 import java.util.List;
 
+/**
+ * Exo 效果门面（官方 API）。原定制版的 getVideoEffectsSupport/getAudioProcessingSupport 查询不存在于
+ * 官方 Media3：视频效果改为默认可用（setVideoEffects 由官方管线处理），音频效果以系统 Equalizer
+ * 应用结果为准（失败后标记 audioEffectFailed 并回报错误文案）。
+ */
 public final class ExoPlayerEffect implements PlayerEffect {
 
     private final ExoAudioEffectController audioEffectController;
@@ -46,21 +48,23 @@ public final class ExoPlayerEffect implements PlayerEffect {
 
     @Override
     public boolean supportsVideoEffect() {
-        return player.getVideoEffectsSupport() == ExoPlayer.VIDEO_EFFECTS_SUPPORTED;
+        return player != null;
+    }
+
+    @Override
+    public boolean supportsVideoSharpness() {
+        // 官方 media3-effect 无锐化效果，VideoEffectProfile 的 sharpness 不生效。
+        return false;
     }
 
     @Override
     public int getVideoEffectError() {
-        return switch (player.getVideoEffectsSupport()) {
-            case ExoPlayer.VIDEO_EFFECTS_SUPPORTED -> 0;
-            case ExoPlayer.VIDEO_EFFECTS_UNSUPPORTED_DRM -> R.string.error_video_effect_drm;
-            case ExoPlayer.VIDEO_EFFECTS_UNSUPPORTED_TUNNELING -> R.string.error_video_effect_tunnel;
-            default -> R.string.error_video_effect_unsupported;
-        };
+        return player == null ? R.string.error_video_effect_unsupported : 0;
     }
 
     @Override
     public void applyVideoEffect() {
+        if (player == null) return;
         if (supportsVideoEffect()) videoEffectController.apply(player, getVideoProfile());
         else videoEffectController.clear(player);
     }
@@ -74,7 +78,7 @@ public final class ExoPlayerEffect implements PlayerEffect {
 
     @Override
     public boolean supportsAudioEffect() {
-        return player.getAudioProcessingSupport() == ExoPlayer.AUDIO_PROCESSING_SUPPORTED && !audioEffectFailed;
+        return player != null && !audioEffectFailed;
     }
 
     @Override
@@ -84,19 +88,14 @@ public final class ExoPlayerEffect implements PlayerEffect {
 
     @Override
     public int getAudioEffectError() {
-        return switch (player.getAudioProcessingSupport()) {
-            case ExoPlayer.AUDIO_PROCESSING_UNAVAILABLE -> 0;
-            case ExoPlayer.AUDIO_PROCESSING_SUPPORTED -> audioEffectFailed ? R.string.error_audio_effect_apply : 0;
-            case ExoPlayer.AUDIO_PROCESSING_UNSUPPORTED_PASSTHROUGH -> R.string.error_audio_effect_passthrough;
-            default -> R.string.error_audio_effect_unsupported;
-        };
+        if (player == null) return R.string.error_audio_effect_unsupported;
+        return audioEffectFailed ? R.string.error_audio_effect_apply : 0;
     }
 
     @Override
     public void applyAudioEffect() {
-        boolean support = player.getAudioProcessingSupport() == ExoPlayer.AUDIO_PROCESSING_SUPPORTED;
-        if (support) applyAudioConfig(getAudioChannelCount());
-        else clearAudioEffect();
+        if (player == null) return;
+        audioEffectFailed = !audioEffectController.apply(player, previewAudioEffect);
     }
 
     public void clearAudioEffect() {
@@ -113,30 +112,15 @@ public final class ExoPlayerEffect implements PlayerEffect {
 
     @Override
     public boolean supportsSkipSilence() {
-        return player.isSkipSilenceSupported();
+        return player != null;
     }
 
     @Override
     public void setSkipSilenceEnabled(boolean enabled) {
-        player.setSkipSilenceEnabled(enabled);
+        if (player != null) player.setSkipSilenceEnabled(enabled);
     }
 
     private VideoEffectProfile getVideoProfile() {
         return previewVideoEffect ? VideoEffectProfile.off() : VideoSetting.getAppliedProfile();
-    }
-
-    private AudioEffectParameters getAudioConfig(int channelCount) {
-        return previewAudioEffect ? AudioEffectParameters.DEFAULT : AudioEffectConfig.from(getAudioEffectBands(), channelCount);
-    }
-
-    private int getAudioChannelCount() {
-        Format format = player.getAudioFormat();
-        return format == null ? Format.NO_VALUE : format.channelCount;
-    }
-
-    private void applyAudioConfig(int channelCount) {
-        if (channelCount == Format.NO_VALUE) return;
-        AudioEffectParameters config = getAudioConfig(channelCount);
-        audioEffectFailed = !audioEffectController.apply(player, config);
     }
 }

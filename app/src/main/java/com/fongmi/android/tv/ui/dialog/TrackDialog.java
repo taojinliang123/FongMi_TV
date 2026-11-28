@@ -21,7 +21,7 @@ import androidx.media3.common.Format;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
-import androidx.media3.common.text.SubtitleSelectionState;
+import com.fongmi.android.tv.player.subtitle.SubtitleSelectionSnapshot;
 import androidx.media3.ui.DefaultTrackNameProvider;
 import androidx.media3.ui.TrackNameProvider;
 import androidx.viewbinding.ViewBinding;
@@ -188,7 +188,7 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
 
     private List<TrackAdapter.TrackItem> getTrack() {
         List<TrackAdapter.TrackItem> items = new ArrayList<>();
-        SubtitleSelectionState subtitleState = type == C.TRACK_TYPE_TEXT ? player.getSubtitleSelectionState() : SubtitleSelectionState.EMPTY;
+        SubtitleSelectionSnapshot subtitleState = type == C.TRACK_TYPE_TEXT ? player.getSubtitleSelectionSnapshot() : SubtitleSelectionSnapshot.EMPTY;
         int ordinal = 0;
         for (Tracks.Group trackGroup : player.getCurrentTracks().getGroups()) {
             if (trackGroup.getType() != type) continue;
@@ -197,7 +197,7 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
         return items;
     }
 
-    private TrackAdapter.TrackItem createTrackItem(Tracks.Group trackGroup, int index, int ordinal, SubtitleSelectionState subtitleState) {
+    private TrackAdapter.TrackItem createTrackItem(Tracks.Group trackGroup, int index, int ordinal, SubtitleSelectionSnapshot subtitleState) {
         Format format = trackGroup.getTrackFormat(index);
         boolean selected = trackGroup.isTrackSelected(index);
         String name = provider.getTrackName(format);
@@ -209,7 +209,7 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
     }
 
     @StringRes
-    private static int getSubtitleRole(SubtitleSelectionState state, Tracks.Group group, int trackIndex) {
+    private static int getSubtitleRole(SubtitleSelectionSnapshot state, Tracks.Group group, int trackIndex) {
         if (state.activeSecondarySelection == null) return 0;
         TrackSelectionOverride selection = new TrackSelectionOverride(group.getMediaTrackGroup(), trackIndex);
         if (state.isPrimary(selection)) return R.string.subtitle_primary_role;

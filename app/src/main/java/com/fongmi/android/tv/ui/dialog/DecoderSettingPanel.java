@@ -3,11 +3,11 @@ package com.fongmi.android.tv.ui.dialog;
 import android.view.View;
 
 import androidx.media3.common.C;
-import androidx.media3.common.DecoderMode;
+import com.fongmi.android.tv.player.DecodeMode;
 
 import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.databinding.DialogDecoderModeBinding;
-import com.fongmi.android.tv.databinding.ViewDecoderModeRowBinding;
+import com.fongmi.android.tv.databinding.DialogDecodeModeBinding;
+import com.fongmi.android.tv.databinding.ViewDecodeModeRowBinding;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.google.android.material.button.MaterialButton;
@@ -16,11 +16,11 @@ import java.util.List;
 
 final class DecoderSettingPanel {
 
-    private final DialogDecoderModeBinding binding;
+    private final DialogDecodeModeBinding binding;
     private final PlayerManager player;
     private int trackType = C.TRACK_TYPE_VIDEO;
 
-    DecoderSettingPanel(DialogDecoderModeBinding binding, PlayerManager player) {
+    DecoderSettingPanel(DialogDecodeModeBinding binding, PlayerManager player) {
         this.binding = binding;
         this.player = player;
     }
@@ -34,18 +34,14 @@ final class DecoderSettingPanel {
         binding.software.summary.setText(R.string.decoder_mode_software_detail);
         binding.ffmpeg.title.setText(R.string.decoder_mode_ffmpeg);
         binding.ffmpeg.summary.setText(R.string.decoder_mode_ffmpeg_detail);
-        boolean mpv = player.getEngine() == PlayerSetting.ENGINE_MPV;
-        binding.tabGroup.setVisibility(mpv ? View.GONE : View.VISIBLE);
+        binding.tabGroup.setVisibility(View.VISIBLE);
         trackType = C.TRACK_TYPE_VIDEO;
-        if (!mpv) {
-            SettingPanelViews.bindTabs(binding.tabGroup, getTabs(), index -> {
-                trackType = index == 0 ? C.TRACK_TYPE_VIDEO : C.TRACK_TYPE_AUDIO;
-                showModes();
-            });
-            PlaybackDialogFocus.selectFirstTab(binding.getRoot(), binding.tabGroup, binding.tabVideo);
-        }
+        SettingPanelViews.bindTabs(binding.tabGroup, getTabs(), index -> {
+            trackType = index == 0 ? C.TRACK_TYPE_VIDEO : C.TRACK_TYPE_AUDIO;
+            showModes();
+        });
+        PlaybackDialogFocus.selectFirstTab(binding.getRoot(), binding.tabGroup, binding.tabVideo);
         showModes();
-        if (mpv) PlaybackDialogFocus.request(binding.getRoot(), binding.auto.getRoot());
     }
 
     void release() {
@@ -61,25 +57,25 @@ final class DecoderSettingPanel {
     }
 
     private void showModes() {
-        List<DecoderMode> modes = player.getSupportedDecoderModes(trackType);
-        DecoderMode selected = player.getDecoderMode(trackType);
+        List<DecodeMode> modes = player.getSupportedDecodeModes(trackType);
+        DecodeMode selected = player.getDecodeMode(trackType);
         binding.unavailable.setVisibility(modes.isEmpty() ? View.VISIBLE : View.GONE);
-        bindMode(binding.auto, DecoderMode.AUTO, modes, selected);
-        bindMode(binding.hardware, DecoderMode.HARDWARE, modes, selected);
-        bindMode(binding.software, DecoderMode.SOFTWARE, modes, selected);
-        bindMode(binding.ffmpeg, DecoderMode.FFMPEG, modes, selected);
+        bindMode(binding.auto, DecodeMode.AUTO, modes, selected);
+        bindMode(binding.hardware, DecodeMode.HARDWARE, modes, selected);
+        bindMode(binding.software, DecodeMode.SOFTWARE, modes, selected);
+        bindMode(binding.ffmpeg, DecodeMode.FFMPEG, modes, selected);
     }
 
-    private void bindMode(ViewDecoderModeRowBinding row, DecoderMode mode, List<DecoderMode> modes, DecoderMode selected) {
+    private void bindMode(ViewDecodeModeRowBinding row, DecodeMode mode, List<DecodeMode> modes, DecodeMode selected) {
         row.getRoot().setVisibility(modes.contains(mode) ? View.VISIBLE : View.GONE);
         row.getRoot().setSelected(mode == selected);
         row.getRoot().setContentDescription(row.title.getText() + ", " + row.summary.getText());
         row.getRoot().setOnClickListener(view -> selectMode(mode));
     }
 
-    private void selectMode(DecoderMode mode) {
-        if (player.isReleased() || mode == player.getDecoderMode(trackType)) return;
-        player.setDecoderMode(trackType, mode);
+    private void selectMode(DecodeMode mode) {
+        if (player.isReleased() || mode == player.getDecodeMode(trackType)) return;
+        player.setDecodeMode(trackType, mode);
         showModes();
     }
 }
