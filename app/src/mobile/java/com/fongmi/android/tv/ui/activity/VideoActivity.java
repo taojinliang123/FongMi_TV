@@ -1347,8 +1347,12 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
 
     private void setTraffic() {
         Traffic.setSpeed(mBinding.progress.traffic);
-        String debug = player().getDebugInfo();
-        if (!debug.isEmpty()) mBinding.progress.traffic.setText(mBinding.progress.traffic.getText() + "\n" + debug);
+        try {
+            String debug = player().getDebugInfo();
+            if (!debug.isEmpty()) mBinding.progress.traffic.setText(mBinding.progress.traffic.getText() + "\n" + debug);
+        } catch (Throwable ignored) {
+            // 播放服务尚未绑定/已解绑时 player() 为空，诊断行跳过即可
+        }
         App.post(mR2, 1000);
     }
 
