@@ -121,30 +121,62 @@ public final class IjkPlayerAdapter extends BasePlayer {
     private boolean monitoring;
     private long monitorPosMs = -1;
     private int monitorPlayingTicks;
+
+    // 这套 ijk 构建的原生 getCurrentPosition 会冻结（软硬解都一样、画面却在播），
+    // 位置改由适配层按墙钟维护：播放时累进、暂停/缓冲时冻结、拖动时重置；
+    // 原生位置一旦恢复走动且与维护值偏差超过 2 秒，就对齐回原生值
+    private long clockBaseMs;
+    private long clockAnchorMs;
+    private boolean clockRunning;
+    private long lastNativePosMs = -1;
+
+    private long computePosition() {
+        if (!clockRunning) return clockBaseMs;
+        return clockBaseMs + (long) ((android.os.SystemClock.elapsedRealtime() - clockAnchorMs) * playbackParameters.speed);
+    }
+
+    private void clockFreeze() {
+        clockBaseMs = computePosition();
+        clockRunning = false;
+    }
+
+    private void clockResume() {
+        clockAnchorMs = android.os.SystemClock.elapsedRealtime();
+        clockRunning = true;
+    }
+
+    private void clockSet(long positionMs) {
+        clockBaseMs = Math.max(0, positionMs);
+        clockAnchorMs = android.os.SystemClock.elapsedRealtime();
+    }
     private volatile List<CuesWithTiming> timedCues = List.of();
     private List<Cue> lastCues = List.of();
     private CueGroup currentCueGroup = CueGroup.EMPTY_TIME_ZERO;
     private int subtitleGeneration;
 
-    // 状态进出以 ijk 事件为准（与 TVBoxOS 同构）；巡检做单向兜底，避免一直转圈：
-    // BUFFERING 中位置一动就回 READY；位置接口失效时（硬解路径时钟冻结），
-    // 已出画且 ijk 自报正在播放持续 2 秒，同样回 READY
+    // 状态进出以 ijk 事件为准（与 TVBoxOS 同构）；巡检做两件兜底：
+    // 1) BUFFERING 中已出画且 ijk 自报正在播放持续 2 秒，强制回 READY，避免一直转圈；
+    // 2) 原生位置恢复走动且与维护时钟偏差超过 2 秒时，把维护时钟对齐回原生位置
     private final Runnable progressMonitor = new Runnable() {
         @Override
         public void run() {
             if (released || !monitoring) return;
             if (prepared && state != STATE_ENDED) {
-                long pos = ijk.getCurrentPosition();
-                if (state == STATE_BUFFERING) {
-                    boolean moved = monitorPosMs >= 0 && pos != monitorPosMs;
-                    boolean playing = rendered && playWhenReady && ijk.isPlaying() && ++monitorPlayingTicks >= 4;
-                    if (moved || playing) {
-                        setLoading(false);
-                        setState(STATE_READY);
-                        notifyIsPlayingChanged();
-                    }
+                long nativePos = -1;
+                try {
+                    nativePos = ijk.getCurrentPosition();
+                } catch (Throwable ignored) {
                 }
-                monitorPosMs = pos;
+                if (nativePos > 0 && nativePos != lastNativePosMs && Math.abs(nativePos - computePosition()) > 2000) {
+                    clockSet(nativePos);
+                    if (clockRunning) clockResume();
+                }
+                if (nativePos >= 0) lastNativePosMs = nativePos;
+                if (state == STATE_BUFFERING && rendered && playWhenReady && ijk.isPlaying() && ++monitorPlayingTicks >= 4) {
+                    setLoading(false);
+                    setState(STATE_READY);
+                    notifyIsPlayingChanged();
+                }
             }
             updateCues(false);
             handler.postDelayed(this, 500);
@@ -301,6 +333,9 @@ public final class IjkPlayerAdapter extends BasePlayer {
         }
         pendingSeekMs = C.TIME_UNSET;
         setState(STATE_READY);
+        clockSet(seekPositionMs);
+        clockRunning = playWhenReady;
+        if (clockRunning) clockResume();
         // start-on-prepared=1 时 ijk 已自动开始，暂停意图需显式 pause 压住
         if (playWhenReady) ijk.start();
         else ijk.pause();
@@ -363,6 +398,9 @@ public final class IjkPlayerAdapter extends BasePlayer {
         Player.PositionInfo oldPosition = positionInfo(Math.max(0, getCurrentPosition()));
         Player.PositionInfo newPosition = positionInfo(seekPositionMs);
         for (Player.Listener listener : listeners) listener.onPositionDiscontinuity(oldPosition, newPosition, DISCONTINUITY_REASON_SEEK);
+        clockSet(seekPositionMs);
+        clockRunning = playWhenReady;
+        if (clockRunning) clockResume();
         updateCues(true);
     }
 
@@ -383,10 +421,15 @@ public final class IjkPlayerAdapter extends BasePlayer {
     private void setState(int newState) {
         if (state == newState) return;
         state = newState;
-        // 每次进入 BUFFERING 都重置巡检基准，避免拿旧位置误判
+        // 每次进入 BUFFERING 都重置巡检基准，避免拿旧位置误判；位置时钟随状态冻结/恢复
         if (newState == STATE_BUFFERING) {
             monitorPosMs = -1;
             monitorPlayingTicks = 0;
+            clockFreeze();
+        } else if (newState == STATE_READY && playWhenReady && prepared) {
+            clockResume();
+        } else if (newState == STATE_ENDED) {
+            clockFreeze();
         }
         for (Player.Listener listener : listeners) listener.onPlaybackStateChanged(newState);
     }
@@ -449,6 +492,9 @@ public final class IjkPlayerAdapter extends BasePlayer {
         videoSize = VideoSize.UNKNOWN;
         pendingSeekMs = startPositionMs;
         seekPositionMs = startPositionMs == C.TIME_UNSET ? 0 : startPositionMs;
+        clockSet(seekPositionMs);
+        clockRunning = false;
+        lastNativePosMs = -1;
         try {
             ijk.reset();
         } catch (Throwable ignored) {
@@ -534,8 +580,13 @@ public final class IjkPlayerAdapter extends BasePlayer {
         }
         this.playWhenReady = playWhenReady;
         if (prepared) {
-            if (playWhenReady) ijk.start();
-            else ijk.pause();
+            if (playWhenReady) {
+                ijk.start();
+                clockResume();
+            } else {
+                clockFreeze();
+                ijk.pause();
+            }
         }
         for (Player.Listener listener : listeners) listener.onPlayWhenReadyChanged(playWhenReady, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST);
         notifyIsPlayingChanged();
@@ -583,6 +634,9 @@ public final class IjkPlayerAdapter extends BasePlayer {
             pendingSeekMs = seekPositionMs;
             return;
         }
+        clockSet(seekPositionMs);
+        clockRunning = playWhenReady;
+        if (clockRunning) clockResume();
         try {
             ijk.seekTo(seekPositionMs);
         } catch (Throwable ignored) {
@@ -606,7 +660,10 @@ public final class IjkPlayerAdapter extends BasePlayer {
 
     @Override
     public void setPlaybackParameters(@NonNull PlaybackParameters playbackParameters) {
+        boolean running = clockRunning;
+        if (running) clockFreeze();
         this.playbackParameters = playbackParameters;
+        if (running) clockResume();
         try {
             ijk.setSpeed(playbackParameters.speed);
         } catch (Throwable ignored) {
@@ -676,11 +733,10 @@ public final class IjkPlayerAdapter extends BasePlayer {
     @Override
     public long getCurrentPosition() {
         if (!prepared) return pendingSeekMs == C.TIME_UNSET ? 0 : pendingSeekMs;
-        try {
-            return Math.max(0, ijk.getCurrentPosition());
-        } catch (Throwable e) {
-            return 0;
-        }
+        long position = computePosition();
+        long duration = getDuration();
+        if (duration != C.TIME_UNSET) position = Math.min(position, duration);
+        return Math.max(0, position);
     }
 
     @Override
