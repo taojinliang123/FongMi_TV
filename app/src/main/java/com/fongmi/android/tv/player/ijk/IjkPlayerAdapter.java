@@ -120,36 +120,23 @@ public final class IjkPlayerAdapter extends BasePlayer {
     private boolean rendered;
     private boolean monitoring;
     private long monitorPosMs = -1;
-    private int monitorStallTicks;
     private volatile List<CuesWithTiming> timedCues = List.of();
     private List<Cue> lastCues = List.of();
     private CueGroup currentCueGroup = CueGroup.EMPTY_TIME_ZERO;
     private int subtitleGeneration;
 
-    // ijk（含定制版）的 BUFFERING_END 会漏发、拖动后也不补发：不用事件窗口猜，改用 500ms
-    // 进度巡检统一对账——BUFFERING 中位置一动就回 READY；READY 中位置连续 1.5s 不动
-    // （且处于应播状态）才判真卡顿进 BUFFERING。覆盖打开、拖动、播放中卡顿三种场景
+    // 状态进出以 ijk 事件为准（与 TVBoxOS 同构，选项对齐后 BUFFERING_END 可正常到达）；
+    // 巡检只做单向兜底：万一 END 仍漏发，BUFFERING 中位置一动就回 READY，避免一直转圈
     private final Runnable progressMonitor = new Runnable() {
         @Override
         public void run() {
             if (released || !monitoring) return;
             if (prepared && state != STATE_ENDED) {
                 long pos = ijk.getCurrentPosition();
-                if (state == STATE_BUFFERING) {
-                    if (monitorPosMs >= 0 && pos != monitorPosMs) {
-                        setLoading(false);
-                        setState(STATE_READY);
-                        notifyIsPlayingChanged();
-                    }
-                } else if (state == STATE_READY && rendered && playWhenReady) {
-                    if (monitorPosMs >= 0 && pos == monitorPosMs) {
-                        if (++monitorStallTicks >= 3) {
-                            setLoading(true);
-                            setState(STATE_BUFFERING);
-                        }
-                    } else {
-                        monitorStallTicks = 0;
-                    }
+                if (state == STATE_BUFFERING && monitorPosMs >= 0 && pos != monitorPosMs) {
+                    setLoading(false);
+                    setState(STATE_READY);
+                    notifyIsPlayingChanged();
                 }
                 monitorPosMs = pos;
             }
@@ -162,7 +149,6 @@ public final class IjkPlayerAdapter extends BasePlayer {
         if (monitoring) return;
         monitoring = true;
         monitorPosMs = -1;
-        monitorStallTicks = 0;
         handler.removeCallbacks(progressMonitor);
         handler.postDelayed(progressMonitor, 500);
     }
@@ -308,7 +294,9 @@ public final class IjkPlayerAdapter extends BasePlayer {
         }
         pendingSeekMs = C.TIME_UNSET;
         setState(STATE_READY);
+        // start-on-prepared=1 时 ijk 已自动开始，暂停意图需显式 pause 压住
         if (playWhenReady) ijk.start();
+        else ijk.pause();
         notifyIsPlayingChanged();
     }
 
@@ -334,11 +322,9 @@ public final class IjkPlayerAdapter extends BasePlayer {
         if (released) return false;
         switch (what) {
             case IMediaPlayer.MEDIA_INFO_BUFFERING_START -> {
-                // 首帧前照常进 BUFFERING；首帧后不再轻信此事件，交给进度巡检判定
-                if (!rendered) {
-                    setLoading(true);
-                    if (prepared && state == STATE_READY) setState(STATE_BUFFERING);
-                }
+                // 与 TVBoxOS 一致：每次 BUFFERING_START 都进 BUFFERING，靠 END/首帧/巡检兜底回 READY
+                setLoading(true);
+                if (prepared && state == STATE_READY) setState(STATE_BUFFERING);
             }
             case IMediaPlayer.MEDIA_INFO_BUFFERING_END -> {
                 setLoading(false);
@@ -391,10 +377,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
         if (state == newState) return;
         state = newState;
         // 每次进入 BUFFERING 都重置巡检基准，避免拿旧位置误判
-        if (newState == STATE_BUFFERING) {
-            monitorPosMs = -1;
-            monitorStallTicks = 0;
-        }
+        if (newState == STATE_BUFFERING) monitorPosMs = -1;
         for (Player.Listener listener : listeners) listener.onPlaybackStateChanged(newState);
     }
 
