@@ -25,12 +25,12 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 public class SettingPlayerFragment extends BaseFragment implements UaListener, BufferListener {
 
-    private static final DecodeMode[] IJK_DECODE_MODES = {DecodeMode.AUTO, DecodeMode.HARDWARE, DecodeMode.SOFTWARE};
+    private static final DecodeMode[] DECODE_MODES = {DecodeMode.AUTO, DecodeMode.HARDWARE, DecodeMode.SOFTWARE};
 
     private FragmentSettingPlayerBinding mBinding;
     private String[] background;
     private String[] engine;
-    private String[] ijkDecode;
+    private String[] decode;
 
     public static SettingPlayerFragment newInstance() {
         return new SettingPlayerFragment();
@@ -45,7 +45,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     protected void initView() {
         setVisible();
         updateEngine();
-        updateIjkDecode();
+        updateDecode();
         mBinding.adblockText.setText(Setting.getSwitch(Setting.isAdblock()));
         mBinding.bufferText.setText(String.valueOf(PlayerSetting.getBuffer()));
         mBinding.backgroundText.setText((background = ResUtil.getStringArray(R.array.select_background))[PlayerSetting.getBackground()]);
@@ -54,7 +54,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     @Override
     protected void initEvent() {
         mBinding.engine.setOnClickListener(this::setEngine);
-        mBinding.ijkDecode.setOnClickListener(this::setIjkDecode);
+        mBinding.decode.setOnClickListener(this::setDecode);
         mBinding.output.setOnClickListener(this::onOutput);
         mBinding.adblock.setOnClickListener(this::setAdblock);
         mBinding.background.setOnClickListener(this::onBackground);
@@ -72,6 +72,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     private void setEngine(View view) {
         PlayerSetting.putEngine(PlayerSetting.nextEngine());
         updateEngine();
+        updateDecode();
         setVisible();
     }
 
@@ -80,23 +81,29 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.engineText.setText(engine[PlayerSetting.getEngine()]);
     }
 
-    private void setIjkDecode(View view) {
-        new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.player_ijk_decode).setNegativeButton(R.string.dialog_negative, null).setSingleChoiceItems(ijkDecode, ijkDecodeIndex(), (dialog, which) -> {
-            PlayerSetting.putDecoderMode(PlayerSetting.ENGINE_IJK, C.TRACK_TYPE_VIDEO, IJK_DECODE_MODES[which]);
-            updateIjkDecode();
+    // 解码行跟随当前引擎：EXO 时读写 EXO 的视频解码模式，IJK 时读写 IJK 的
+    private int decodeEngine() {
+        return PlayerSetting.isIjk() ? PlayerSetting.ENGINE_IJK : PlayerSetting.ENGINE_EXO;
+    }
+
+    private void setDecode(View view) {
+        new MaterialAlertDialogBuilder(requireActivity()).setTitle(PlayerSetting.isIjk() ? R.string.player_ijk_decode : R.string.player_exo_decode).setNegativeButton(R.string.dialog_negative, null).setSingleChoiceItems(decode, decodeIndex(), (dialog, which) -> {
+            PlayerSetting.putDecoderMode(decodeEngine(), C.TRACK_TYPE_VIDEO, DECODE_MODES[which]);
+            updateDecode();
             dialog.dismiss();
         }).show();
     }
 
-    private void updateIjkDecode() {
-        ijkDecode = new String[]{getString(R.string.decoder_mode_auto), getString(R.string.decoder_mode_hardware), getString(R.string.decoder_mode_software)};
-        mBinding.ijkDecodeText.setText(ijkDecode[ijkDecodeIndex()]);
+    private void updateDecode() {
+        decode = new String[]{getString(R.string.decoder_mode_auto), getString(R.string.decoder_mode_hardware), getString(R.string.decoder_mode_software)};
+        mBinding.decodeLabel.setText(PlayerSetting.isIjk() ? R.string.player_ijk_decode : R.string.player_exo_decode);
+        mBinding.decodeText.setText(decode[decodeIndex()]);
     }
 
-    private int ijkDecodeIndex() {
-        DecodeMode mode = PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_IJK, C.TRACK_TYPE_VIDEO);
+    private int decodeIndex() {
+        DecodeMode mode = PlayerSetting.getDecoderMode(decodeEngine(), C.TRACK_TYPE_VIDEO);
         if (mode == DecodeMode.FFMPEG) mode = DecodeMode.SOFTWARE;
-        for (int i = 0; i < IJK_DECODE_MODES.length; i++) if (IJK_DECODE_MODES[i] == mode) return i;
+        for (int i = 0; i < DECODE_MODES.length; i++) if (DECODE_MODES[i] == mode) return i;
         return 0;
     }
 

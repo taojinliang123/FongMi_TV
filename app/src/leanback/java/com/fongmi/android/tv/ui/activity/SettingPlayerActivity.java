@@ -22,11 +22,11 @@ import com.fongmi.android.tv.utils.ResUtil;
 
 public class SettingPlayerActivity extends BaseActivity implements UaListener, BufferListener {
 
-    private static final DecodeMode[] IJK_DECODE_MODES = {DecodeMode.AUTO, DecodeMode.HARDWARE, DecodeMode.SOFTWARE};
+    private static final DecodeMode[] DECODE_MODES = {DecodeMode.AUTO, DecodeMode.HARDWARE, DecodeMode.SOFTWARE};
 
     private ActivitySettingPlayerBinding mBinding;
     private String[] engine;
-    private String[] ijkDecode;
+    private String[] decode;
 
     public static void start(Activity activity) {
         activity.startActivity(new Intent(activity, SettingPlayerActivity.class));
@@ -41,7 +41,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
     protected void initView(Bundle savedInstanceState) {
         setVisible();
         updateEngine();
-        updateIjkDecode();
+        updateDecode();
         mBinding.engine.requestFocus();
         mBinding.adblockText.setText(Setting.getSwitch(Setting.isAdblock()));
         mBinding.bufferText.setText(String.valueOf(PlayerSetting.getBuffer()));
@@ -51,7 +51,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
     @Override
     protected void initEvent() {
         mBinding.engine.setOnClickListener(this::setEngine);
-        mBinding.ijkDecode.setOnClickListener(this::setIjkDecode);
+        mBinding.decode.setOnClickListener(this::setDecode);
         mBinding.output.setOnClickListener(this::onOutputSetting);
         mBinding.adblock.setOnClickListener(this::setAdblock);
         mBinding.background.setOnClickListener(this::onBackground);
@@ -74,6 +74,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
     private void setEngine(View view) {
         PlayerSetting.putEngine(PlayerSetting.nextEngine());
         updateEngine();
+        updateDecode();
         setVisible();
     }
 
@@ -82,20 +83,26 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.engineText.setText(engine[PlayerSetting.getEngine()]);
     }
 
-    private void setIjkDecode(View view) {
-        PlayerSetting.putDecoderMode(PlayerSetting.ENGINE_IJK, C.TRACK_TYPE_VIDEO, IJK_DECODE_MODES[(ijkDecodeIndex() + 1) % IJK_DECODE_MODES.length]);
-        updateIjkDecode();
+    // 解码行跟随当前引擎：EXO 时读写 EXO 的视频解码模式，IJK 时读写 IJK 的
+    private int decodeEngine() {
+        return PlayerSetting.isIjk() ? PlayerSetting.ENGINE_IJK : PlayerSetting.ENGINE_EXO;
     }
 
-    private void updateIjkDecode() {
-        ijkDecode = new String[]{ResUtil.getString(R.string.decoder_mode_auto), ResUtil.getString(R.string.decoder_mode_hardware), ResUtil.getString(R.string.decoder_mode_software)};
-        mBinding.ijkDecodeText.setText(ijkDecode[ijkDecodeIndex()]);
+    private void setDecode(View view) {
+        PlayerSetting.putDecoderMode(decodeEngine(), C.TRACK_TYPE_VIDEO, DECODE_MODES[(decodeIndex() + 1) % DECODE_MODES.length]);
+        updateDecode();
     }
 
-    private int ijkDecodeIndex() {
-        DecodeMode mode = PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_IJK, C.TRACK_TYPE_VIDEO);
+    private void updateDecode() {
+        decode = new String[]{ResUtil.getString(R.string.decoder_mode_auto), ResUtil.getString(R.string.decoder_mode_hardware), ResUtil.getString(R.string.decoder_mode_software)};
+        mBinding.decodeLabel.setText(PlayerSetting.isIjk() ? R.string.player_ijk_decode : R.string.player_exo_decode);
+        mBinding.decodeText.setText(decode[decodeIndex()]);
+    }
+
+    private int decodeIndex() {
+        DecodeMode mode = PlayerSetting.getDecoderMode(decodeEngine(), C.TRACK_TYPE_VIDEO);
         if (mode == DecodeMode.FFMPEG) mode = DecodeMode.SOFTWARE;
-        for (int i = 0; i < IJK_DECODE_MODES.length; i++) if (IJK_DECODE_MODES[i] == mode) return i;
+        for (int i = 0; i < DECODE_MODES.length; i++) if (DECODE_MODES[i] == mode) return i;
         return 0;
     }
 
@@ -141,7 +148,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         super.onResume();
         if (mBinding != null) {
             updateEngine();
-            updateIjkDecode();
+            updateDecode();
             setVisible();
         }
     }
