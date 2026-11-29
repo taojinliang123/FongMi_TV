@@ -86,7 +86,10 @@ public final class IjkPlayerEngine implements PlayerEngine {
     private void applyOptions() {
         IjkMediaPlayer ijk = player.getIjk();
         DecodeMode mode = getDecoderMode(C.TRACK_TYPE_VIDEO);
-        boolean hardware = mode != DecodeMode.SOFTWARE;
+        // 注意：这套定制 ijk 的 mediacodec 硬解路径时钟不走字（getCurrentPosition 冻结、
+        // BUFFERING_END 不发），TVBoxOS 默认用的就是软解码组。故 AUTO 也按软解处理，
+        // 只有显式选「硬件」才开 mediacodec
+        boolean hardware = mode == DecodeMode.HARDWARE;
         // 选项与 TVBoxOS 的默认 IJK 预设（软/硬解码组）+ 固定项逐项对齐：
         // 同一 ijk 构建在 TVBox 上靠 BUFFERING_END 正常收尾，选项不一致会让它漏发该事件、界面一直转圈
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", hardware ? 1 : 0);

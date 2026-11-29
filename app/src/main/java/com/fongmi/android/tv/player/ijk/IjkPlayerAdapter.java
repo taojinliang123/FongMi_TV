@@ -120,23 +120,29 @@ public final class IjkPlayerAdapter extends BasePlayer {
     private boolean rendered;
     private boolean monitoring;
     private long monitorPosMs = -1;
+    private int monitorPlayingTicks;
     private volatile List<CuesWithTiming> timedCues = List.of();
     private List<Cue> lastCues = List.of();
     private CueGroup currentCueGroup = CueGroup.EMPTY_TIME_ZERO;
     private int subtitleGeneration;
 
-    // 状态进出以 ijk 事件为准（与 TVBoxOS 同构，选项对齐后 BUFFERING_END 可正常到达）；
-    // 巡检只做单向兜底：万一 END 仍漏发，BUFFERING 中位置一动就回 READY，避免一直转圈
+    // 状态进出以 ijk 事件为准（与 TVBoxOS 同构）；巡检做单向兜底，避免一直转圈：
+    // BUFFERING 中位置一动就回 READY；位置接口失效时（硬解路径时钟冻结），
+    // 已出画且 ijk 自报正在播放持续 2 秒，同样回 READY
     private final Runnable progressMonitor = new Runnable() {
         @Override
         public void run() {
             if (released || !monitoring) return;
             if (prepared && state != STATE_ENDED) {
                 long pos = ijk.getCurrentPosition();
-                if (state == STATE_BUFFERING && monitorPosMs >= 0 && pos != monitorPosMs) {
-                    setLoading(false);
-                    setState(STATE_READY);
-                    notifyIsPlayingChanged();
+                if (state == STATE_BUFFERING) {
+                    boolean moved = monitorPosMs >= 0 && pos != monitorPosMs;
+                    boolean playing = rendered && playWhenReady && ijk.isPlaying() && ++monitorPlayingTicks >= 4;
+                    if (moved || playing) {
+                        setLoading(false);
+                        setState(STATE_READY);
+                        notifyIsPlayingChanged();
+                    }
                 }
                 monitorPosMs = pos;
             }
@@ -149,6 +155,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
         if (monitoring) return;
         monitoring = true;
         monitorPosMs = -1;
+        monitorPlayingTicks = 0;
         handler.removeCallbacks(progressMonitor);
         handler.postDelayed(progressMonitor, 500);
     }
@@ -377,7 +384,10 @@ public final class IjkPlayerAdapter extends BasePlayer {
         if (state == newState) return;
         state = newState;
         // 每次进入 BUFFERING 都重置巡检基准，避免拿旧位置误判
-        if (newState == STATE_BUFFERING) monitorPosMs = -1;
+        if (newState == STATE_BUFFERING) {
+            monitorPosMs = -1;
+            monitorPlayingTicks = 0;
+        }
         for (Player.Listener listener : listeners) listener.onPlaybackStateChanged(newState);
     }
 
