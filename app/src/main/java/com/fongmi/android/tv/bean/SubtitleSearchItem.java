@@ -17,6 +17,7 @@ public final class SubtitleSearchItem {
     public static final int SOURCE_ZIMUKU = 2;
     public static final int SOURCE_OPENSUBTITLES = 3;
     public static final int SOURCE_LOCAL = 4;
+    public static final int SOURCE_XUNLEI = 5;
 
     private final int id;
     private final int source;
@@ -82,6 +83,7 @@ public final class SubtitleSearchItem {
 
     public String getSourceLabel() {
         return switch (source) {
+            case SOURCE_XUNLEI -> "迅雷";
             case SOURCE_SUBHD -> "SubHD";
             case SOURCE_ZIMUKU -> "字幕库";
             case SOURCE_OPENSUBTITLES -> "OpenSubtitles";

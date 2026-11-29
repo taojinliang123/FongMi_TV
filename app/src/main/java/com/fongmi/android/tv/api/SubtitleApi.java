@@ -52,7 +52,7 @@ public class SubtitleApi {
 
     /**
      * 多源聚合搜索：page 为页序号（从 0 起），同一页并行查询已启用的源并按
-     * ASSRT、SubHD、OpenSubtitles、字幕库的顺序合并。无 token/key 的源自动跳过，
+     * ASSRT、迅雷、SubHD、OpenSubtitles、字幕库的顺序合并。无 token/key 的源自动跳过，
      * 单个源失败不影响其他源，全部失败才回调 error。
      */
     public static void search(String keyword, int page, Consumer<SubtitleSearchPage> success, Consumer<Exception> error) {
@@ -60,6 +60,7 @@ public class SubtitleApi {
         Task.execute(() -> {
             List<ProviderSearch> providers = new ArrayList<>();
             if (hasToken()) providers.add(() -> searchAssrt(keyword, page));
+            providers.add(() -> SubtitleProviders.searchXunlei(keyword, page));
             providers.add(() -> SubtitleProviders.searchSubhd(keyword, page));
             if (!TextUtils.isEmpty(SubtitleSetting.getOpensubtitlesKey())) providers.add(() -> SubtitleProviders.searchOpensubtitles(keyword, page));
             providers.add(() -> SubtitleProviders.searchZimuku(keyword, page));

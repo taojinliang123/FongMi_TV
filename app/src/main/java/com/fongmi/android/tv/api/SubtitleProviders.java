@@ -78,6 +78,26 @@ public final class SubtitleProviders {
         return String.join(" ", found);
     }
 
+    // ---------- 迅雷 ----------
+
+    public static Result searchXunlei(String keyword, int page) throws IOException {
+        if (page > 0) return Result.empty();
+        String text = get("https://api-shoulei-ssl.xunlei.com/oracle/subtitle?name=" + encode(keyword), "");
+        JsonObject root = JsonParser.parseString(text).getAsJsonObject();
+        if (!root.has("code") || root.get("code").getAsInt() != 0) throw new IOException("迅雷字幕接口异常");
+        List<SubtitleSearchItem> items = new ArrayList<>();
+        JsonArray data = root.has("data") ? root.getAsJsonArray("data") : new JsonArray();
+        for (JsonElement element : data) {
+            JsonObject object = element.getAsJsonObject();
+            String name = object.has("name") ? object.get("name").getAsString() : "";
+            String url = object.has("url") ? object.get("url").getAsString() : "";
+            if (TextUtils.isEmpty(name) || !url.startsWith("http")) continue;
+            String ext = object.has("ext") ? object.get("ext").getAsString() : "";
+            items.add(SubtitleSearchItem.fromSource(SubtitleSearchItem.SOURCE_XUNLEI, "", name, url, ext.toUpperCase(java.util.Locale.ROOT)));
+        }
+        return new Result(items, false);
+    }
+
     // ---------- SubHD ----------
 
     private static final Pattern SUBHD_TITLE = Pattern.compile("class=\"link-dark align-middle\" href='/a/([A-Za-z0-9]+)'[^>]*>([^<]+)</a>");
