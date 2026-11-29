@@ -89,6 +89,50 @@ public final class IjkPlayerAdapter extends BasePlayer {
     private boolean preparing;
     private boolean prepared;
     private boolean released;
+    private boolean rendered;
+    private long stallPosMs;
+    private long bufferingWatchPosMs;
+
+    // ijk（含定制版）会漏发 MEDIA_INFO_BUFFERING_END：进入 BUFFERING 后用进度自检，
+    // 位置在走就按已就绪处理，避免画面已播却一直转圈
+    private final Runnable bufferingWatchdog = new Runnable() {
+        @Override
+        public void run() {
+            if (released || !prepared || state != STATE_BUFFERING) return;
+            long pos = ijk.getCurrentPosition();
+            if (pos > bufferingWatchPosMs) {
+                setLoading(false);
+                setState(STATE_READY);
+                notifyIsPlayingChanged();
+                return;
+            }
+            bufferingWatchPosMs = pos;
+            handler.postDelayed(this, 800);
+        }
+    };
+
+    // 首帧已出后又报 BUFFERING_START 先不急着转圈：800ms 内位置在走就忽略，真停住才进 BUFFERING
+    private final Runnable stallCheck = new Runnable() {
+        @Override
+        public void run() {
+            if (released || !prepared || state != STATE_READY) return;
+            if (ijk.getCurrentPosition() > stallPosMs) return;
+            setLoading(true);
+            setState(STATE_BUFFERING);
+            armBufferingWatchdog();
+        }
+    };
+
+    private void armBufferingWatchdog() {
+        bufferingWatchPosMs = ijk.getCurrentPosition();
+        handler.removeCallbacks(bufferingWatchdog);
+        handler.postDelayed(bufferingWatchdog, 800);
+    }
+
+    private void cancelBufferingChecks() {
+        handler.removeCallbacks(bufferingWatchdog);
+        handler.removeCallbacks(stallCheck);
+    }
 
     public IjkPlayerAdapter() {
         ijk = new IjkMediaPlayer();
@@ -120,6 +164,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
         if (released) return;
         preparing = false;
         prepared = true;
+        cancelBufferingChecks();
         setLoading(false);
         updateTimeline();
         if (pendingSeekMs != C.TIME_UNSET && pendingSeekMs > 0) {
@@ -152,15 +197,27 @@ public final class IjkPlayerAdapter extends BasePlayer {
         if (released) return false;
         switch (what) {
             case IMediaPlayer.MEDIA_INFO_BUFFERING_START -> {
-                setLoading(true);
-                if (prepared && state == STATE_READY) setState(STATE_BUFFERING);
+                if (!rendered) {
+                    setLoading(true);
+                    if (prepared && state == STATE_READY) setState(STATE_BUFFERING);
+                    if (prepared) armBufferingWatchdog();
+                } else {
+                    stallPosMs = ijk.getCurrentPosition();
+                    handler.removeCallbacks(stallCheck);
+                    handler.postDelayed(stallCheck, 800);
+                }
             }
             case IMediaPlayer.MEDIA_INFO_BUFFERING_END -> {
+                cancelBufferingChecks();
                 setLoading(false);
                 if (prepared && state == STATE_BUFFERING) setState(STATE_READY);
                 notifyIsPlayingChanged();
             }
             case IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> {
+                rendered = true;
+                cancelBufferingChecks();
+                setLoading(false);
+                if (prepared && state == STATE_BUFFERING) setState(STATE_READY);
                 for (Player.Listener listener : listeners) listener.onRenderedFirstFrame();
             }
         }
@@ -255,6 +312,8 @@ public final class IjkPlayerAdapter extends BasePlayer {
         playerError = null;
         prepared = false;
         preparing = false;
+        rendered = false;
+        cancelBufferingChecks();
         bufferedPercent = 0;
         videoSize = VideoSize.UNKNOWN;
         pendingSeekMs = startPositionMs;
