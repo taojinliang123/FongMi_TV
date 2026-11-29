@@ -5,12 +5,14 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
 
+import androidx.media3.common.C;
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.ActivitySettingPlayerBinding;
 import com.fongmi.android.tv.impl.BufferListener;
 import com.fongmi.android.tv.impl.UaListener;
+import com.fongmi.android.tv.player.DecodeMode;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.base.BaseActivity;
@@ -20,8 +22,11 @@ import com.fongmi.android.tv.utils.ResUtil;
 
 public class SettingPlayerActivity extends BaseActivity implements UaListener, BufferListener {
 
+    private static final DecodeMode[] IJK_DECODE_MODES = {DecodeMode.AUTO, DecodeMode.HARDWARE, DecodeMode.SOFTWARE};
+
     private ActivitySettingPlayerBinding mBinding;
     private String[] engine;
+    private String[] ijkDecode;
 
     public static void start(Activity activity) {
         activity.startActivity(new Intent(activity, SettingPlayerActivity.class));
@@ -36,6 +41,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
     protected void initView(Bundle savedInstanceState) {
         setVisible();
         updateEngine();
+        updateIjkDecode();
         mBinding.engine.requestFocus();
         mBinding.adblockText.setText(Setting.getSwitch(Setting.isAdblock()));
         mBinding.bufferText.setText(String.valueOf(PlayerSetting.getBuffer()));
@@ -45,6 +51,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
     @Override
     protected void initEvent() {
         mBinding.engine.setOnClickListener(this::setEngine);
+        mBinding.ijkDecode.setOnClickListener(this::setIjkDecode);
         mBinding.output.setOnClickListener(this::onOutputSetting);
         mBinding.adblock.setOnClickListener(this::setAdblock);
         mBinding.background.setOnClickListener(this::onBackground);
@@ -73,6 +80,23 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
     private void updateEngine() {
         engine = ResUtil.getStringArray(R.array.select_engine);
         mBinding.engineText.setText(engine[PlayerSetting.getEngine()]);
+    }
+
+    private void setIjkDecode(View view) {
+        PlayerSetting.putDecoderMode(PlayerSetting.ENGINE_IJK, C.TRACK_TYPE_VIDEO, IJK_DECODE_MODES[(ijkDecodeIndex() + 1) % IJK_DECODE_MODES.length]);
+        updateIjkDecode();
+    }
+
+    private void updateIjkDecode() {
+        ijkDecode = new String[]{ResUtil.getString(R.string.decoder_mode_auto), ResUtil.getString(R.string.decoder_mode_hardware), ResUtil.getString(R.string.decoder_mode_software)};
+        mBinding.ijkDecodeText.setText(ijkDecode[ijkDecodeIndex()]);
+    }
+
+    private int ijkDecodeIndex() {
+        DecodeMode mode = PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_IJK, C.TRACK_TYPE_VIDEO);
+        if (mode == DecodeMode.FFMPEG) mode = DecodeMode.SOFTWARE;
+        for (int i = 0; i < IJK_DECODE_MODES.length; i++) if (IJK_DECODE_MODES[i] == mode) return i;
+        return 0;
     }
 
     private void onBuffer(View view) {
@@ -117,6 +141,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         super.onResume();
         if (mBinding != null) {
             updateEngine();
+            updateIjkDecode();
             setVisible();
         }
     }

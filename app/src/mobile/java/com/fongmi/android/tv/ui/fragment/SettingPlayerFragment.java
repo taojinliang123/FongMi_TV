@@ -6,12 +6,14 @@ import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.media3.common.C;
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.FragmentSettingPlayerBinding;
 import com.fongmi.android.tv.impl.BufferListener;
 import com.fongmi.android.tv.impl.UaListener;
+import com.fongmi.android.tv.player.DecodeMode;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.activity.HomeActivity;
@@ -23,9 +25,12 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 public class SettingPlayerFragment extends BaseFragment implements UaListener, BufferListener {
 
+    private static final DecodeMode[] IJK_DECODE_MODES = {DecodeMode.AUTO, DecodeMode.HARDWARE, DecodeMode.SOFTWARE};
+
     private FragmentSettingPlayerBinding mBinding;
     private String[] background;
     private String[] engine;
+    private String[] ijkDecode;
 
     public static SettingPlayerFragment newInstance() {
         return new SettingPlayerFragment();
@@ -40,6 +45,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     protected void initView() {
         setVisible();
         updateEngine();
+        updateIjkDecode();
         mBinding.adblockText.setText(Setting.getSwitch(Setting.isAdblock()));
         mBinding.bufferText.setText(String.valueOf(PlayerSetting.getBuffer()));
         mBinding.backgroundText.setText((background = ResUtil.getStringArray(R.array.select_background))[PlayerSetting.getBackground()]);
@@ -48,6 +54,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     @Override
     protected void initEvent() {
         mBinding.engine.setOnClickListener(this::setEngine);
+        mBinding.ijkDecode.setOnClickListener(this::setIjkDecode);
         mBinding.output.setOnClickListener(this::onOutput);
         mBinding.adblock.setOnClickListener(this::setAdblock);
         mBinding.background.setOnClickListener(this::onBackground);
@@ -71,6 +78,26 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     private void updateEngine() {
         engine = ResUtil.getStringArray(R.array.select_engine);
         mBinding.engineText.setText(engine[PlayerSetting.getEngine()]);
+    }
+
+    private void setIjkDecode(View view) {
+        new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.player_ijk_decode).setNegativeButton(R.string.dialog_negative, null).setSingleChoiceItems(ijkDecode, ijkDecodeIndex(), (dialog, which) -> {
+            PlayerSetting.putDecoderMode(PlayerSetting.ENGINE_IJK, C.TRACK_TYPE_VIDEO, IJK_DECODE_MODES[which]);
+            updateIjkDecode();
+            dialog.dismiss();
+        }).show();
+    }
+
+    private void updateIjkDecode() {
+        ijkDecode = new String[]{getString(R.string.decoder_mode_auto), getString(R.string.decoder_mode_hardware), getString(R.string.decoder_mode_software)};
+        mBinding.ijkDecodeText.setText(ijkDecode[ijkDecodeIndex()]);
+    }
+
+    private int ijkDecodeIndex() {
+        DecodeMode mode = PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_IJK, C.TRACK_TYPE_VIDEO);
+        if (mode == DecodeMode.FFMPEG) mode = DecodeMode.SOFTWARE;
+        for (int i = 0; i < IJK_DECODE_MODES.length; i++) if (IJK_DECODE_MODES[i] == mode) return i;
+        return 0;
     }
 
     private void onBuffer(View view) {
