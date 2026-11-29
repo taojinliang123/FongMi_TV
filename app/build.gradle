@@ -134,7 +134,10 @@ tasks.configureEach { task ->
 dependencies {
     implementation fileTree(dir: "libs", include: ["*.aar"])
     implementation project(':catvod')
-    implementation project(':chaquo')
+    implementation(project(':chaquo')) {
+        // chaquopy_java 带的 annotations-java5 与工程已有的 org.jetbrains:annotations 类重复
+        exclude group: 'org.jetbrains', module: 'annotations-java5'
+    }
     implementation libs.appcompat
     implementation libs.lifecycle.service
     implementation libs.media

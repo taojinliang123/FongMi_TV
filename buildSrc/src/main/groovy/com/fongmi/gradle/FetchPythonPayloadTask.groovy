@@ -49,19 +49,27 @@ abstract class FetchPythonPayloadTask extends DefaultTask {
         if (target.isFile() && sha256(target) == expectedSha256) return
         target.parentFile.mkdirs()
         File temporary = new File(target.parentFile, target.name + '.tmp')
-        def connection = new URL(url).openConnection()
-        connection.setRequestProperty('User-Agent', 'TV-Python-Bundled')
-        connection.connectTimeout = 30000
-        connection.readTimeout = 180000
-        connection.instanceFollowRedirects = true
-        connection.inputStream.withStream { input ->
-            temporary.withOutputStream { output -> output << input }
+        IOException failure = null
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            try {
+                def connection = new URL(url).openConnection()
+                connection.setRequestProperty('User-Agent', 'TV-Python-Bundled')
+                connection.connectTimeout = 30000
+                connection.readTimeout = 180000
+                connection.instanceFollowRedirects = true
+                connection.inputStream.withStream { input ->
+                    temporary.withOutputStream { output -> output << input }
+                }
+                if (sha256(temporary) != expectedSha256) throw new IOException("Python runtime payload checksum mismatch: ${url}")
+                Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                return
+            } catch (IOException e) {
+                failure = e
+                if (attempt < 3) Thread.sleep(5000)
+            }
         }
-        if (sha256(temporary) != expectedSha256) {
-            temporary.delete()
-            throw new GradleException("Python runtime payload checksum mismatch: ${url}")
-        }
-        Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        temporary.delete()
+        throw new GradleException("Unable to download Python runtime payload: ${url}", failure)
     }
 
     static void extract(File apk, String abi, File root) {
