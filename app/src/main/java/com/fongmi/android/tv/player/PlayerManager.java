@@ -143,10 +143,6 @@ public class PlayerManager implements ParseCallback {
         return engine == null ? null : engine.getPlaybackLog();
     }
 
-    public String getDebugInfo() {
-        return engine == null ? "" : engine.debugInfo();
-    }
-
     private void beginPlaybackAttempt(boolean newMedia) {
         if (newMedia || playbackId == null) resetPlaybackAttempt();
         playbackAttempt++;

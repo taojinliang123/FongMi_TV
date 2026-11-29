@@ -44,11 +44,6 @@ public final class IjkPlayerEngine implements PlayerEngine {
     }
 
     @Override
-    public String debugInfo() {
-        return player.debugInfo();
-    }
-
-    @Override
     public int getAudioChannelCount() {
         return Format.NO_VALUE;
     }

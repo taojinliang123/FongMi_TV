@@ -152,19 +152,6 @@ public final class IjkPlayerAdapter extends BasePlayer {
         clockAnchorMs = android.os.SystemClock.elapsedRealtime();
     }
 
-    /** 临时诊断输出：界面每秒刷新展示，定位 IJK 状态/时钟问题后移除 */
-    public String debugInfo() {
-        long nativePos = -1;
-        boolean playing = false;
-        try {
-            nativePos = ijk.getCurrentPosition();
-            playing = ijk.isPlaying();
-        } catch (Throwable ignored) {
-        }
-        return "st" + state + " ld" + (loading ? 1 : 0) + " np" + nativePos + " cp" + computePosition()
-                + " run" + (clockRunning ? 1 : 0) + " ip" + (playing ? 1 : 0) + " rd" + (rendered ? 1 : 0)
-                + " bf" + bufferedPercent + " pw" + (playWhenReady ? 1 : 0) + " mon" + (monitoring ? 1 : 0);
-    }
     private volatile List<CuesWithTiming> timedCues = List.of();
     private List<Cue> lastCues = List.of();
     private CueGroup currentCueGroup = CueGroup.EMPTY_TIME_ZERO;

@@ -1347,12 +1347,6 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
 
     private void setTraffic() {
         Traffic.setSpeed(mBinding.progress.traffic);
-        try {
-            String debug = player().getDebugInfo();
-            if (!debug.isEmpty()) mBinding.progress.traffic.setText(mBinding.progress.traffic.getText() + "\n" + debug);
-        } catch (Throwable ignored) {
-            // 播放服务尚未绑定/已解绑时 player() 为空，诊断行跳过即可
-        }
         App.post(mR2, 1000);
     }
 
@@ -1661,8 +1655,6 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
             }
         }
         String text = width == 0 && height == 0 ? "" : width + " x " + height;
-        String debug = player().getDebugInfo();
-        if (!debug.isEmpty()) text = text.isEmpty() ? debug : text + " " + debug;
         if (!text.contentEquals(mBinding.control.size.getText())) mBinding.control.size.setText(text);
     }
 
