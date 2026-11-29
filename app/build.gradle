@@ -1,5 +1,6 @@
 import com.android.build.api.artifact.SingleArtifact
 import com.fongmi.gradle.AbiApkPackaging
+import com.fongmi.gradle.FetchIjkPayloadTask
 import com.fongmi.gradle.FetchPythonPayloadTask
 
 plugins {
@@ -64,7 +65,7 @@ android {
 
     sourceSets {
         main {
-            jniLibs.srcDirs = ['src/main/jniLibs', layout.buildDirectory.dir('generated/pythonPayload/libs').get().asFile]
+            jniLibs.srcDirs = ['src/main/jniLibs', layout.buildDirectory.dir('generated/pythonPayload/libs').get().asFile, layout.buildDirectory.dir('generated/ijkPayload/libs').get().asFile]
         }
         arm64 {
             assets.srcDirs = ['src/arm64/assets', layout.buildDirectory.dir('generated/pythonPayload/assetsArm64').get().asFile]
@@ -131,6 +132,14 @@ tasks.configureEach { task ->
     if (task.name.startsWith('merge') && (task.name.endsWith('Assets') || task.name.endsWith('JniLibFolders'))) task.dependsOn(fetchPythonPayload)
 }
 
+// TVBoxOS 定制 ijk 的原生库不入仓库：构建时从其仓库固定提交拉取并校验到 generated 目录（Java 层源码已内置）
+def fetchIjkPayload = tasks.register('fetchIjkPayload', FetchIjkPayloadTask) { task ->
+    task.outputDirectory.set(layout.buildDirectory.dir('generated/ijkPayload'))
+}
+tasks.configureEach { task ->
+    if (task.name.startsWith('merge') && task.name.endsWith('JniLibFolders')) task.dependsOn(fetchIjkPayload)
+}
+
 dependencies {
     implementation fileTree(dir: "libs", include: ["*.aar"])
     implementation project(':catvod')
@@ -183,9 +192,6 @@ dependencies {
     leanbackImplementation libs.androidautosize
     mobileImplementation libs.biometric
     mobileImplementation libs.zxing.android.embedded
-    implementation libs.ijkplayer.java
-    arm64Implementation libs.ijkplayer.arm64
-    arm32Implementation libs.ijkplayer.armv7a
     annotationProcessor libs.room.compiler
     annotationProcessor libs.eventbus.annotation.processor
     annotationProcessor libs.glide.compiler
