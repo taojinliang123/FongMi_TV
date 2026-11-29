@@ -26,7 +26,8 @@ public class Sniffer {
     public static final Pattern CLICKER = Pattern.compile("\\[a=cr:(\\{.*?\\})\\/](.*?)\\[\\/a]");
     public static final Pattern AI_PUSH = Pattern.compile("(https?|ftp|thunder|magnet|ed2k|video|webview|push):\\S+", Pattern.CASE_INSENSITIVE);
     // ts 不入列：会误命中 HLS 分片文件，把几秒的片段当正片播
-    public static final Pattern SNIFFER = Pattern.compile("https?://[^\\s]{12,}\\.(?:m3u8|mp4|mkv|flv|mp3|m4a|aac|mpd|webm|avi|mov|m4v|wmv)|https?://.*?video/tos[^\\s]*|rtmp:[^\\s]+");
+    // 前三段为自有规则；其余为 TVBoxOS 内置的站点特例（西瓜/抖音 CDN、66yk、网易与若干 php 播放端点），追加合并、互不影响
+    public static final Pattern SNIFFER = Pattern.compile("https?://[^\\s]{12,}\\.(?:m3u8|mp4|mkv|flv|mp3|m4a|aac|mpd|webm|avi|mov|m4v|wmv|rm|mpg)|https?://.*?video/tos[^\\s]*|rtmp:[^\\s]+|https?://[^\\s]*?/player/m3u8play\\.php\\?url=[^\\s]*|https?://[^\\s]*?/player/[^\\s]*?[pP]lay\\.php\\?url=[^\\s]*|https?://[^\\s]*?/playlist/m3u8/\\?vid=[^\\s]*|https?://[^\\s]*?\\.php\\?type=m3u8&[^\\s]*|https?://[^\\s]*?/download\\.aspx\\?[^\\s]*|https?://[^\\s]*?/api/up_api\\.php\\?[^\\s]*|https?://[^\\s]*\\.66yk\\.cn[^\\s]*|https?://[^\\s]*?netease\\.com/file/[^\\s]*|https?://[^\\s]*?default\\.ixigua\\.com/[^\\s]*|https?://[^\\s]*?dycdn-tos\\.pstatp[^\\s]*|https?://[^\\s]{20,}?/m3u8\\?pt=m3u8[^\\s]*");
 
     public static String getUrl(String text) {
         if (Source.isPush(text) || "video".equals(UriUtil.scheme(text)) || UrlUtil.isWebView(text) || Json.isObj(text)) return text;
