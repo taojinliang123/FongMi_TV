@@ -155,6 +155,7 @@
     <!-- Subtitle Setting -->
     <string name="subtitle_setting">字幕设置</string>
     <string name="subtitle_search_token_hint">Token</string>
+    <string name="subtitle_opensubtitles_key_hint">OpenSubtitles API Key</string>
     <string name="subtitle_reset">重置</string>
     <string name="subtitle_tab_appearance">外观</string>
     <string name="subtitle_tab_adjust">调整</string>

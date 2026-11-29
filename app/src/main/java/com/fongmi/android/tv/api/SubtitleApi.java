@@ -20,6 +20,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
@@ -48,14 +50,86 @@ public class SubtitleApi {
         cancelDownload();
     }
 
-    public static void search(String keyword, int pos, Consumer<SubtitleSearchPage> success, Consumer<Exception> error) {
+    /**
+     * 多源聚合搜索：page 为页序号（从 0 起），同一页并行查询已启用的源并按
+     * ASSRT、SubHD、OpenSubtitles、字幕库的顺序合并。无 token/key 的源自动跳过，
+     * 单个源失败不影响其他源，全部失败才回调 error。
+     */
+    public static void search(String keyword, int page, Consumer<SubtitleSearchPage> success, Consumer<Exception> error) {
         int requestId = begin();
-        newSearchCall(keyword, pos).enqueue(new ApiCallback<>(requestId, REQUEST_ID, response -> parseSearch(read(response)), success, error));
+        Task.execute(() -> {
+            List<ProviderSearch> providers = new ArrayList<>();
+            if (hasToken()) providers.add(() -> searchAssrt(keyword, page));
+            providers.add(() -> SubtitleProviders.searchSubhd(keyword, page));
+            if (!TextUtils.isEmpty(SubtitleSetting.getOpensubtitlesKey())) providers.add(() -> SubtitleProviders.searchOpensubtitles(keyword, page));
+            providers.add(() -> SubtitleProviders.searchZimuku(keyword, page));
+            SubtitleProviders.Result[] results = new SubtitleProviders.Result[providers.size()];
+            Exception[] errors = new Exception[providers.size()];
+            CountDownLatch latch = new CountDownLatch(providers.size());
+            for (int i = 0; i < providers.size(); i++) {
+                int index = i;
+                Task.largeExecutor().execute(() -> {
+                    try {
+                        results[index] = providers.get(index).run();
+                    } catch (Exception e) {
+                        errors[index] = e;
+                    } finally {
+                        latch.countDown();
+                    }
+                });
+            }
+            try {
+                latch.await(25, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            List<SubtitleSearchItem> items = new ArrayList<>();
+            boolean hasMore = false;
+            Exception firstError = null;
+            for (int i = 0; i < providers.size(); i++) {
+                if (results[i] != null) {
+                    items.addAll(results[i].items());
+                    hasMore |= results[i].hasMore();
+                }
+                if (errors[i] != null && firstError == null) firstError = errors[i];
+            }
+            SubtitleSearchPage result = SubtitleSearchPage.from(items, items.size(), hasMore);
+            Exception failure = items.isEmpty() ? firstError : null;
+            ApiCallback.post(requestId, REQUEST_ID, () -> {
+                if (failure != null) error.accept(failure);
+                else success.accept(result);
+            });
+        });
     }
 
-    public static void detail(int id, Consumer<List<SubtitleSearchItem>> success, Consumer<Exception> error) {
+    private static SubtitleProviders.Result searchAssrt(String keyword, int page) throws IOException {
+        try (Response response = newSearchCall(keyword, page * SEARCH_COUNT).execute()) {
+            SubtitleSearchPage result = parseSearch(read(response));
+            return new SubtitleProviders.Result(result.getItems(), result.getResultCount() >= SEARCH_COUNT);
+        }
+    }
+
+    public static void detail(SubtitleSearchItem item, Consumer<List<SubtitleSearchItem>> success, Consumer<Exception> error) {
         int requestId = begin();
-        newDetailCall(id).enqueue(new ApiCallback<>(requestId, REQUEST_ID, response -> parseDetail(read(response)), success, error));
+        Task.execute(() -> {
+            try {
+                List<SubtitleSearchItem> items = switch (item.getSource()) {
+                    case SubtitleSearchItem.SOURCE_SUBHD -> SubtitleProviders.resolveSubhd(item);
+                    case SubtitleSearchItem.SOURCE_ZIMUKU -> SubtitleProviders.resolveZimuku(item);
+                    case SubtitleSearchItem.SOURCE_OPENSUBTITLES -> SubtitleProviders.resolveOpensubtitles(item);
+                    default -> detailAssrt(item.getId());
+                };
+                ApiCallback.post(requestId, REQUEST_ID, () -> success.accept(items));
+            } catch (Exception e) {
+                ApiCallback.post(requestId, REQUEST_ID, () -> error.accept(e));
+            }
+        });
+    }
+
+    private static List<SubtitleSearchItem> detailAssrt(int id) throws IOException {
+        try (Response response = newDetailCall(id).execute()) {
+            return parseDetail(read(response));
+        }
     }
 
     public static void loadSubtitle(SubtitleSearchItem item, Consumer<List<SubtitleSearchItem>> success, Consumer<Exception> error) {
@@ -74,6 +148,11 @@ public class SubtitleApi {
     private static int begin() {
         cancel();
         return REQUEST_ID.get();
+    }
+
+    private interface ProviderSearch {
+
+        SubtitleProviders.Result run() throws Exception;
     }
 
     private static Call newSearchCall(String keyword, int pos) {
@@ -114,7 +193,7 @@ public class SubtitleApi {
     }
 
     private static void completeDownload(int requestId, SubtitleSearchItem item, File file, Consumer<List<SubtitleSearchItem>> success) {
-        SubtitleSearchItem local = SubtitleSearchItem.from(item.getId(), item.getName(), file.getAbsolutePath(), item.getLang());
+        SubtitleSearchItem local = item.withNameUrl(item.getName(), file.getAbsolutePath());
         ApiCallback.post(requestId, REQUEST_ID, () -> success.accept(List.of(local)));
     }
 

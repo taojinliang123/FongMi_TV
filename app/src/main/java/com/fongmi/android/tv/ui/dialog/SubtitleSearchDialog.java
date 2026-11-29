@@ -166,7 +166,6 @@ public final class SubtitleSearchDialog extends BaseBottomSheetDialog implements
 
     private void search() {
         if (!PlaybackDialog.isCurrentPlayer(this, player)) return;
-        if (!SubtitleApi.hasToken()) return;
         Util.hideKeyboard(binding.keyword);
         showProgress();
         states.clear();
@@ -180,14 +179,14 @@ public final class SubtitleSearchDialog extends BaseBottomSheetDialog implements
     @Override
     public void setSubtitleToken(String token) {
         SubtitleSetting.putSearchToken(token);
-        if (SubtitleApi.hasToken() && !getKeyword().isEmpty()) search();
+        if (!getKeyword().isEmpty()) search();
     }
 
     private void detail(SubtitleSearchItem item) {
         showProgress();
         updateBackCallback();
         scroller.endLoading(hasMore());
-        SubtitleApi.detail(item.getId(), this::showItems, this::onError);
+        SubtitleApi.detail(item, this::showItems, this::onError);
     }
 
     private void applySub(SubtitleSearchItem item) {
@@ -229,8 +228,8 @@ public final class SubtitleSearchDialog extends BaseBottomSheetDialog implements
     }
 
     private void onSearch(SubtitleSearchPage page) {
-        boolean hasMore = page.getResultCount() >= SubtitleApi.SEARCH_COUNT;
-        nextPos += page.getResultCount();
+        boolean hasMore = page.hasMore();
+        nextPos++;
         scroller.endLoading(hasMore);
         adapter.addAll(page.getItems());
         if (adapter.getItemCount() == 0) {

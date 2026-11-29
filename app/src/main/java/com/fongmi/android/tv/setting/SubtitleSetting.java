@@ -83,6 +83,14 @@ public class SubtitleSetting {
         Prefers.put("subtitle_search_token", token);
     }
 
+    public static String getOpensubtitlesKey() {
+        return Prefers.getString("subtitle_opensubtitles_key", "");
+    }
+
+    public static void putOpensubtitlesKey(String key) {
+        Prefers.put("subtitle_opensubtitles_key", key);
+    }
+
     public static int getStyleMode() {
         return Math.clamp(Prefers.getInt("subtitle_style", STYLE_ORIGINAL), STYLE_ORIGINAL, STYLE_CUSTOM);
     }

@@ -36,6 +36,7 @@ public class SubtitleApiDialog extends BaseAlertDialog {
         String text;
         binding.text.setText(text = SubtitleSetting.getEffectiveToken());
         binding.text.setSelection(TextUtils.isEmpty(text) ? 0 : text.length());
+        binding.text2.setText(SubtitleSetting.getOpensubtitlesKey());
     }
 
     @Override
@@ -49,6 +50,8 @@ public class SubtitleApiDialog extends BaseAlertDialog {
     private void onPositive(DialogInterface dialog, int which) {
         CharSequence text = binding.text.getText();
         String token = text == null ? "" : text.toString().trim();
+        CharSequence key = binding.text2.getText();
+        SubtitleSetting.putOpensubtitlesKey(key == null ? "" : key.toString().trim());
         getListener().setSubtitleToken(token);
         dismiss();
     }

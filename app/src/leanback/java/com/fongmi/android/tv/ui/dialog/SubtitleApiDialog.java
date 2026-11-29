@@ -8,7 +8,7 @@ import androidx.fragment.app.Fragment;
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.databinding.DialogSingleInputBinding;
+import com.fongmi.android.tv.databinding.DialogSubtitleApiBinding;
 import com.fongmi.android.tv.event.ServerEvent;
 import com.fongmi.android.tv.impl.SubtitleListener;
 import com.fongmi.android.tv.setting.SubtitleSetting;
@@ -20,7 +20,7 @@ import org.greenrobot.eventbus.ThreadMode;
 
 public class SubtitleApiDialog extends BaseAlertDialog {
 
-    private DialogSingleInputBinding binding;
+    private DialogSubtitleApiBinding binding;
 
     public static void show(Fragment fragment) {
         new SubtitleApiDialog().show(fragment.getChildFragmentManager(), null);
@@ -28,7 +28,7 @@ public class SubtitleApiDialog extends BaseAlertDialog {
 
     @Override
     protected ViewBinding getBinding() {
-        return binding = DialogSingleInputBinding.inflate(getLayoutInflater());
+        return binding = DialogSubtitleApiBinding.inflate(getLayoutInflater());
     }
 
     @Override
@@ -42,6 +42,7 @@ public class SubtitleApiDialog extends BaseAlertDialog {
         binding.text.setHint(R.string.subtitle_search_token_hint);
         binding.text.setText(text = SubtitleSetting.getEffectiveToken());
         binding.text.setSelection(TextUtils.isEmpty(text) ? 0 : text.length());
+        binding.text2.setText(SubtitleSetting.getOpensubtitlesKey());
     }
 
     @Override
@@ -53,9 +54,14 @@ public class SubtitleApiDialog extends BaseAlertDialog {
             if (actionId == EditorInfo.IME_ACTION_DONE) binding.positive.performClick();
             return true;
         });
+        binding.text2.setOnEditorActionListener((textView, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) binding.positive.performClick();
+            return true;
+        });
     }
 
     private void onPositive(View view) {
+        SubtitleSetting.putOpensubtitlesKey(binding.text2.getText().toString().trim());
         getListener().setSubtitleToken(binding.text.getText().toString().trim());
         dismiss();
     }
