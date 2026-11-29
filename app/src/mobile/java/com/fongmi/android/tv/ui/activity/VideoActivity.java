@@ -1655,6 +1655,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
             }
         }
         String text = width == 0 && height == 0 ? "" : width + " x " + height;
+        String debug = player().getDebugInfo();
+        if (!debug.isEmpty()) text = text.isEmpty() ? debug : text + " " + debug;
         if (!text.contentEquals(mBinding.control.size.getText())) mBinding.control.size.setText(text);
     }
 

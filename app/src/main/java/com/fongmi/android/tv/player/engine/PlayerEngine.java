@@ -37,6 +37,11 @@ public interface PlayerEngine {
         return null;
     }
 
+    /** 临时诊断：引擎内部状态实况（IJK 定位用），其它引擎为空 */
+    default String debugInfo() {
+        return "";
+    }
+
     int getAudioChannelCount();
 
     default void setAudioOutputListener(@Nullable Runnable listener) {
