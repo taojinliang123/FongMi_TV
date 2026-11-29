@@ -147,6 +147,7 @@ public interface PlayerEngine {
     }
 
     enum Type {
-        EXO
+        EXO,
+        IJK
     }
 }

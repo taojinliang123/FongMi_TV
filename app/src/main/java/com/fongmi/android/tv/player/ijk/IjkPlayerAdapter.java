@@ -1,0 +1,724 @@
+package com.fongmi.android.tv.player.ijk;
+
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.TextureView;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.BasePlayer;
+import androidx.media3.common.C;
+import androidx.media3.common.DeviceInfo;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
+import androidx.media3.common.Player;
+import androidx.media3.common.Timeline;
+import androidx.media3.common.TrackSelectionParameters;
+import androidx.media3.common.Tracks;
+import androidx.media3.common.VideoSize;
+import androidx.media3.common.util.Size;
+import androidx.media3.exoplayer.source.SinglePeriodTimeline;
+
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import tv.danmaku.ijk.media.player.IMediaPlayer;
+import tv.danmaku.ijk.media.player.IjkMediaPlayer;
+
+/**
+ * 把 ijkplayer 的 IMediaPlayer 适配成 Media3 的 Player 接口，
+ * 使其能挂进既有的 PlayerManager / PlayerView / 弹幕时钟体系。
+ * 单条目播放器：不支持播放列表、轨道选择与外挂字幕轨道，
+ * getCurrentTracks 恒为空，字幕/选轨在 IJK 内核下不可用。
+ */
+public final class IjkPlayerAdapter extends BasePlayer {
+
+    private static final Player.Commands AVAILABLE_COMMANDS = new Player.Commands.Builder()
+            .addAll(
+                    COMMAND_PLAY_PAUSE,
+                    COMMAND_PREPARE,
+                    COMMAND_STOP,
+                    COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                    COMMAND_SEEK_TO_DEFAULT_POSITION,
+                    COMMAND_SEEK_BACK,
+                    COMMAND_SEEK_FORWARD,
+                    COMMAND_SET_SPEED_AND_PITCH,
+                    COMMAND_SET_REPEAT_MODE,
+                    COMMAND_GET_CURRENT_MEDIA_ITEM,
+                    COMMAND_GET_TIMELINE,
+                    COMMAND_GET_METADATA,
+                    COMMAND_SET_MEDIA_ITEM,
+                    COMMAND_CHANGE_MEDIA_ITEMS,
+                    COMMAND_GET_AUDIO_ATTRIBUTES,
+                    COMMAND_SET_AUDIO_ATTRIBUTES,
+                    COMMAND_GET_VOLUME,
+                    COMMAND_SET_VOLUME,
+                    COMMAND_SET_VIDEO_SURFACE,
+                    COMMAND_GET_TRACKS,
+                    COMMAND_SET_TRACK_SELECTION_PARAMETERS)
+            .build();
+
+    private final List<Player.Listener> listeners = new CopyOnWriteArrayList<>();
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final IjkMediaPlayer ijk;
+
+    @Nullable private MediaItem mediaItem;
+    private java.util.Map<String, String> headers = java.util.Map.of();
+    private Timeline timeline = Timeline.EMPTY;
+    @Nullable private PlaybackException playerError;
+    private PlaybackParameters playbackParameters = PlaybackParameters.DEFAULT;
+    private TrackSelectionParameters trackSelectionParameters = TrackSelectionParameters.DEFAULT;
+    private AudioAttributes audioAttributes = AudioAttributes.DEFAULT;
+    private MediaMetadata playlistMetadata = MediaMetadata.EMPTY;
+    private VideoSize videoSize = VideoSize.UNKNOWN;
+    @Nullable private Surface surface;
+    private int state = STATE_IDLE;
+    private int repeatMode = REPEAT_MODE_OFF;
+    private int bufferedPercent;
+    private long pendingSeekMs = C.TIME_UNSET;
+    private long seekPositionMs;
+    private float volume = 1f;
+    private boolean playWhenReady;
+    private boolean loading;
+    private boolean preparing;
+    private boolean prepared;
+    private boolean released;
+
+    public IjkPlayerAdapter() {
+        ijk = new IjkMediaPlayer();
+        ijk.setOnPreparedListener(this::onPrepared);
+        ijk.setOnCompletionListener(mp -> onCompletion());
+        ijk.setOnErrorListener((mp, what, extra) -> onError(what, extra));
+        ijk.setOnInfoListener(this::onInfo);
+        ijk.setOnVideoSizeChangedListener((mp, w, h, sarNum, sarDen) -> onVideoSize(w, h, sarNum, sarDen));
+        ijk.setOnSeekCompleteListener(mp -> onSeekComplete());
+        ijk.setOnBufferingUpdateListener((mp, percent) -> bufferedPercent = Math.clamp(percent, 0, 100));
+    }
+
+    public IjkMediaPlayer getIjk() {
+        return ijk;
+    }
+
+    /** MediaItem 不携带 HTTP 请求头，由引擎在 setMediaItem 时单独传入。 */
+    public void setHeaders(java.util.Map<String, String> headers) {
+        this.headers = headers == null ? java.util.Map.of() : headers;
+    }
+
+    public boolean isPrepared() {
+        return prepared;
+    }
+
+    // ---- ijk 事件 ----
+
+    private void onPrepared(IMediaPlayer mp) {
+        if (released) return;
+        preparing = false;
+        prepared = true;
+        setLoading(false);
+        updateTimeline();
+        if (pendingSeekMs != C.TIME_UNSET && pendingSeekMs > 0) {
+            seekPositionMs = pendingSeekMs;
+            ijk.seekTo(pendingSeekMs);
+        }
+        pendingSeekMs = C.TIME_UNSET;
+        setState(STATE_READY);
+        if (playWhenReady) ijk.start();
+        notifyIsPlayingChanged();
+    }
+
+    private void onCompletion() {
+        if (released) return;
+        if (repeatMode == REPEAT_MODE_ONE) return; // ijk looping 接管，不会上报完成
+        setState(STATE_ENDED);
+        notifyIsPlayingChanged();
+    }
+
+    private boolean onError(int what, int extra) {
+        if (released) return true;
+        preparing = false;
+        setLoading(false);
+        playerError = new PlaybackException("ijk error what=" + what + " extra=" + extra, null, PlaybackException.ERROR_CODE_REMOTE_ERROR);
+        for (Player.Listener listener : listeners) listener.onPlayerError(playerError);
+        return true;
+    }
+
+    private boolean onInfo(IMediaPlayer mp, int what, int extra) {
+        if (released) return false;
+        switch (what) {
+            case IMediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+                setLoading(true);
+                if (prepared && state == STATE_READY) setState(STATE_BUFFERING);
+            }
+            case IMediaPlayer.MEDIA_INFO_BUFFERING_END -> {
+                setLoading(false);
+                if (prepared && state == STATE_BUFFERING) setState(STATE_READY);
+                notifyIsPlayingChanged();
+            }
+            case IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> {
+                for (Player.Listener listener : listeners) listener.onRenderedFirstFrame();
+            }
+        }
+        return false;
+    }
+
+    private void onVideoSize(int width, int height, int sarNum, int sarDen) {
+        if (released || width <= 0 || height <= 0) return;
+        float ratio = sarNum > 0 && sarDen > 0 ? (float) sarNum / sarDen : 1f;
+        VideoSize size = new VideoSize(width, height, ratio);
+        if (size.equals(videoSize)) return;
+        videoSize = size;
+        for (Player.Listener listener : listeners) listener.onVideoSizeChanged(size);
+        for (Player.Listener listener : listeners) listener.onSurfaceSizeChanged(width, height);
+    }
+
+    private void onSeekComplete() {
+        if (released) return;
+        Player.PositionInfo oldPosition = positionInfo(Math.max(0, getCurrentPosition()));
+        Player.PositionInfo newPosition = positionInfo(seekPositionMs);
+        for (Player.Listener listener : listeners) listener.onPositionDiscontinuity(oldPosition, newPosition, DISCONTINUITY_REASON_SEEK);
+    }
+
+    private Player.PositionInfo positionInfo(long positionMs) {
+        return new Player.PositionInfo(null, 0, mediaItem, null, 0, positionMs, positionMs, -1, -1);
+    }
+
+    private void updateTimeline() {
+        if (mediaItem == null) {
+            timeline = Timeline.EMPTY;
+            return;
+        }
+        long durationUs = prepared ? ijk.getDuration() * 1000L : C.TIME_UNSET;
+        timeline = new SinglePeriodTimeline(durationUs, true, false, false, null, mediaItem);
+        for (Player.Listener listener : listeners) listener.onTimelineChanged(timeline, TIMELINE_CHANGE_REASON_SOURCE_UPDATE);
+    }
+
+    private void setState(int newState) {
+        if (state == newState) return;
+        state = newState;
+        for (Player.Listener listener : listeners) listener.onPlaybackStateChanged(newState);
+    }
+
+    private void setLoading(boolean value) {
+        if (loading == value) return;
+        loading = value;
+        for (Player.Listener listener : listeners) {
+            listener.onLoadingChanged(value);
+            listener.onIsLoadingChanged(value);
+        }
+    }
+
+    private void notifyIsPlayingChanged() {
+        boolean playing = isPlaying();
+        for (Player.Listener listener : listeners) listener.onIsPlayingChanged(playing);
+    }
+
+    private void applySurface() {
+        if (released) return;
+        try {
+            ijk.setSurface(surface);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ---- Player 接口 ----
+
+    @Override
+    public Looper getApplicationLooper() {
+        return Looper.getMainLooper();
+    }
+
+    @Override
+    public void addListener(@NonNull Player.Listener listener) {
+        listeners.add(listener);
+    }
+
+    @Override
+    public void removeListener(@NonNull Player.Listener listener) {
+        listeners.remove(listener);
+    }
+
+    @Override
+    public void setMediaItems(@NonNull List<MediaItem> mediaItems, boolean resetPosition) {
+        setMediaItems(mediaItems, 0, resetPosition ? C.TIME_UNSET : Math.max(0, getCurrentPosition()));
+    }
+
+    @Override
+    public void setMediaItems(@NonNull List<MediaItem> mediaItems, int startIndex, long startPositionMs) {
+        if (released) return;
+        mediaItem = mediaItems.isEmpty() ? null : mediaItems.get(Math.clamp(startIndex, 0, mediaItems.size() - 1));
+        playerError = null;
+        prepared = false;
+        preparing = false;
+        bufferedPercent = 0;
+        videoSize = VideoSize.UNKNOWN;
+        pendingSeekMs = startPositionMs;
+        seekPositionMs = startPositionMs == C.TIME_UNSET ? 0 : startPositionMs;
+        try {
+            ijk.reset();
+        } catch (Throwable ignored) {
+        }
+        updateTimeline();
+        setState(STATE_IDLE);
+        for (Player.Listener listener : listeners) listener.onMediaItemTransition(mediaItem, MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED);
+        for (Player.Listener listener : listeners) listener.onAvailableCommandsChanged(getAvailableCommands());
+    }
+
+    @Override
+    public void addMediaItems(int index, @NonNull List<MediaItem> mediaItems) {
+        if (mediaItem == null) setMediaItems(mediaItems, 0, C.TIME_UNSET);
+    }
+
+    @Override
+    public void moveMediaItems(int fromIndex, int toIndex, int newFromIndex) {
+    }
+
+    @Override
+    public void replaceMediaItems(int fromIndex, int toIndex, @NonNull List<MediaItem> mediaItems) {
+        setMediaItems(mediaItems, 0, C.TIME_UNSET);
+    }
+
+    @Override
+    public void removeMediaItems(int fromIndex, int toIndex) {
+        if (fromIndex == 0) setMediaItems(List.of(), 0, C.TIME_UNSET);
+    }
+
+    @Override
+    public Player.Commands getAvailableCommands() {
+        return AVAILABLE_COMMANDS;
+    }
+
+    @Override
+    public void prepare() {
+        if (released || mediaItem == null || prepared || preparing) return;
+        MediaItem.RequestMetadata request = mediaItem.requestMetadata;
+        android.net.Uri uri = request.mediaUri;
+        if (uri == null && mediaItem.localConfiguration != null) uri = mediaItem.localConfiguration.uri;
+        if (uri == null) {
+            onError(IMediaPlayer.MEDIA_ERROR_UNKNOWN, 0);
+            return;
+        }
+        preparing = true;
+        setLoading(true);
+        setState(STATE_BUFFERING);
+        try {
+            ijk.setDataSource(com.fongmi.android.tv.App.get(), uri, headers);
+            applySurface();
+            ijk.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC);
+            ijk.prepareAsync();
+        } catch (Throwable e) {
+            preparing = false;
+            setLoading(false);
+            playerError = new PlaybackException("ijk setDataSource failed", e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED);
+            for (Player.Listener listener : listeners) listener.onPlayerError(playerError);
+        }
+    }
+
+    @Override
+    public int getPlaybackState() {
+        return state;
+    }
+
+    @Override
+    public int getPlaybackSuppressionReason() {
+        return PLAYBACK_SUPPRESSION_REASON_NONE;
+    }
+
+    @Nullable
+    @Override
+    public PlaybackException getPlayerError() {
+        return playerError;
+    }
+
+    @Override
+    public void setPlayWhenReady(boolean playWhenReady) {
+        if (this.playWhenReady == playWhenReady) {
+            if (playWhenReady && prepared && !ijk.isPlaying() && state != STATE_ENDED) ijk.start();
+            return;
+        }
+        this.playWhenReady = playWhenReady;
+        if (prepared) {
+            if (playWhenReady) ijk.start();
+            else ijk.pause();
+        }
+        for (Player.Listener listener : listeners) listener.onPlayWhenReadyChanged(playWhenReady, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST);
+        notifyIsPlayingChanged();
+    }
+
+    @Override
+    public boolean getPlayWhenReady() {
+        return playWhenReady;
+    }
+
+    @Override
+    public void setRepeatMode(int repeatMode) {
+        this.repeatMode = repeatMode;
+        try {
+            ijk.setLooping(repeatMode == REPEAT_MODE_ONE);
+        } catch (Throwable ignored) {
+        }
+        for (Player.Listener listener : listeners) listener.onRepeatModeChanged(repeatMode);
+    }
+
+    @Override
+    public int getRepeatMode() {
+        return repeatMode;
+    }
+
+    @Override
+    public void setShuffleModeEnabled(boolean shuffleModeEnabled) {
+    }
+
+    @Override
+    public boolean getShuffleModeEnabled() {
+        return false;
+    }
+
+    @Override
+    public boolean isLoading() {
+        return loading;
+    }
+
+    @Override
+    protected void seekTo(int mediaItemIndex, long positionMs, int seekCommand, boolean isRepeatingPeriod) {
+        if (released) return;
+        seekPositionMs = Math.max(0, positionMs);
+        if (!prepared) {
+            pendingSeekMs = seekPositionMs;
+            return;
+        }
+        try {
+            ijk.seekTo(seekPositionMs);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
+    public long getSeekBackIncrement() {
+        return 5000;
+    }
+
+    @Override
+    public long getSeekForwardIncrement() {
+        return 15000;
+    }
+
+    @Override
+    public long getMaxSeekToPreviousPosition() {
+        return 3000;
+    }
+
+    @Override
+    public void setPlaybackParameters(@NonNull PlaybackParameters playbackParameters) {
+        this.playbackParameters = playbackParameters;
+        try {
+            ijk.setSpeed(playbackParameters.speed);
+        } catch (Throwable ignored) {
+        }
+        for (Player.Listener listener : listeners) listener.onPlaybackParametersChanged(playbackParameters);
+    }
+
+    @NonNull
+    @Override
+    public PlaybackParameters getPlaybackParameters() {
+        return playbackParameters;
+    }
+
+    @Override
+    public void stop() {
+        if (released) return;
+        try {
+            ijk.stop();
+        } catch (Throwable ignored) {
+        }
+        prepared = false;
+        preparing = false;
+        setLoading(false);
+        setState(STATE_IDLE);
+        notifyIsPlayingChanged();
+    }
+
+    @Override
+    public void release() {
+        if (released) return;
+        released = true;
+        try {
+            ijk.release();
+        } catch (Throwable ignored) {
+        }
+        listeners.clear();
+        handler.removeCallbacksAndMessages(null);
+    }
+
+    @NonNull
+    @Override
+    public Timeline getCurrentTimeline() {
+        return timeline;
+    }
+
+    @Override
+    public int getCurrentPeriodIndex() {
+        return 0;
+    }
+
+    @Override
+    public int getCurrentMediaItemIndex() {
+        return 0;
+    }
+
+    @Override
+    public long getDuration() {
+        if (!prepared) return C.TIME_UNSET;
+        try {
+            long duration = ijk.getDuration();
+            return duration <= 0 ? C.TIME_UNSET : duration;
+        } catch (Throwable e) {
+            return C.TIME_UNSET;
+        }
+    }
+
+    @Override
+    public long getCurrentPosition() {
+        if (!prepared) return pendingSeekMs == C.TIME_UNSET ? 0 : pendingSeekMs;
+        try {
+            return Math.max(0, ijk.getCurrentPosition());
+        } catch (Throwable e) {
+            return 0;
+        }
+    }
+
+    @Override
+    public long getBufferedPosition() {
+        long duration = getDuration();
+        if (duration == C.TIME_UNSET) return getCurrentPosition();
+        return Math.max(getCurrentPosition(), duration * bufferedPercent / 100);
+    }
+
+    @Override
+    public long getTotalBufferedDuration() {
+        return Math.max(0, getBufferedPosition() - getCurrentPosition());
+    }
+
+    @Override
+    public long getContentPosition() {
+        return getCurrentPosition();
+    }
+
+    @Override
+    public long getContentBufferedPosition() {
+        return getBufferedPosition();
+    }
+
+    @Override
+    public int getCurrentAdGroupIndex() {
+        return -1;
+    }
+
+    @Override
+    public int getCurrentAdIndexInAdGroup() {
+        return -1;
+    }
+
+    @Override
+    public boolean isPlayingAd() {
+        return false;
+    }
+
+    @Override
+    public void setAudioAttributes(@NonNull AudioAttributes audioAttributes, boolean handleAudioFocus) {
+        this.audioAttributes = audioAttributes;
+    }
+
+    @NonNull
+    @Override
+    public AudioAttributes getAudioAttributes() {
+        return audioAttributes;
+    }
+
+    @Override
+    public void setVolume(float audioVolume) {
+        volume = Math.clamp(audioVolume, 0f, 1f);
+        try {
+            ijk.setVolume(volume, volume);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
+    public float getVolume() {
+        return volume;
+    }
+
+    @Override
+    public void clearVideoSurface() {
+        surface = null;
+        applySurface();
+    }
+
+    @Override
+    public void clearVideoSurface(@Nullable Surface surface) {
+        if (this.surface == surface) clearVideoSurface();
+    }
+
+    @Override
+    public void setVideoSurface(@Nullable Surface surface) {
+        this.surface = surface;
+        applySurface();
+        if (surface != null && videoSize != VideoSize.UNKNOWN) {
+            for (Player.Listener listener : listeners) listener.onSurfaceSizeChanged(videoSize.width, videoSize.height);
+        }
+    }
+
+    @Override
+    public void setVideoSurfaceHolder(@Nullable SurfaceHolder surfaceHolder) {
+        setVideoSurface(surfaceHolder == null ? null : surfaceHolder.getSurface());
+    }
+
+    @Override
+    public void clearVideoSurfaceHolder(@Nullable SurfaceHolder surfaceHolder) {
+        if (surfaceHolder != null && surfaceHolder.getSurface() == surface) clearVideoSurface();
+    }
+
+    @Override
+    public void setVideoSurfaceView(@Nullable SurfaceView surfaceView) {
+        setVideoSurface(surfaceView == null ? null : surfaceView.getHolder().getSurface());
+    }
+
+    @Override
+    public void clearVideoSurfaceView(@Nullable SurfaceView surfaceView) {
+        if (surfaceView != null && surfaceView.getHolder().getSurface() == surface) clearVideoSurface();
+    }
+
+    @Override
+    public void setVideoTextureView(@Nullable TextureView textureView) {
+    }
+
+    @Override
+    public void clearVideoTextureView(@Nullable TextureView textureView) {
+    }
+
+    @NonNull
+    @Override
+    public VideoSize getVideoSize() {
+        return videoSize;
+    }
+
+    @NonNull
+    @Override
+    public Size getSurfaceSize() {
+        return videoSize == VideoSize.UNKNOWN ? Size.UNKNOWN : new Size(videoSize.width, videoSize.height);
+    }
+
+    @NonNull
+    @Override
+    public Tracks getCurrentTracks() {
+        return Tracks.EMPTY;
+    }
+
+    @NonNull
+    @Override
+    public TrackSelectionParameters getTrackSelectionParameters() {
+        return trackSelectionParameters;
+    }
+
+    @Override
+    public void setTrackSelectionParameters(@NonNull TrackSelectionParameters parameters) {
+        trackSelectionParameters = parameters;
+    }
+
+    @NonNull
+    @Override
+    public MediaMetadata getMediaMetadata() {
+        return mediaItem == null ? MediaMetadata.EMPTY : mediaItem.mediaMetadata;
+    }
+
+    @NonNull
+    @Override
+    public MediaMetadata getPlaylistMetadata() {
+        return playlistMetadata;
+    }
+
+    @Override
+    public void setPlaylistMetadata(@NonNull MediaMetadata mediaMetadata) {
+        playlistMetadata = mediaMetadata;
+    }
+
+    @NonNull
+    @Override
+    public androidx.media3.common.text.CueGroup getCurrentCues() {
+        return androidx.media3.common.text.CueGroup.EMPTY_TIME_ZERO;
+    }
+
+    @Override
+    public int getAudioSessionId() {
+        if (!prepared) return C.AUDIO_SESSION_ID_UNSET;
+        try {
+            return ijk.getAudioSessionId();
+        } catch (Throwable e) {
+            return C.AUDIO_SESSION_ID_UNSET;
+        }
+    }
+
+    @NonNull
+    @Override
+    public DeviceInfo getDeviceInfo() {
+        return DeviceInfo.UNKNOWN;
+    }
+
+    @Override
+    public void setDeviceVolume(int volume, int flags) {
+    }
+
+    @Override
+    public void setDeviceVolume(int volume) {
+    }
+
+    @Override
+    public void increaseDeviceVolume(int flags) {
+    }
+
+    @Override
+    public void increaseDeviceVolume() {
+    }
+
+    @Override
+    public void decreaseDeviceVolume(int flags) {
+    }
+
+    @Override
+    public void decreaseDeviceVolume() {
+    }
+
+    @Override
+    public void setDeviceMuted(boolean muted, int flags) {
+    }
+
+    @Override
+    public void setDeviceMuted(boolean muted) {
+    }
+
+    @Override
+    public void mute() {
+        setVolume(0f);
+    }
+
+    @Override
+    public void unmute() {
+        setVolume(1f);
+    }
+
+    @Override
+    public boolean isDeviceMuted() {
+        return false;
+    }
+
+    @Override
+    public int getDeviceVolume() {
+        return 0;
+    }
+}

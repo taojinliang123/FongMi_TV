@@ -17,6 +17,8 @@ dependencyResolutionManagement {
         google()
         flatDir { dirs "$rootDir/app/libs" }
         maven { url = "https://jitpack.io" }
+        // ijkplayer 0.8.8 只发布在已关闭的 jcenter，用阿里云镜像仓取同一构件
+        maven { url = "https://maven.aliyun.com/repository/jcenter" }
     }
 }
 

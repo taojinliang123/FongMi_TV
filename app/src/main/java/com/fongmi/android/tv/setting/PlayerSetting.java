@@ -14,6 +14,7 @@ public class PlayerSetting {
 
     public static final int ENGINE_EXO = 0;
     public static final int ENGINE_MPV = 1;
+    public static final int ENGINE_IJK = 2;
     public static final int MIN_SCALE = 0;
     public static final int MAX_SCALE = 2;
     private static final int MIN_SIZE = 0;
@@ -24,21 +25,30 @@ public class PlayerSetting {
     private static final int MAX_BACKGROUND = 2;
 
     public static int getEngine() {
-        // mpv 引擎已摘除：历史持久化值（ENGINE_MPV）一律安全回退到 EXO
-        return ENGINE_EXO;
+        // mpv 引擎已摘除：其历史持久化值（ENGINE_MPV）安全回退到 EXO
+        return Prefers.getInt("player_engine", ENGINE_EXO) == ENGINE_IJK ? ENGINE_IJK : ENGINE_EXO;
     }
 
     public static int getEngineCount() {
-        return ENGINE_EXO + 1;
+        return ENGINE_IJK + 1;
     }
 
     public static void putEngine(int engine) {
-        Prefers.put("player_engine", Math.clamp(engine, ENGINE_EXO, ENGINE_MPV));
+        Prefers.put("player_engine", Math.clamp(engine, ENGINE_EXO, ENGINE_IJK));
         if (isExo() && OutputSetting.isTunnel()) OutputSetting.putRender(OutputSetting.RENDER_SURFACE);
     }
 
     public static boolean isExo() {
         return getEngine() == ENGINE_EXO;
+    }
+
+    public static boolean isIjk() {
+        return getEngine() == ENGINE_IJK;
+    }
+
+    /** 设置页轮换顺序：只在实际可用的引擎间切换（MPV 已摘除，跳过其历史序号）。 */
+    public static int nextEngine() {
+        return getEngine() == ENGINE_EXO ? ENGINE_IJK : ENGINE_EXO;
     }
 
     public static boolean isMpv() {

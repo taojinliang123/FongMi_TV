@@ -11,6 +11,8 @@
     <!-- Detail -->
     <string name="detail_title"><xliff:g name="name">%s</xliff:g> : <xliff:g name="name">%s</xliff:g></string>
     <string name="detail_site">Site: <xliff:g name="name">%s</xliff:g></string>
+    <string name="detail_sniff">Sniffed: %1$d (tap to switch)</string>
+    <string name="sniff_title">Sniffed addresses</string>
     <string name="detail_year">Year: <xliff:g name="name">%s</xliff:g></string>
     <string name="detail_area">Area: <xliff:g name="name">%s</xliff:g></string>
     <string name="detail_type">Type: <xliff:g name="name">%s</xliff:g></string>
@@ -31,6 +33,7 @@
     <string name="play_ed">ED</string>
     <string name="play_exo">EXO</string>
     <string name="play_mpv">MPV</string>
+    <string name="play_ijk">IJK</string>
     <string name="play_other">Other</string>
     <string name="play_next">Next</string>
     <string name="play_prev">Prev</string>
@@ -461,6 +464,7 @@
     <string-array name="select_engine">
         <item>EXO</item>
         <item>MPV</item>
+        <item>IJK</item>
     </string-array>
 
     <string-array name="select_motion">

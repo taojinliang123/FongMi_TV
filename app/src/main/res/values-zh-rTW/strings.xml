@@ -11,6 +11,8 @@
     <!-- Detail -->
     <string name="detail_title"><xliff:g name="name">%s</xliff:g>：<xliff:g name="name">%s</xliff:g></string>
     <string name="detail_site">站源：<xliff:g name="name">%s</xliff:g></string>
+    <string name="detail_sniff">嗅探地址：%1$d 個（點擊切換）</string>
+    <string name="sniff_title">嗅探地址</string>
     <string name="detail_year">年份：<xliff:g name="name">%s</xliff:g></string>
     <string name="detail_area">地區：<xliff:g name="name">%s</xliff:g></string>
     <string name="detail_type">類型：<xliff:g name="name">%s</xliff:g></string>
@@ -31,6 +33,7 @@
     <string name="play_ed">片尾</string>
     <string name="play_exo">EXO</string>
     <string name="play_mpv">MPV</string>
+    <string name="play_ijk">IJK</string>
     <string name="play_other">其它</string>
     <string name="play_next">下集</string>
     <string name="play_prev">上集</string>

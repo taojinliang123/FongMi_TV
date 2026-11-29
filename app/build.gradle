@@ -183,6 +183,9 @@ dependencies {
     leanbackImplementation libs.androidautosize
     mobileImplementation libs.biometric
     mobileImplementation libs.zxing.android.embedded
+    implementation libs.ijkplayer.java
+    arm64Implementation libs.ijkplayer.arm64
+    arm32Implementation libs.ijkplayer.armv7a
     annotationProcessor libs.room.compiler
     annotationProcessor libs.eventbus.annotation.processor
     annotationProcessor libs.glide.compiler

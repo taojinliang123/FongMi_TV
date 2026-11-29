@@ -63,8 +63,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     }
 
     private void setEngine(View view) {
-        int index = (PlayerSetting.getEngine() + 1) % PlayerSetting.getEngineCount();
-        PlayerSetting.putEngine(index);
+        PlayerSetting.putEngine(PlayerSetting.nextEngine());
         updateEngine();
         setVisible();
     }

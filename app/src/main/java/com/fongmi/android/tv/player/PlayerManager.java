@@ -26,6 +26,7 @@ import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.bean.Track;
 import com.fongmi.android.tv.impl.ParseCallback;
+import com.fongmi.android.tv.impl.ParseCandidate;
 import com.fongmi.android.tv.player.effect.PlayerEffectManager;
 import com.fongmi.android.tv.player.effect.audio.AudioEffectBands;
 import com.fongmi.android.tv.player.engine.PlayerEngine;
@@ -76,6 +77,8 @@ public class PlayerManager implements ParseCallback {
     private ParseJob parseJob;
     private PlaySpec spec;
     private Player player;
+    private List<ParseCandidate> sniffCandidates = List.of();
+    private int sniffIndex = -1;
     private String playbackId;
     private long playbackAttempt;
     private float speedBeforePress = Float.NaN;
@@ -376,7 +379,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public int getEngine() {
-        return PlayerSetting.ENGINE_EXO;
+        return engine != null && engine.getType() == PlayerEngine.Type.IJK ? PlayerSetting.ENGINE_IJK : PlayerSetting.ENGINE_EXO;
     }
 
     public void setEngine(int targetEngine) {
@@ -809,6 +812,7 @@ public class PlayerManager implements ParseCallback {
 
     public void start(PlaySpec spec, long timeout, long startPositionMs) {
         stopParse();
+        clearSniffCandidates();
         this.spec = spec;
         setMediaItem(timeout, startPositionMs, true);
     }
@@ -823,6 +827,7 @@ public class PlayerManager implements ParseCallback {
 
     public void parse(PlaySpec spec, Result result, boolean useParse, long startPositionMs) {
         stopParse();
+        clearSniffCandidates();
         pendingStartPositionMs = startPositionMs;
         this.spec = spec;
         parseJob = ParseJob.create(this).start(result, useParse);
@@ -957,12 +962,54 @@ public class PlayerManager implements ParseCallback {
 
     @Override
     public void onParseSuccess(Map<String, String> headers, String url, String from) {
+        clearSniffCandidates();
         if (!TextUtils.isEmpty(from)) Notify.show(ResUtil.getString(R.string.parse_from, from));
         if (headers != null) headers.remove(HttpHeaders.RANGE);
         if (spec != null) spec.setHeaders(headers);
         if (spec != null) spec.setUrl(url);
         setMediaItem(Constant.TIMEOUT_PLAY, pendingStartPositionMs, true);
         pendingStartPositionMs = C.TIME_UNSET;
+    }
+
+    @Override
+    public void onParseCandidates(List<ParseCandidate> candidates, String from) {
+        if (spec == null || candidates == null || candidates.isEmpty()) return;
+        sniffCandidates = List.copyOf(candidates);
+        sniffIndex = 0;
+        for (int i = 0; i < candidates.size(); i++) {
+            if (candidates.get(i).url().equals(spec.getUrl())) {
+                sniffIndex = i;
+                break;
+            }
+        }
+        callback.onMediaOptionsChanged();
+    }
+
+    private void clearSniffCandidates() {
+        sniffCandidates = List.of();
+        sniffIndex = -1;
+    }
+
+    public List<ParseCandidate> getSniffCandidates() {
+        return sniffCandidates;
+    }
+
+    public int getSniffIndex() {
+        return sniffIndex;
+    }
+
+    /** 切换到另一个嗅探地址播放，保持当前进度。 */
+    public void playSniffCandidate(int index) {
+        if (spec == null || player == null || index < 0 || index >= sniffCandidates.size() || index == sniffIndex) return;
+        ParseCandidate candidate = sniffCandidates.get(index);
+        sniffIndex = index;
+        long position = player.getCurrentPosition();
+        Map<String, String> headers = new HashMap<>(candidate.headers());
+        headers.remove(HttpHeaders.RANGE);
+        spec.setHeaders(headers);
+        spec.setUrl(candidate.url());
+        setMediaItem(Constant.TIMEOUT_PLAY, position, true);
+        callback.onMediaOptionsChanged();
     }
 
     @Override
