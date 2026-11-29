@@ -59,8 +59,22 @@ public final class IjkPlayerEngine implements PlayerEngine {
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "opensles", 0);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "framedrop", 1);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 0);
+        ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "subtitle", 1);
+        ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max_cached_duration", 3000);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "http-detect-range-support", 0);
+        ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "dns_cache_clear", 1);
+        ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "dns_cache_timeout", -1);
+        ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "safe", 0);
+        ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "infbuf", 0);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_loop_filter", 48);
+        ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "threads", "2");
+        // 与 TVBoxOS 同款处理：UA 单独走 user_agent 选项，比 headers 大串更可靠
+        if (spec != null) for (var entry : spec.getHeaders().entrySet()) {
+            if ("User-Agent".equalsIgnoreCase(entry.getKey()) && entry.getValue() != null && !entry.getValue().isEmpty()) {
+                ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "user_agent", entry.getValue());
+                break;
+            }
+        }
     }
 
     @Override
@@ -83,7 +97,8 @@ public final class IjkPlayerEngine implements PlayerEngine {
 
     @Override
     public String getErrorMessage(PlaybackException e) {
-        return "IJK：" + e.getErrorCodeName();
+        // 适配层已把 ijk 原生 what/extra 写进异常消息，优先展示以便定位
+        return "IJK：" + (e.getMessage() != null ? e.getMessage() : e.getErrorCodeName());
     }
 
     @Override
