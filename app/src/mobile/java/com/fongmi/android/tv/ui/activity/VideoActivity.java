@@ -100,6 +100,7 @@ import com.fongmi.android.tv.ui.dialog.EpisodeGridDialog;
 import com.fongmi.android.tv.ui.dialog.EpisodeListDialog;
 import com.fongmi.android.tv.ui.dialog.InfoDialog;
 import com.fongmi.android.tv.ui.dialog.ParseDialog;
+import com.fongmi.android.tv.ui.dialog.SniffDialog;
 import com.fongmi.android.tv.ui.dialog.PlayerEngineDialog;
 import com.fongmi.android.tv.ui.dialog.ReceiveDialog;
 import com.fongmi.android.tv.ui.dialog.SpeedSettingDialog;
@@ -382,6 +383,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         mBinding.content.setOnClickListener(view -> onContent());
         mBinding.reverse.setOnClickListener(view -> onReverse());
         mBinding.director.setOnClickListener(view -> onDirector());
+        mBinding.sniff.setOnClickListener(view -> SniffDialog.show(this));
         mBinding.name.setOnLongClickListener(view -> onChange());
         mBinding.content.setOnLongClickListener(view -> onCopy());
         mBinding.control.back.setOnClickListener(view -> onBack());
@@ -1748,6 +1750,13 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     private void setMediaOptionVisible() {
         if (isWebPlaybackActive()) return;
         PlaybackAction.setMediaOptions(player(), mBinding.control.action.edition, mBinding.control.action.chapter);
+        setSniffVisible();
+    }
+
+    private void setSniffVisible() {
+        int count = player().getSniffCandidates().size();
+        mBinding.sniff.setVisibility(count == 0 ? View.GONE : View.VISIBLE);
+        if (count > 0) mBinding.sniff.setText(getString(R.string.detail_sniff, count));
     }
 
     private void onPaused() {

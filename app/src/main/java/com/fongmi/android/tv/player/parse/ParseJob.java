@@ -9,6 +9,7 @@ import com.fongmi.android.tv.api.loader.BaseLoader;
 import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.impl.ParseCallback;
+import com.fongmi.android.tv.impl.ParseCandidate;
 import com.fongmi.android.tv.ui.custom.ParseWebView;
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.fongmi.android.tv.utils.WebViewUtil;
@@ -44,6 +45,12 @@ public class ParseJob implements ParseCallback {
     private final AtomicBoolean done = new AtomicBoolean();
     private final Set<Call> calls = ConcurrentHashMap.newKeySet();
     private final List<ParseWebView> webViews;
+    // 嗅探成功后延迟释放 WebView，等候选列表回来（收集窗口 2 秒 + 子页余量）
+    private final Runnable candidateStop = () -> {
+        awaitingCandidates = false;
+        stop();
+    };
+    private boolean awaitingCandidates;
     private ScheduledFuture<?> timeout;
     private ExecutorService executor;
     private ExecutorService infinite;
@@ -161,6 +168,11 @@ public class ParseJob implements ParseCallback {
             public void onParseError() {
                 latch.countDown();
             }
+
+            @Override
+            public void onParseCandidates(List<ParseCandidate> candidates, String from) {
+                ParseJob.this.onParseCandidates(candidates, from);
+            }
         };
         for (Parse item : webs) startWeb("", item, webUrl, webCallback);
         latch.await();
@@ -223,29 +235,52 @@ public class ParseJob implements ParseCallback {
 
     @Override
     public void onParseSuccess(Map<String, String> headers, String url, String from) {
-        complete(callback -> callback.onParseSuccess(headers, url, from));
+        complete(callback -> callback.onParseSuccess(headers, url, from), true);
     }
 
     @Override
     public void onParseError() {
-        complete(ParseCallback::onParseError);
+        complete(ParseCallback::onParseError, false);
     }
 
-    private void complete(Consumer<ParseCallback> result) {
+    @Override
+    public void onParseCandidates(List<ParseCandidate> candidates, String from) {
+        if (!awaitingCandidates || callback == null) return;
+        awaitingCandidates = false;
+        App.removeCallbacks(candidateStop);
+        ParseCallback target = callback;
+        App.post(() -> {
+            try {
+                if (callback == target) target.onParseCandidates(candidates, from);
+            } finally {
+                stop();
+            }
+        });
+    }
+
+    private void complete(Consumer<ParseCallback> result, boolean success) {
         if (!done.compareAndSet(false, true)) return;
-        App.post(() -> deliverResult(result));
+        App.post(() -> deliverResult(result, success));
     }
 
-    private void deliverResult(Consumer<ParseCallback> result) {
+    private void deliverResult(Consumer<ParseCallback> result, boolean success) {
         try {
             if (callback != null) result.accept(callback);
         } finally {
-            stop();
+            if (success) {
+                // 先不起停：等嗅探候选回来或超时兜底再释放 WebView
+                awaitingCandidates = true;
+                App.post(candidateStop, 4000);
+            } else {
+                stop();
+            }
         }
     }
 
     public void stop() {
         done.set(true);
+        awaitingCandidates = false;
+        App.removeCallbacks(candidateStop);
         callback = null;
         if (timeout != null) timeout.cancel(false);
         for (Call call : calls) call.cancel();

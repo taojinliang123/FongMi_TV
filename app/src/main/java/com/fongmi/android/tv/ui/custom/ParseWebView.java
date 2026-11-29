@@ -26,6 +26,7 @@ import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.impl.ParseCallback;
+import com.fongmi.android.tv.impl.ParseCandidate;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.dialog.CloudflareDialog;
 import com.fongmi.android.tv.utils.Sniffer;
@@ -51,11 +52,18 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
     private static final Pattern PLAYER = Pattern.compile("player.*https?://");
     private static final String BLANK = "about:blank";
     private static final int MAX_URLS = 5;
+    // 嗅探命中第一条后，页面再多留一小段时间收集同页的其他视频地址（不阻塞起播）
+    private static final long COLLECT_WINDOW_MS = 2000;
+    private static final int MAX_CANDIDATES = 20;
 
     private final AtomicReference<ParseCallback> callbackRef = new AtomicReference<>();
     private final List<ParseWebView> children = new ArrayList<>();
     private final LinkedHashSet<String> urls = new LinkedHashSet<>();
+    private final List<ParseCandidate> candidates = new ArrayList<>();
     private final Runnable timer = () -> stop(true);
+    private final Runnable collectTimer = this::finishCollect;
+    private ParseCallback collectCallback;
+    private boolean collecting;
     private CloudflareDialog dialog;
     private volatile String userAgent;
     private boolean destroyed;
@@ -139,7 +147,7 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
 
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-            if (callbackRef.get() == null || loadFailed) return super.shouldInterceptRequest(view, request);
+            if ((callbackRef.get() == null && !collecting) || loadFailed) return super.shouldInterceptRequest(view, request);
             Uri uri = request.getUrl();
             String url = uri.toString();
             String host = uri.getHost();
@@ -268,6 +276,11 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
                 child.release();
                 if (loadFailed && children.isEmpty()) stop(true);
             }
+
+            @Override
+            public void onParseCandidates(List<ParseCandidate> list, String from) {
+                for (ParseCandidate candidate : list) addCandidate(candidate.headers(), candidate.url());
+            }
         }, false);
     }
 
@@ -281,14 +294,51 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
 
     private void onParseSuccess(Map<String, String> headers, String url) {
         ParseCallback cb = callbackRef.getAndSet(null);
-        if (cb == null) return;
-        try {
-            Uri uri = Uri.parse(url);
-            SpiderDebug.log(TAG, "success=%s://%s%s", uri.getScheme(), uri.getHost(), uri.getPath());
-            cb.onParseSuccess(getResultHeaders(headers, url), url, from);
-        } finally {
-            stop(false);
+        if (cb == null) {
+            // 已起播：收集窗口内的后续命中只进候选列表
+            if (collecting) addCandidate(getResultHeaders(headers, url), url);
+            return;
         }
+        Uri uri = Uri.parse(url);
+        SpiderDebug.log(TAG, "success=%s://%s%s", uri.getScheme(), uri.getHost(), uri.getPath());
+        Map<String, String> resultHeaders = getResultHeaders(headers, url);
+        addCandidate(resultHeaders, url);
+        collectCallback = cb;
+        collecting = true;
+        cb.onParseSuccess(resultHeaders, url, from);
+        // 不停页面：开收集窗口，到时 finishCollect 汇总候选并真正停止
+        App.removeCallbacks(timer);
+        App.post(collectTimer, COLLECT_WINDOW_MS);
+    }
+
+    private void addCandidate(Map<String, String> headers, String url) {
+        synchronized (candidates) {
+            if (candidates.size() >= MAX_CANDIDATES) return;
+            for (ParseCandidate candidate : candidates) if (candidate.url().equals(url)) return;
+            candidates.add(new ParseCandidate(new LinkedHashMap<>(headers), url));
+        }
+    }
+
+    boolean isCollecting() {
+        return collecting;
+    }
+
+    private void finishCollect() {
+        if (!collecting) return;
+        // 子页还在收集时稍等一会儿，让子页候选并进来（子页窗口与本页同时起算，有界等待）
+        for (ParseWebView child : children) if (child.isCollecting()) {
+            App.post(collectTimer, 500);
+            return;
+        }
+        collecting = false;
+        ParseCallback cb = collectCallback;
+        collectCallback = null;
+        List<ParseCandidate> result;
+        synchronized (candidates) {
+            result = List.copyOf(candidates);
+        }
+        if (cb != null && !result.isEmpty()) cb.onParseCandidates(result, from);
+        stop(false);
     }
 
     private Map<String, String> getResultHeaders(Map<String, String> headers, String url) {
@@ -312,12 +362,18 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
         if (stopped) return;
         ParseCallback cb = callbackRef.getAndSet(null);
         stopped = true;
+        collecting = false;
+        collectCallback = null;
+        synchronized (candidates) {
+            candidates.clear();
+        }
         hideDialog();
         if (!rendererGone) {
             stopLoading();
             loadUrl(BLANK);
         }
         App.removeCallbacks(timer);
+        App.removeCallbacks(collectTimer);
         for (ParseWebView child : children) child.release();
         children.clear();
         synchronized (this) {

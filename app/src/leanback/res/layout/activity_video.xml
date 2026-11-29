@@ -249,6 +249,24 @@
                 android:visibility="gone"
                 tools:visibility="visible" />
 
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/sniff"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="24dp"
+                android:layout_marginBottom="16dp"
+                android:background="@drawable/selector_item"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:gravity="center"
+                android:padding="8dp"
+                android:singleLine="true"
+                android:textColor="@color/white"
+                android:textSize="16sp"
+                android:visibility="gone"
+                tools:text="嗅探地址：3 个（点击切换）"
+                tools:visibility="visible" />
+
             <androidx.leanback.widget.HorizontalGridView
                 android:id="@+id/quality"
                 android:layout_width="match_parent"

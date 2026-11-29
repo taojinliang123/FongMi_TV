@@ -79,6 +79,7 @@ import com.fongmi.android.tv.ui.dialog.ContentDialog;
 import com.fongmi.android.tv.ui.dialog.DanmakuDialog;
 import com.fongmi.android.tv.ui.dialog.DecoderSettingDialog;
 import com.fongmi.android.tv.ui.dialog.ParseDialog;
+import com.fongmi.android.tv.ui.dialog.SniffDialog;
 import com.fongmi.android.tv.ui.dialog.PlayerEngineDialog;
 import com.fongmi.android.tv.ui.dialog.SpeedSettingDialog;
 import com.fongmi.android.tv.ui.dialog.TrackDialog;
@@ -354,6 +355,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.video.setOnClickListener(view -> onVideo());
         mBinding.change.setOnClickListener(view -> onChange());
         mBinding.content.setOnClickListener(view -> onContent());
+        mBinding.sniff.setOnClickListener(view -> SniffDialog.show(this));
         mBinding.control.action.text.setOnClickListener(this::onTrack);
         mBinding.control.action.audio.setOnClickListener(this::onTrack);
         mBinding.control.action.video.setOnClickListener(this::onTrack);
@@ -1587,6 +1589,13 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private void setMediaOptionVisible() {
         if (isWebPlaybackActive()) return;
         PlaybackAction.setMediaOptions(player(), mBinding.control.action.edition, mBinding.control.action.chapter);
+        setSniffVisible();
+    }
+
+    private void setSniffVisible() {
+        int count = player().getSniffCandidates().size();
+        mBinding.sniff.setVisibility(count == 0 ? View.GONE : View.VISIBLE);
+        if (count > 0) mBinding.sniff.setText(getString(R.string.detail_sniff, count));
     }
 
     @Override
