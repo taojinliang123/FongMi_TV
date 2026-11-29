@@ -68,6 +68,8 @@ public class PlayerSetting {
 
     @Nullable
     private static String getDecoderModeKey(int engine, @C.TrackType int trackType) {
+        // IJK 只有视频硬/软解之分（音频恒为 FFmpeg 软解），仅持久化视频模式
+        if (engine == ENGINE_IJK) return trackType == C.TRACK_TYPE_VIDEO ? "decode_ijk_video_mode" : null;
         if (engine != ENGINE_EXO) return null;
         return switch (trackType) {
             case C.TRACK_TYPE_AUDIO -> "decode_exo_audio_mode";

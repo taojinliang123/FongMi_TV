@@ -1,19 +1,24 @@
 package com.fongmi.android.tv.player.ijk;
 
 import androidx.annotation.Nullable;
+import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.TrackSelectionOverride;
 
+import com.fongmi.android.tv.player.DecodeMode;
 import com.fongmi.android.tv.player.engine.PlayerEngine;
 import com.fongmi.android.tv.player.media.MediaItemFactory;
 import com.fongmi.android.tv.player.media.PlaySpec;
+import com.fongmi.android.tv.setting.PlayerSetting;
+
+import java.util.List;
 
 import tv.danmaku.ijk.media.player.IjkMediaPlayer;
 
 /**
- * IJK 引擎（ijkplayer 0.8.8 / FFmpeg 拆封装+软解，硬解走 mediacodec）。
+ * IJK 引擎（TVBoxOS 定制 ijk / FFmpeg 拆封装+软解，硬解走 mediacodec）。
  * 兼容性兜底定位：EXO 拆不开的封装与编码优先在此尝试。
  * 已知取舍：无外挂字幕轨道、无选轨、无 DRM，界面上的字幕/轨道在 IJK 下为空。
  */
@@ -51,9 +56,29 @@ public final class IjkPlayerEngine implements PlayerEngine {
         return true;
     }
 
+    @Override
+    public List<DecodeMode> getSupportedDecoderModes(@C.TrackType int trackType) {
+        // ijk 的 mediacodec 开关只作用于视频；音频恒为 FFmpeg 软解，不提供切换
+        return trackType == C.TRACK_TYPE_VIDEO ? List.of(DecodeMode.AUTO, DecodeMode.HARDWARE, DecodeMode.SOFTWARE) : List.of();
+    }
+
+    @Override
+    @Nullable
+    public DecodeMode getDecoderMode(@C.TrackType int trackType) {
+        if (trackType != C.TRACK_TYPE_VIDEO) return null;
+        DecodeMode mode = PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_IJK, trackType);
+        return mode == DecodeMode.FFMPEG ? DecodeMode.SOFTWARE : mode;
+    }
+
+    @Override
+    public void setDecoderMode(@C.TrackType int trackType, DecodeMode mode) {
+        // 模式由 PlayerManager 持久化到 PlayerSetting，applyOptions 在下次打开流时读取生效
+    }
+
     private void applyOptions() {
         IjkMediaPlayer ijk = player.getIjk();
-        ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", 1);
+        DecodeMode mode = getDecoderMode(C.TRACK_TYPE_VIDEO);
+        ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", mode == DecodeMode.SOFTWARE ? 0 : 1);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", 1);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-handle-resolution-change", 1);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "opensles", 0);
