@@ -15,6 +15,7 @@ import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.BasePlayer;
 import androidx.media3.common.C;
 import androidx.media3.common.DeviceInfo;
+import androidx.media3.common.FlagSet;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.MimeTypes;
@@ -423,6 +424,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
         Player.PositionInfo oldPosition = positionInfo(Math.max(0, getCurrentPosition()));
         Player.PositionInfo newPosition = positionInfo(seekPositionMs);
         for (Player.Listener listener : listeners) listener.onPositionDiscontinuity(oldPosition, newPosition, DISCONTINUITY_REASON_SEEK);
+        notifyEvents(Player.EVENT_POSITION_DISCONTINUITY);
         clockSet(seekPositionMs);
         clockRunning = playWhenReady;
         if (clockRunning) clockResume();
@@ -441,6 +443,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
         long durationUs = prepared ? ijk.getDuration() * 1000L : C.TIME_UNSET;
         timeline = new SinglePeriodTimeline(durationUs, true, false, false, null, mediaItem);
         for (Player.Listener listener : listeners) listener.onTimelineChanged(timeline, TIMELINE_CHANGE_REASON_SOURCE_UPDATE);
+        notifyEvents(Player.EVENT_TIMELINE_CHANGED);
     }
 
     private void setState(int newState) {
@@ -457,6 +460,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
             clockFreeze();
         }
         for (Player.Listener listener : listeners) listener.onPlaybackStateChanged(newState);
+        notifyEvents(Player.EVENT_PLAYBACK_STATE_CHANGED);
     }
 
     private void setLoading(boolean value) {
@@ -466,11 +470,23 @@ public final class IjkPlayerAdapter extends BasePlayer {
             listener.onLoadingChanged(value);
             listener.onIsLoadingChanged(value);
         }
+        notifyEvents(Player.EVENT_IS_LOADING_CHANGED);
     }
 
     private void notifyIsPlayingChanged() {
         boolean playing = isPlaying();
         for (Player.Listener listener : listeners) listener.onIsPlayingChanged(playing);
+        notifyEvents(Player.EVENT_IS_PLAYING_CHANGED);
+    }
+
+    // 必须补发 onEvents：会话层的 ForwardingSimpleBasePlayer 只靠 onEvents 刷新状态快照，
+    // 缺了它控制器侧（进度条、加载圈）会永远停在初始快照上，尽管播放本身正常
+    private void notifyEvents(int... flags) {
+        if (listeners.isEmpty()) return;
+        FlagSet.Builder builder = new FlagSet.Builder();
+        for (int flag : flags) builder.add(flag);
+        Player.Events events = new Player.Events(builder.build());
+        for (Player.Listener listener : listeners) listener.onEvents(this, events);
     }
 
     private void applySurface() {
@@ -615,6 +631,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
             }
         }
         for (Player.Listener listener : listeners) listener.onPlayWhenReadyChanged(playWhenReady, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST);
+        notifyEvents(Player.EVENT_PLAY_WHEN_READY_CHANGED);
         notifyIsPlayingChanged();
     }
 
