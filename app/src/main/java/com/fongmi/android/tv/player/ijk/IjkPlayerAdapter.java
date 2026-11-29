@@ -90,48 +90,53 @@ public final class IjkPlayerAdapter extends BasePlayer {
     private boolean prepared;
     private boolean released;
     private boolean rendered;
-    private long stallPosMs;
-    private long bufferingWatchPosMs;
+    private boolean monitoring;
+    private long monitorPosMs = -1;
+    private int monitorStallTicks;
 
-    // ijk（含定制版）会漏发 MEDIA_INFO_BUFFERING_END：进入 BUFFERING 后用进度自检，
-    // 位置在走就按已就绪处理，避免画面已播却一直转圈
-    private final Runnable bufferingWatchdog = new Runnable() {
+    // ijk（含定制版）的 BUFFERING_END 会漏发、拖动后也不补发：不用事件窗口猜，改用 500ms
+    // 进度巡检统一对账——BUFFERING 中位置一动就回 READY；READY 中位置连续 1.5s 不动
+    // （且处于应播状态）才判真卡顿进 BUFFERING。覆盖打开、拖动、播放中卡顿三种场景
+    private final Runnable progressMonitor = new Runnable() {
         @Override
         public void run() {
-            if (released || !prepared || state != STATE_BUFFERING) return;
-            long pos = ijk.getCurrentPosition();
-            if (pos > bufferingWatchPosMs) {
-                setLoading(false);
-                setState(STATE_READY);
-                notifyIsPlayingChanged();
-                return;
+            if (released || !monitoring) return;
+            if (prepared && state != STATE_ENDED) {
+                long pos = ijk.getCurrentPosition();
+                if (state == STATE_BUFFERING) {
+                    if (monitorPosMs >= 0 && pos != monitorPosMs) {
+                        setLoading(false);
+                        setState(STATE_READY);
+                        notifyIsPlayingChanged();
+                    }
+                } else if (state == STATE_READY && rendered && playWhenReady) {
+                    if (monitorPosMs >= 0 && pos == monitorPosMs) {
+                        if (++monitorStallTicks >= 3) {
+                            setLoading(true);
+                            setState(STATE_BUFFERING);
+                        }
+                    } else {
+                        monitorStallTicks = 0;
+                    }
+                }
+                monitorPosMs = pos;
             }
-            bufferingWatchPosMs = pos;
-            handler.postDelayed(this, 800);
+            handler.postDelayed(this, 500);
         }
     };
 
-    // 首帧已出后又报 BUFFERING_START 先不急着转圈：800ms 内位置在走就忽略，真停住才进 BUFFERING
-    private final Runnable stallCheck = new Runnable() {
-        @Override
-        public void run() {
-            if (released || !prepared || state != STATE_READY) return;
-            if (ijk.getCurrentPosition() > stallPosMs) return;
-            setLoading(true);
-            setState(STATE_BUFFERING);
-            armBufferingWatchdog();
-        }
-    };
-
-    private void armBufferingWatchdog() {
-        bufferingWatchPosMs = ijk.getCurrentPosition();
-        handler.removeCallbacks(bufferingWatchdog);
-        handler.postDelayed(bufferingWatchdog, 800);
+    private void startMonitoring() {
+        if (monitoring) return;
+        monitoring = true;
+        monitorPosMs = -1;
+        monitorStallTicks = 0;
+        handler.removeCallbacks(progressMonitor);
+        handler.postDelayed(progressMonitor, 500);
     }
 
-    private void cancelBufferingChecks() {
-        handler.removeCallbacks(bufferingWatchdog);
-        handler.removeCallbacks(stallCheck);
+    private void stopMonitoring() {
+        monitoring = false;
+        handler.removeCallbacks(progressMonitor);
     }
 
     public IjkPlayerAdapter() {
@@ -164,7 +169,6 @@ public final class IjkPlayerAdapter extends BasePlayer {
         if (released) return;
         preparing = false;
         prepared = true;
-        cancelBufferingChecks();
         setLoading(false);
         updateTimeline();
         if (pendingSeekMs != C.TIME_UNSET && pendingSeekMs > 0) {
@@ -180,6 +184,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
     private void onCompletion() {
         if (released) return;
         if (repeatMode == REPEAT_MODE_ONE) return; // ijk looping 接管，不会上报完成
+        stopMonitoring();
         setState(STATE_ENDED);
         notifyIsPlayingChanged();
     }
@@ -187,6 +192,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
     private boolean onError(int what, int extra) {
         if (released) return true;
         preparing = false;
+        stopMonitoring();
         setLoading(false);
         playerError = new PlaybackException("ijk error what=" + what + " extra=" + extra, null, PlaybackException.ERROR_CODE_REMOTE_ERROR);
         for (Player.Listener listener : listeners) listener.onPlayerError(playerError);
@@ -197,25 +203,19 @@ public final class IjkPlayerAdapter extends BasePlayer {
         if (released) return false;
         switch (what) {
             case IMediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+                // 首帧前照常进 BUFFERING；首帧后不再轻信此事件，交给进度巡检判定
                 if (!rendered) {
                     setLoading(true);
                     if (prepared && state == STATE_READY) setState(STATE_BUFFERING);
-                    if (prepared) armBufferingWatchdog();
-                } else {
-                    stallPosMs = ijk.getCurrentPosition();
-                    handler.removeCallbacks(stallCheck);
-                    handler.postDelayed(stallCheck, 800);
                 }
             }
             case IMediaPlayer.MEDIA_INFO_BUFFERING_END -> {
-                cancelBufferingChecks();
                 setLoading(false);
                 if (prepared && state == STATE_BUFFERING) setState(STATE_READY);
                 notifyIsPlayingChanged();
             }
             case IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> {
                 rendered = true;
-                cancelBufferingChecks();
                 setLoading(false);
                 if (prepared && state == STATE_BUFFERING) setState(STATE_READY);
                 for (Player.Listener listener : listeners) listener.onRenderedFirstFrame();
@@ -258,6 +258,11 @@ public final class IjkPlayerAdapter extends BasePlayer {
     private void setState(int newState) {
         if (state == newState) return;
         state = newState;
+        // 每次进入 BUFFERING 都重置巡检基准，避免拿旧位置误判
+        if (newState == STATE_BUFFERING) {
+            monitorPosMs = -1;
+            monitorStallTicks = 0;
+        }
         for (Player.Listener listener : listeners) listener.onPlaybackStateChanged(newState);
     }
 
@@ -313,7 +318,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
         prepared = false;
         preparing = false;
         rendered = false;
-        cancelBufferingChecks();
+        stopMonitoring();
         bufferedPercent = 0;
         videoSize = VideoSize.UNKNOWN;
         pendingSeekMs = startPositionMs;
@@ -365,6 +370,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
         preparing = true;
         setLoading(true);
         setState(STATE_BUFFERING);
+        startMonitoring();
         try {
             ijk.setDataSource(com.fongmi.android.tv.App.get(), uri, headers);
             applySurface();
