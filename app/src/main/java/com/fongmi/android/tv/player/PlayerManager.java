@@ -91,6 +91,12 @@ public class PlayerManager implements ParseCallback {
     private boolean danmakuEnabled;
     private boolean refreshAttempted;
     private boolean initTrack;
+    private final Runnable stallRunnable = this::onStallCheck;
+    private boolean stallReady;
+    private boolean stallRecoveryAttempted;
+    private long stallPosition;
+    private long stallBufferedPosition;
+    private long stallRecoveryPosition = C.TIME_UNSET;
     private final List<Track> pendingTrackRestore = new ArrayList<>();
 
     public PlayerManager(Callback callback) {
@@ -608,6 +614,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void stop() {
+        App.removeCallbacks(stallRunnable);
         timeshift.clear();
         endSpeedPress();
         pendingPreload = null;
@@ -687,7 +694,11 @@ public class PlayerManager implements ParseCallback {
 
     public void reset() {
         App.removeCallbacks(runnable);
+        App.removeCallbacks(stallRunnable);
         refreshAttempted = false;
+        stallReady = false;
+        stallRecoveryAttempted = false;
+        stallRecoveryPosition = C.TIME_UNSET;
     }
 
     public void clear() {
@@ -758,6 +769,41 @@ public class PlayerManager implements ParseCallback {
     private void onPlayTimeout() {
         callback.onError(ResUtil.getString(R.string.error_play_timeout));
         stop();
+    }
+
+    // 播放中卡顿看门狗（仿 TVBoxOS）：起播成功后中途卡在 BUFFERING 且无任何推进，
+    // 先在原位置重载一次自愈；自愈后再卡死才按播放超时报错
+    private void armStallCheck() {
+        App.removeCallbacks(stallRunnable);
+        if (!stallReady || player == null || spec == null) return;
+        if (!player.getPlayWhenReady() || player.isCurrentMediaItemLive() || timeshift.isActive()) return;
+        stallPosition = player.getCurrentPosition();
+        stallBufferedPosition = player.getBufferedPosition();
+        App.post(stallRunnable, Constant.TIMEOUT_STALL);
+    }
+
+    private void onStallCheck() {
+        if (player == null || spec == null || !stallReady) return;
+        if (player.getPlaybackState() != Player.STATE_BUFFERING || !player.getPlayWhenReady() || player.isCurrentMediaItemLive() || timeshift.isActive()) return;
+        long position = player.getCurrentPosition();
+        long buffered = player.getBufferedPosition();
+        if (position != stallPosition || buffered > stallBufferedPosition) {
+            if (stallRecoveryAttempted && stallRecoveryPosition != C.TIME_UNSET && position - stallRecoveryPosition >= 5000) {
+                stallRecoveryAttempted = false;
+                stallRecoveryPosition = C.TIME_UNSET;
+            }
+            stallPosition = position;
+            stallBufferedPosition = buffered;
+            App.post(stallRunnable, Constant.TIMEOUT_STALL);
+            return;
+        }
+        if (stallRecoveryAttempted) {
+            onPlayTimeout();
+            return;
+        }
+        stallRecoveryAttempted = true;
+        stallRecoveryPosition = position;
+        startCurrent(position);
     }
 
     private void ensureEngine(PlaySpec spec) {
@@ -1155,8 +1201,14 @@ public class PlayerManager implements ParseCallback {
         public void onPlaybackStateChanged(int state) {
             if (state == Player.STATE_READY || state == Player.STATE_ENDED) App.removeCallbacks(runnable);
             if (state == Player.STATE_READY) {
+                stallReady = true;
+                App.removeCallbacks(stallRunnable);
                 refreshAttempted = false;
                 startPreloadIfReady();
+            } else if (state == Player.STATE_BUFFERING) {
+                armStallCheck();
+            } else if (state == Player.STATE_ENDED) {
+                App.removeCallbacks(stallRunnable);
             }
         }
 
@@ -1180,6 +1232,7 @@ public class PlayerManager implements ParseCallback {
             if (spec == null) return;
             clearPreload();
             PlayerEngine.ErrorAction action = engine.handleError(e);
+            App.removeCallbacks(stallRunnable);
             if (action != PlayerEngine.ErrorAction.RECOVERED) App.removeCallbacks(runnable);
             switch (action) {
                 case REFRESH -> handleRefreshError(e);
