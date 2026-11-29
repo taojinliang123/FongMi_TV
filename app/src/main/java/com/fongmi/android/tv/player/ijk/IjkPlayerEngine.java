@@ -7,6 +7,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.TrackSelectionOverride;
 
+import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.player.DecodeMode;
 import com.fongmi.android.tv.player.engine.PlayerEngine;
 import com.fongmi.android.tv.player.media.MediaItemFactory;
@@ -20,7 +21,7 @@ import tv.danmaku.ijk.media.player.IjkMediaPlayer;
 /**
  * IJK 引擎（TVBoxOS 定制 ijk / FFmpeg 拆封装+软解，硬解走 mediacodec）。
  * 兼容性兜底定位：EXO 拆不开的封装与编码优先在此尝试。
- * 已知取舍：无外挂字幕轨道、无选轨、无 DRM，界面上的字幕/轨道在 IJK 下为空。
+ * 已知取舍：无选轨、无 DRM；外挂字幕由适配层解析渲染（搜索/本地/源自带均可），内嵌轨不可选。
  */
 public final class IjkPlayerEngine implements PlayerEngine {
 
@@ -53,6 +54,13 @@ public final class IjkPlayerEngine implements PlayerEngine {
         player.setHeaders(spec.getHeaders());
         player.setMediaItem(MediaItemFactory.from(spec), startPositionMs);
         applyOptions();
+        return true;
+    }
+
+    @Override
+    public boolean addSubtitle(Sub sub) {
+        // 适配层应用层渲染，就地生效，不必像默认实现那样重启播放
+        player.setExternalSubtitle(sub);
         return true;
     }
 

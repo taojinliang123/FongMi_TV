@@ -1,7 +1,9 @@
 package com.fongmi.android.tv.player.ijk;
 
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -15,6 +17,7 @@ import androidx.media3.common.C;
 import androidx.media3.common.DeviceInfo;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
@@ -22,11 +25,35 @@ import androidx.media3.common.Timeline;
 import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
+import androidx.media3.common.text.Cue;
+import androidx.media3.common.text.CueGroup;
 import androidx.media3.common.util.Size;
 import androidx.media3.exoplayer.source.SinglePeriodTimeline;
+import androidx.media3.extractor.text.CuesWithTiming;
+import androidx.media3.extractor.text.SubtitleParser;
+import androidx.media3.extractor.text.ssa.SsaParser;
+import androidx.media3.extractor.text.subrip.SubripParser;
+import androidx.media3.extractor.text.ttml.TtmlParser;
+import androidx.media3.extractor.text.webvtt.WebvttParser;
 
+import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.bean.Sub;
+import com.fongmi.android.tv.player.track.TrackUtil;
+import com.github.catvod.net.OkHttp;
+import com.github.catvod.utils.Task;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 import tv.danmaku.ijk.media.player.IMediaPlayer;
 import tv.danmaku.ijk.media.player.IjkMediaPlayer;
@@ -34,8 +61,9 @@ import tv.danmaku.ijk.media.player.IjkMediaPlayer;
 /**
  * 把 ijkplayer 的 IMediaPlayer 适配成 Media3 的 Player 接口，
  * 使其能挂进既有的 PlayerManager / PlayerView / 弹幕时钟体系。
- * 单条目播放器：不支持播放列表、轨道选择与外挂字幕轨道，
- * getCurrentTracks 恒为空，字幕/选轨在 IJK 内核下不可用。
+ * 单条目播放器：不支持播放列表与轨道选择，getCurrentTracks 恒为空；
+ * 外挂字幕由本类在应用层解析（SRT/VTT/ASS/TTML），按进度经 onCues 喂给
+ * PlayerView 的 SubtitleView 显示，内嵌字幕轨仍不可用。
  */
 public final class IjkPlayerAdapter extends BasePlayer {
 
@@ -93,6 +121,10 @@ public final class IjkPlayerAdapter extends BasePlayer {
     private boolean monitoring;
     private long monitorPosMs = -1;
     private int monitorStallTicks;
+    private volatile List<CuesWithTiming> timedCues = List.of();
+    private List<Cue> lastCues = List.of();
+    private CueGroup currentCueGroup = CueGroup.EMPTY_TIME_ZERO;
+    private int subtitleGeneration;
 
     // ijk（含定制版）的 BUFFERING_END 会漏发、拖动后也不补发：不用事件窗口猜，改用 500ms
     // 进度巡检统一对账——BUFFERING 中位置一动就回 READY；READY 中位置连续 1.5s 不动
@@ -121,6 +153,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
                 }
                 monitorPosMs = pos;
             }
+            updateCues(false);
             handler.postDelayed(this, 500);
         }
     };
@@ -152,6 +185,104 @@ public final class IjkPlayerAdapter extends BasePlayer {
 
     public IjkMediaPlayer getIjk() {
         return ijk;
+    }
+
+    /** 引擎 addSubtitle 的入口：就地换字幕，不重启播放。 */
+    public void setExternalSubtitle(@Nullable Sub sub) {
+        if (sub == null || sub.isEmpty()) loadSubtitle(null, null);
+        else loadSubtitle(sub.getUri(), sub.getFormat());
+    }
+
+    private void setSubtitleFromItem(@Nullable MediaItem item) {
+        MediaItem.LocalConfiguration local = item == null ? null : item.localConfiguration;
+        List<MediaItem.SubtitleConfiguration> configs = local == null ? null : local.subtitleConfigurations;
+        if (configs == null || configs.isEmpty()) {
+            loadSubtitle(null, null);
+            return;
+        }
+        MediaItem.SubtitleConfiguration chosen = configs.get(0);
+        for (MediaItem.SubtitleConfiguration config : configs) {
+            if ((config.selectionFlags & C.SELECTION_FLAG_DEFAULT) != 0) {
+                chosen = config;
+                break;
+            }
+        }
+        loadSubtitle(chosen.uri, chosen.mimeType);
+    }
+
+    private void loadSubtitle(@Nullable Uri uri, @Nullable String mimeType) {
+        int generation = ++subtitleGeneration;
+        timedCues = List.of();
+        handler.post(() -> {
+            if (generation == subtitleGeneration) updateCues(true);
+        });
+        if (uri == null) return;
+        Task.execute(() -> {
+            try {
+                byte[] data = readSubtitleBytes(uri);
+                if (data == null || data.length == 0) return;
+                List<CuesWithTiming> parsed = new ArrayList<>();
+                createSubtitleParser(mimeType, uri).parse(data, 0, data.length, SubtitleParser.OutputOptions.allCues(), parsed::add);
+                parsed.sort(Comparator.comparingLong(cues -> cues.startTimeUs));
+                handler.post(() -> {
+                    if (released || generation != subtitleGeneration) return;
+                    timedCues = parsed;
+                    updateCues(true);
+                });
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    private byte[] readSubtitleBytes(Uri uri) throws Exception {
+        String scheme = uri.getScheme();
+        if ("http".equals(scheme) || "https".equals(scheme)) {
+            Request request = new Request.Builder().url(uri.toString()).build();
+            try (Response response = OkHttp.client().newCall(request).execute()) {
+                ResponseBody body = response.body();
+                return body == null ? null : body.bytes();
+            }
+        }
+        InputStream input;
+        if ("content".equals(scheme)) input = App.get().getContentResolver().openInputStream(uri);
+        else input = new FileInputStream(new File(uri.getPath() == null ? uri.toString() : uri.getPath()));
+        if (input == null) return null;
+        try (InputStream stream = input; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = stream.read(buffer)) != -1) output.write(buffer, 0, read);
+            return output.toByteArray();
+        }
+    }
+
+    private SubtitleParser createSubtitleParser(@Nullable String mimeType, Uri uri) {
+        String mime = TextUtils.isEmpty(mimeType) ? TrackUtil.getSubtitleMimeType(uri.getPath()) : mimeType;
+        if (MimeTypes.TEXT_VTT.equals(mime)) return new WebvttParser();
+        if (MimeTypes.TEXT_SSA.equals(mime)) return new SsaParser();
+        if (MimeTypes.APPLICATION_TTML.equals(mime)) return new TtmlParser();
+        return new SubripParser();
+    }
+
+    private void updateCues(boolean force) {
+        if (released) return;
+        List<Cue> active = List.of();
+        List<CuesWithTiming> all = timedCues;
+        if (!all.isEmpty() && prepared) {
+            long positionUs = getCurrentPosition() * 1000;
+            List<Cue> merged = null;
+            for (CuesWithTiming timing : all) {
+                if (timing.startTimeUs > positionUs) break;
+                if (timing.endTimeUs > positionUs) {
+                    if (merged == null) merged = new ArrayList<>();
+                    merged.addAll(timing.cues);
+                }
+            }
+            if (merged != null) active = merged;
+        }
+        if (!force && active.equals(lastCues)) return;
+        lastCues = active;
+        currentCueGroup = new CueGroup(active, getCurrentPosition() * 1000);
+        for (Player.Listener listener : listeners) listener.onCues(currentCueGroup);
     }
 
     /** MediaItem 不携带 HTTP 请求头，由引擎在 setMediaItem 时单独传入。 */
@@ -239,6 +370,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
         Player.PositionInfo oldPosition = positionInfo(Math.max(0, getCurrentPosition()));
         Player.PositionInfo newPosition = positionInfo(seekPositionMs);
         for (Player.Listener listener : listeners) listener.onPositionDiscontinuity(oldPosition, newPosition, DISCONTINUITY_REASON_SEEK);
+        updateCues(true);
     }
 
     private Player.PositionInfo positionInfo(long positionMs) {
@@ -319,6 +451,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
         preparing = false;
         rendered = false;
         stopMonitoring();
+        setSubtitleFromItem(mediaItem);
         bufferedPercent = 0;
         videoSize = VideoSize.UNKNOWN;
         pendingSeekMs = startPositionMs;
@@ -716,7 +849,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
     @NonNull
     @Override
     public androidx.media3.common.text.CueGroup getCurrentCues() {
-        return androidx.media3.common.text.CueGroup.EMPTY_TIME_ZERO;
+        return currentCueGroup;
     }
 
     @Override
