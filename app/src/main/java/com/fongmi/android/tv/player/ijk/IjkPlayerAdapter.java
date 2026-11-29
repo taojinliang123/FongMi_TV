@@ -448,6 +448,8 @@ public final class IjkPlayerAdapter extends BasePlayer {
 
     private void setState(int newState) {
         if (state == newState) return;
+        // 会话层 State 校验：IDLE/ENDED 下 isLoading 必须为 false，否则快照重建直接抛异常
+        if ((newState == STATE_IDLE || newState == STATE_ENDED) && loading) setLoading(false);
         state = newState;
         // 每次进入 BUFFERING 都重置巡检基准，避免拿旧位置误判；位置时钟随状态冻结/恢复
         if (newState == STATE_BUFFERING) {
@@ -465,6 +467,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
 
     private void setLoading(boolean value) {
         if (loading == value) return;
+        if (value && (state == STATE_IDLE || state == STATE_ENDED)) return;
         loading = value;
         for (Player.Listener listener : listeners) {
             listener.onLoadingChanged(value);
@@ -582,8 +585,8 @@ public final class IjkPlayerAdapter extends BasePlayer {
             return;
         }
         preparing = true;
-        setLoading(true);
         setState(STATE_BUFFERING);
+        setLoading(true);
         startMonitoring();
         try {
             ijk.setDataSource(com.fongmi.android.tv.App.get(), uri, headers);
