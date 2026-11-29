@@ -383,6 +383,8 @@ public final class IjkPlayerAdapter extends BasePlayer {
         setLoading(false);
         playerError = new PlaybackException("ijk error what=" + what + " extra=" + extra, null, PlaybackException.ERROR_CODE_REMOTE_ERROR);
         for (Player.Listener listener : listeners) listener.onPlayerError(playerError);
+        // 与 ExoPlayer 一致：带 error 的状态只能是 IDLE，否则会话层快照重建会抛异常
+        setState(STATE_IDLE);
         return true;
     }
 
@@ -544,8 +546,9 @@ public final class IjkPlayerAdapter extends BasePlayer {
             ijk.reset();
         } catch (Throwable ignored) {
         }
-        updateTimeline();
+        // 先落 IDLE 再换时间线：空时间线只允许配 IDLE/ENDED，反序会在快照重建时抛异常
         setState(STATE_IDLE);
+        updateTimeline();
         for (Player.Listener listener : listeners) listener.onMediaItemTransition(mediaItem, MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED);
         for (Player.Listener listener : listeners) listener.onAvailableCommandsChanged(getAvailableCommands());
     }
@@ -585,6 +588,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
             return;
         }
         preparing = true;
+        playerError = null;
         setState(STATE_BUFFERING);
         setLoading(true);
         startMonitoring();
@@ -598,6 +602,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
             setLoading(false);
             playerError = new PlaybackException("ijk setDataSource failed", e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED);
             for (Player.Listener listener : listeners) listener.onPlayerError(playerError);
+            setState(STATE_IDLE);
         }
     }
 
