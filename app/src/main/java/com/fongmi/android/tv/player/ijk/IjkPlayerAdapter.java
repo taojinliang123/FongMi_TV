@@ -121,6 +121,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
     private boolean monitoring;
     private long monitorPosMs = -1;
     private int monitorPlayingTicks;
+    private boolean startKickUsed;
 
     // 这套 ijk 构建的原生 getCurrentPosition 会冻结（软硬解都一样、画面却在播），
     // 位置改由适配层按墙钟维护：播放时累进、暂停/缓冲时冻结、拖动时重置；
@@ -350,10 +351,20 @@ public final class IjkPlayerAdapter extends BasePlayer {
         clockSet(seekPositionMs);
         clockRunning = playWhenReady;
         if (clockRunning) clockResume();
-        // start-on-prepared=1 时 ijk 已自动开始，暂停意图需显式 pause 压住
         if (playWhenReady) ijk.start();
         else ijk.pause();
         notifyIsPlayingChanged();
+        // 起播看门狗：个别流 ijk 备好后不进入播放（不出画、一直转圈、拖一下进度条就好），
+        // 2 秒后仍未出画就按同款动作 seek 一次把它踢进播放，每个条目只踢一次
+        handler.postDelayed(() -> {
+            if (released || !prepared || !playWhenReady || rendered || state == STATE_ENDED || startKickUsed) return;
+            startKickUsed = true;
+            try {
+                if (!ijk.isPlaying()) ijk.start();
+                ijk.seekTo(seekPositionMs);
+            } catch (Throwable ignored) {
+            }
+        }, 2000);
     }
 
     private void onCompletion() {
@@ -509,6 +520,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
         clockSet(seekPositionMs);
         clockRunning = false;
         lastNativePosMs = -1;
+        startKickUsed = false;
         try {
             ijk.reset();
         } catch (Throwable ignored) {

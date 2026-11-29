@@ -1347,6 +1347,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
 
     private void setTraffic() {
         Traffic.setSpeed(mBinding.progress.traffic);
+        String debug = player().getDebugInfo();
+        if (!debug.isEmpty()) mBinding.progress.traffic.setText(mBinding.progress.traffic.getText() + "\n" + debug);
         App.post(mR2, 1000);
     }
 
