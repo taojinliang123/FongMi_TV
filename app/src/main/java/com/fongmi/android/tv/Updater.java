@@ -65,23 +65,11 @@ public class Updater {
     }
 
     public void start(FragmentActivity activity, boolean force) {
-        if (!force && !modulesChecked) {
-            modulesChecked = true;
-            Task.execute(this::checkModules);
-        }
-        if (force) {
-            Notify.show(R.string.update_check);
-            Setting.putUpdate(true);
-        }
-        if (!Setting.getUpdate()) return;
-        if (downloading || paused || ready != null) {
-            if (force) show(activity);
-            return;
-        }
-        this.activity = new WeakReference<>(activity);
-        if (checking || dialog.get() != null || activity.getSupportFragmentManager().findFragmentByTag(UpdateDialog.TAG) != null) return;
-        checking = true;
-        Task.execute(this::checkRelease);
+        // 已去除应用版本更新检测：本 fork 的版本由自己的 CI 构建，不再查上游 Release，
+        // 首页与设置页版本行都不会再弹更新提示；这里只保留运行模块的更新检查与提醒
+        if (modulesChecked) return;
+        modulesChecked = true;
+        Task.execute(this::checkModules);
     }
 
     private void checkModules() {
