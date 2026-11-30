@@ -1055,17 +1055,32 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     }
 
     private static String downloadFileName(String vodName, String episodeName, String url, String format) {
-        String base = (vodName == null ? "" : vodName) + " - " + (episodeName == null ? "" : episodeName);
+        // 有的源把剧集名起成了原始文件名（如 "2.ts.m3u8"），先剥掉尾巴上的媒体扩展名再拼
+        String episode = episodeName == null ? "" : episodeName.trim();
+        String lower = episode.toLowerCase();
+        boolean stripped = true;
+        while (stripped) {
+            stripped = false;
+            for (String ext : new String[]{".m3u8", ".mp4", ".mkv", ".flv", ".webm", ".mov", ".avi", ".ts", ".rmvb", ".wmv", ".m4v"}) {
+                if (lower.endsWith(ext)) {
+                    episode = episode.substring(0, episode.length() - ext.length());
+                    lower = episode.toLowerCase();
+                    stripped = true;
+                }
+            }
+        }
+        String base = (vodName == null ? "" : vodName) + " - " + episode;
         base = base.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
         return base + "." + downloadExtension(url, format);
     }
 
     private static String downloadExtension(String url, String format) {
         if (format != null && format.toLowerCase().contains("mpegurl")) return "ts";
-        String path = url.toLowerCase();
+        // 与 DownloadTask.isHls 保持一致：整条 URL（含参数）出现 .m3u8 即按 HLS 处理
+        if (url != null && url.toLowerCase().contains(".m3u8")) return "ts";
+        String path = url == null ? "" : url.toLowerCase();
         int query = path.indexOf('?');
         if (query > 0) path = path.substring(0, query);
-        if (path.contains(".m3u8")) return "ts";
         for (String ext : new String[]{"mp4", "mkv", "flv", "webm", "mov", "avi", "ts", "rmvb", "wmv"}) if (path.endsWith("." + ext)) return ext;
         return "mp4";
     }
