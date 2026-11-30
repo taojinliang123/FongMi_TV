@@ -64,10 +64,10 @@ public enum RuntimeModule {
         this.library = library;
     }
 
-    // Python 运行时已集成进主程序（chaquo 源码编入 + 载荷随 APK 分发），不再依赖外部模块包；
+    // Python、Thunder 运行时已集成进主程序（源码编入 + 载荷随 APK 分发），不再依赖外部模块包；
     // 其余模块仍走外部包加载，路径不变
-    private boolean isBundled() {
-        return this == PYTHON;
+    public boolean isBundled() {
+        return this == PYTHON || this == THUNDER;
     }
 
     public boolean isInstalled() {
@@ -438,7 +438,7 @@ public enum RuntimeModule {
     private Metadata readMetadata(File file, PackageInfo info) throws IOException {
         verifyPackage(info);
         try (ZipFile apk = new ZipFile(file)) {
-            ZipEntry entry = apk.getEntry(isBundled() ? "assets/chaquopy-runtime.json" : "assets/runtime.json");
+            ZipEntry entry = apk.getEntry(isBundled() ? "assets/" + bundledMetadataAsset() : "assets/runtime.json");
             if (entry == null || entry.getSize() <= 0 || entry.getSize() > 64 * 1024) throw new IOException("Invalid runtime metadata");
             JSONObject json;
             byte[] bytes;
@@ -450,6 +450,10 @@ public enum RuntimeModule {
         } catch (JSONException e) {
             throw new IOException("Invalid runtime metadata", e);
         }
+    }
+
+    private String bundledMetadataAsset() {
+        return this == PYTHON ? "chaquopy-runtime.json" : id + "-runtime.json";
     }
 
     private byte[] readMetadataBytes(DataInputStream input, long size) throws IOException {
