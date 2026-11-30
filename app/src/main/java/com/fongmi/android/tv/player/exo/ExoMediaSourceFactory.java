@@ -4,6 +4,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.util.Util;
 import androidx.media3.database.StandaloneDatabaseProvider;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
@@ -142,6 +143,8 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
     @Nullable
     static MediaSource createFfmpegMediaSource(MediaItem mediaItem) {
         if (mediaItem.localConfiguration == null || mediaItem.localConfiguration.drmConfiguration != null) return null;
+        // HLS 不走这里：FFmpeg progressive 提取器读不了 m3u8 播放列表，烂 HLS 由管理层切 IJK 兜底
+        if (mediaItem.localConfiguration.uri != null && Util.inferContentType(mediaItem.localConfiguration.uri) == C.CONTENT_TYPE_HLS) return null;
         if (!ConcatenatingUrl.parse(mediaItem.localConfiguration.uri.toString()).isEmpty()) return null;
         DataSource.Factory dataSourceFactory = createDataSourceFactory(ExoUtil.extractHeaders(mediaItem), ExoUtil.extractAuth(mediaItem));
         return new FfmpegMediaSourceFactory(dataSourceFactory).createMediaSource(mediaItem);
