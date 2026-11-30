@@ -61,7 +61,6 @@ import org.json.JSONException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -93,7 +92,7 @@ public class PlayerManager implements ParseCallback {
     private boolean refreshAttempted;
     private boolean initTrack;
     private final Runnable stallRunnable = this::onStallCheck;
-    private boolean hlsFallbackAttempted;
+    private boolean parsingFallbackAttempted;
     private boolean stallReady;
     private boolean stallRecoveryAttempted;
     private long stallPosition;
@@ -773,13 +772,14 @@ public class PlayerManager implements ParseCallback {
         stop();
     }
 
-    // 烂 HLS 兜底：EXO 对 HLS 报解析类错误（官方提取器拆不开）时，自动换 IJK 在原位置续播，
-    // 每个条目只兜一次；不改用户持久化的引擎设置，下一条目仍按设置走 EXO
-    private boolean tryHlsIjkFallback(PlaybackException e) {
-        if (hlsFallbackAttempted || spec == null || spec.getUrl() == null || engine == null) return false;
+    // 解析兜底：EXO 报解析类错误（官方提取器拆不开：容器/清单不支持或损坏，含烂 HLS 与坏头直链文件）、
+    // 且引擎内 FFmpeg 提取器重试也已失败时，自动换 IJK 在原位置续播；每个条目只兜一次，
+    // 不改用户持久化的引擎设置，下一条目仍按设置走 EXO
+    private boolean tryParsingIjkFallback(PlaybackException e) {
+        if (parsingFallbackAttempted || spec == null || spec.getUrl() == null || engine == null) return false;
         if (engine.getType() != PlayerEngine.Type.EXO || spec.getDrm() != null || timeshift.isActive()) return false;
-        if (!isParsingError(e) || !isHlsSpec()) return false;
-        hlsFallbackAttempted = true;
+        if (!isParsingError(e)) return false;
+        parsingFallbackAttempted = true;
         PlaybackSnapshot snapshot = PlaybackSnapshot.capture(this);
         boolean live = player.isCurrentMediaItemLive() && player.isCurrentMediaItemDynamic();
         replaceEngine(PlayerEngineFactory.create(PlayerEngine.Type.IJK, listener));
@@ -787,13 +787,6 @@ public class PlayerManager implements ParseCallback {
         snapshot.restorePlayerState(this);
         notifyDanmakuSourceChanged();
         return true;
-    }
-
-    private boolean isHlsSpec() {
-        String format = spec.getFormat();
-        if (format != null && format.toLowerCase(Locale.ROOT).contains("mpegurl")) return true;
-        String url = spec.getUrl();
-        return url != null && url.toLowerCase(Locale.ROOT).contains(".m3u8");
     }
 
     private boolean isParsingError(PlaybackException e) {
@@ -929,7 +922,7 @@ public class PlayerManager implements ParseCallback {
 
     private void startMediaItem(long timeout, long startPositionMs, boolean newMedia, boolean prepare) {
         endSpeedPress();
-        if (newMedia) hlsFallbackAttempted = false;
+        if (newMedia) parsingFallbackAttempted = false;
         if (newMedia && refreshAttempted) spec.refresh();
         MediaItem current = player.getCurrentMediaItem();
         boolean newContent = newMedia && (current == null || !TextUtils.equals(current.mediaId, spec.getKey()));
@@ -1285,7 +1278,7 @@ public class PlayerManager implements ParseCallback {
                 case REFRESH -> handleRefreshError(e);
                 case RECOVERED -> notifyDanmakuSourceChanged();
                 case FATAL -> {
-                    if (!tryHlsIjkFallback(e)) callback.onError(engine.getErrorMessage(e));
+                    if (!tryParsingIjkFallback(e)) callback.onError(engine.getErrorMessage(e));
                 }
             }
         }
