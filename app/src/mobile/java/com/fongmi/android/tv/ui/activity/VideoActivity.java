@@ -112,6 +112,7 @@ import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.PiP;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.fongmi.android.tv.utils.Sniffer;
 import com.fongmi.android.tv.utils.Timer;
 import com.fongmi.android.tv.utils.Traffic;
@@ -1121,12 +1122,21 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         mBinding.control.action.repeat.setSelected(player().isRepeatOne());
     }
 
-    // 与设置页共用同一 parallel_threads 值，点击循环切换；对下一条目生效
+    // 与设置页共用同一 parallel_threads 值，弹窗选择，改后立即以当前进度重建生效
     private void onParallel() {
+        new MaterialAlertDialogBuilder(this).setTitle(R.string.player_parallel).setNegativeButton(R.string.dialog_negative, null).setSingleChoiceItems(parallelLabels(), parallelIndex(), (dialog, which) -> {
+            PlayerSetting.putParallelThreads(PlayerSetting.PARALLEL_THREAD_OPTIONS[which]);
+            updateParallel();
+            player().restartForDataSourceChange();
+            dialog.dismiss();
+        }).show();
+    }
+
+    private String[] parallelLabels() {
         int[] options = PlayerSetting.PARALLEL_THREAD_OPTIONS;
-        PlayerSetting.putParallelThreads(options[(parallelIndex() + 1) % options.length]);
-        updateParallel();
-        player().restartForDataSourceChange();
+        String[] labels = new String[options.length];
+        for (int i = 0; i < options.length; i++) labels[i] = options[i] == 0 ? getString(R.string.player_parallel_off) : String.valueOf(options[i]);
+        return labels;
     }
 
     private void updateParallel() {
