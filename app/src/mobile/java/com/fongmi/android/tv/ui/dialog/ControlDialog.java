@@ -12,15 +12,18 @@ import androidx.fragment.app.FragmentActivity;
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.databinding.ActivityVideoBinding;
 import com.fongmi.android.tv.databinding.DialogControlBinding;
 import com.fongmi.android.tv.player.PlayerManager;
+import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.SpeedSetting;
 import com.fongmi.android.tv.ui.adapter.ParseAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 import com.fongmi.android.tv.utils.SliderUtil;
 import com.fongmi.android.tv.utils.Timer;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.slider.Slider;
 
 public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter.OnClickListener {
@@ -67,6 +70,7 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
         binding.repeat.setSelected(parent.control.action.repeat.isSelected());
         binding.timer.setSelected(Timer.get().isRunning());
         SpeedSetting.setup(binding.speed);
+        updateParallel();
         setMediaOptionVisible();
         setTrackVisible();
         setPlayer();
@@ -76,6 +80,7 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
     @Override
     protected void initEvent() {
         binding.timer.setOnClickListener(this::onTimer);
+        binding.parallel.setOnClickListener(this::setParallel);
         binding.speed.addOnChangeListener(this::setSpeed);
         binding.text.setOnClickListener(v -> dismiss(parent.control.action.text));
         binding.audio.setOnClickListener(v -> dismiss(parent.control.action.audio));
@@ -95,6 +100,32 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
     private void onTimer(View view) {
         TimerDialog.create().show(getActivity());
         dismiss();
+    }
+
+    // 与设置页共用同一 parallel_threads 值，两边改动互相同步；对下一条目生效
+    private void setParallel(View view) {
+        new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.player_parallel).setNegativeButton(R.string.dialog_negative, null).setSingleChoiceItems(parallelLabels(), parallelIndex(), (dialog, which) -> {
+            PlayerSetting.putParallelThreads(PlayerSetting.PARALLEL_THREAD_OPTIONS[which]);
+            updateParallel();
+            dialog.dismiss();
+        }).show();
+    }
+
+    private void updateParallel() {
+        binding.parallel.setText(parallelLabels()[parallelIndex()]);
+    }
+
+    private String[] parallelLabels() {
+        int[] options = PlayerSetting.PARALLEL_THREAD_OPTIONS;
+        String[] labels = new String[options.length];
+        for (int i = 0; i < options.length; i++) labels[i] = options[i] == 0 ? getString(R.string.player_parallel_off) : String.valueOf(options[i]);
+        return labels;
+    }
+
+    private int parallelIndex() {
+        int[] options = PlayerSetting.PARALLEL_THREAD_OPTIONS;
+        for (int i = 0; i < options.length; i++) if (options[i] == PlayerSetting.getParallelThreads()) return i;
+        return 0;
     }
 
     private void setSpeed(@NonNull Slider slider, float value, boolean fromUser) {
