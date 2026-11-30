@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.ui.fragment;
 
+import android.content.Intent;
 import android.view.LayoutInflater;
 import android.view.MenuItem;
 import android.view.View;
@@ -28,6 +29,7 @@ import com.fongmi.android.tv.impl.LiveListener;
 import com.fongmi.android.tv.impl.SiteListener;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
+import com.fongmi.android.tv.ui.activity.DownloadActivity;
 import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.fongmi.android.tv.ui.base.BaseFragment;
 import com.fongmi.android.tv.ui.dialog.ConfigDialog;
@@ -124,6 +126,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         mBinding.backup.setOnClickListener(this::onBackup);
         mBinding.player.setOnClickListener(this::onPlayer);
         mBinding.module.setOnClickListener(this::onModule);
+        mBinding.download.setOnClickListener(this::onDownload);
         mBinding.danmaku.setOnClickListener(this::onDanmaku);
         mBinding.restore.setOnClickListener(this::onRestore);
         mBinding.version.setOnClickListener(this::onVersion);
@@ -255,6 +258,10 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
 
     private void onModule(View view) {
         getRoot().change(6);
+    }
+
+    private void onDownload(View view) {
+        startActivity(new Intent(getContext(), DownloadActivity.class));
     }
 
     private void onDanmaku(View view) {

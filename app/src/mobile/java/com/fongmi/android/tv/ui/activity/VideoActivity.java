@@ -80,6 +80,10 @@ import com.fongmi.android.tv.player.media.MediaItemFactory;
 import com.fongmi.android.tv.player.media.PlaySpec;
 import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.setting.DanmakuSetting;
+import com.fongmi.android.tv.download.DownloadManager;
+import com.fongmi.android.tv.download.DownloadTask;
+import com.fongmi.android.tv.download.OneDmDownloader;
+import com.fongmi.android.tv.setting.DownloadSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.ui.adapter.EpisodeAdapter;
 import com.fongmi.android.tv.ui.adapter.FlagAdapter;
@@ -118,10 +122,12 @@ import com.fongmi.android.tv.utils.Timer;
 import com.fongmi.android.tv.utils.Traffic;
 import com.fongmi.android.tv.utils.Util;
 import master.flame.danmaku.ui.widget.DanmakuView;
+import com.github.catvod.utils.Task;
 import com.github.catvod.utils.UriUtil;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -380,6 +386,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     protected void initEvent() {
         mBinding.name.setOnClickListener(view -> onName());
         mBinding.more.setOnClickListener(view -> onMore());
+        mBinding.download.setOnClickListener(view -> onDownload());
         mBinding.actor.setOnClickListener(view -> onActor());
         mBinding.content.setOnClickListener(view -> onContent());
         mBinding.reverse.setOnClickListener(view -> onReverse());
@@ -965,6 +972,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         mBinding.reverse.setVisibility(items.size() < 2 ? View.GONE : View.VISIBLE);
         mBinding.episode.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
         mBinding.more.setVisibility(items.size() < 10 ? View.GONE : View.VISIBLE);
+        mBinding.download.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
         mEpisodeAdapter.addAll(items);
     }
 
@@ -981,6 +989,85 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
 
     private void onMore() {
         EpisodeGridDialog.create().reverse(mHistory.isRevSort()).episodes(mEpisodeAdapter.getItems()).show(this);
+    }
+
+    // 下载：对当前线路的剧集多选，逐集走与播放相同的解析拿到真实地址后入队（或交给 1DM）
+    private void onDownload() {
+        List<Episode> episodes = mEpisodeAdapter.getItems();
+        if (episodes.isEmpty() || mFlagAdapter.isEmpty()) return;
+        Flag flag = mFlagAdapter.get(mFlagAdapter.getPosition());
+        String[] names = new String[episodes.size()];
+        boolean[] checked = new boolean[episodes.size()];
+        for (int i = 0; i < episodes.size(); i++) names[i] = episodes.get(i).getName();
+        new MaterialAlertDialogBuilder(this).setTitle(R.string.download_select_episode).setMultiChoiceItems(names, checked, (dialog, which, isChecked) -> checked[which] = isChecked).setNegativeButton(R.string.dialog_negative, null).setPositiveButton(R.string.download, (dialog, which) -> resolveDownloads(flag, episodes, checked)).show();
+    }
+
+    private void resolveDownloads(Flag flag, List<Episode> episodes, boolean[] checked) {
+        List<Episode> selected = new ArrayList<>();
+        for (int i = 0; i < episodes.size(); i++) if (checked[i]) selected.add(episodes.get(i));
+        if (selected.isEmpty()) return;
+        String key = getKey();
+        String vodName = mBinding.name.getText().toString();
+        boolean oneDm = DownloadSetting.isOneDm();
+        Task.execute(() -> {
+            List<OneDmDownloader.Item> items = new ArrayList<>();
+            int added = 0;
+            int skipped = 0;
+            for (Episode episode : selected) {
+                Result result;
+                try {
+                    result = SiteApi.playerContent(key, flag.getFlag(), episode.getUrl());
+                } catch (Exception e) {
+                    skipped++;
+                    continue;
+                }
+                String url = result == null ? "" : result.getRealUrl();
+                if (result == null || result.needParse() || url == null || url.isEmpty() || !(url.startsWith("http://") || url.startsWith("https://"))) {
+                    skipped++;
+                    continue;
+                }
+                String fileName = downloadFileName(vodName, episode.getName(), url, result.getFormat());
+                if (oneDm) {
+                    items.add(new OneDmDownloader.Item(url, fileName, result.getHeader()));
+                } else if (DownloadManager.get().enqueue(DownloadTask.create(vodName, episode.getName(), url, result.getHeader(), result.getFormat(), fileName))) {
+                    added++;
+                } else {
+                    skipped++;
+                }
+            }
+            int addedCount = oneDm ? items.size() : added;
+            int skippedCount = skipped;
+            App.post(() -> {
+                if (oneDm) {
+                    if (items.isEmpty()) {
+                        if (skippedCount > 0) Notify.show(getString(R.string.download_skipped_parse, skippedCount));
+                    } else if (OneDmDownloader.send(this, items)) {
+                        Notify.show(getString(R.string.download_sent_onedm, addedCount));
+                    } else {
+                        Notify.show(getString(R.string.download_onedm_missing));
+                    }
+                } else {
+                    if (addedCount > 0) Notify.show(getString(R.string.download_added, addedCount));
+                    if (skippedCount > 0) Notify.show(getString(R.string.download_skipped_parse, skippedCount));
+                }
+            });
+        });
+    }
+
+    private static String downloadFileName(String vodName, String episodeName, String url, String format) {
+        String base = (vodName == null ? "" : vodName) + " - " + (episodeName == null ? "" : episodeName);
+        base = base.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+        return base + "." + downloadExtension(url, format);
+    }
+
+    private static String downloadExtension(String url, String format) {
+        if (format != null && format.toLowerCase().contains("mpegurl")) return "ts";
+        String path = url.toLowerCase();
+        int query = path.indexOf('?');
+        if (query > 0) path = path.substring(0, query);
+        if (path.contains(".m3u8")) return "ts";
+        for (String ext : new String[]{"mp4", "mkv", "flv", "webm", "mov", "avi", "ts", "rmvb", "wmv"}) if (path.endsWith("." + ext)) return ext;
+        return "mp4";
     }
 
     private void onActor() {
