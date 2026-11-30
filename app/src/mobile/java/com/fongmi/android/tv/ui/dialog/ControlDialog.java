@@ -107,6 +107,7 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
         new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.player_parallel).setNegativeButton(R.string.dialog_negative, null).setSingleChoiceItems(parallelLabels(), parallelIndex(), (dialog, which) -> {
             PlayerSetting.putParallelThreads(PlayerSetting.PARALLEL_THREAD_OPTIONS[which]);
             updateParallel();
+            if (player != null) player.restartForDataSourceChange();
             dialog.dismiss();
         }).show();
     }

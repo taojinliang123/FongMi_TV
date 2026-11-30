@@ -1047,6 +1047,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         int[] options = PlayerSetting.PARALLEL_THREAD_OPTIONS;
         PlayerSetting.putParallelThreads(options[(parallelIndex() + 1) % options.length]);
         updateParallel();
+        player().restartForDataSourceChange();
     }
 
     private void updateParallel() {

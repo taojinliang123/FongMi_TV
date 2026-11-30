@@ -973,6 +973,17 @@ public class PlayerManager implements ParseCallback {
         startCurrent(getPosition());
     }
 
+    // 播放页调整数据源相关设置（如多线程数）后立即生效：以当前进度重建当前条目的媒体源；
+    // 仅 EXO 且正在播放/缓冲时执行，IJK 不受该类设置影响、时移中重建无意义，均跳过
+    public void restartForDataSourceChange() {
+        if (spec == null || spec.getUrl() == null || isReleased() || engine == null) return;
+        if (engine.getType() != PlayerEngine.Type.EXO || timeshift.isActive()) return;
+        int state = player.getPlaybackState();
+        if (state != Player.STATE_READY && state != Player.STATE_BUFFERING) return;
+        boolean live = player.isCurrentMediaItemLive() && player.isCurrentMediaItemDynamic();
+        startCurrent(live ? C.TIME_UNSET : getPosition());
+    }
+
     private void startCurrent(long startPositionMs) {
         if (timeshift.isActive()) timeshift.seekTo(startPositionMs);
         else setMediaItem(Constant.TIMEOUT_PLAY, startPositionMs, false);
