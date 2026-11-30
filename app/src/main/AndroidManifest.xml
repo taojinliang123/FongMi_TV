@@ -26,6 +26,9 @@
         <package android:name="com.fongmi.runtime.thunder" />
         <package android:name="com.fongmi.runtime.mpv" />
         <package android:name="com.fongmi.runtime.ocr" />
+        <package android:name="idm.internet.download.manager" />
+        <package android:name="idm.internet.download.manager.plus" />
+        <package android:name="idm.internet.download.manager.adm.lite" />
         <intent>
             <action android:name="android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION" />
             <data android:scheme="package" />
@@ -145,6 +148,11 @@
             android:exported="false"
             android:process=":nodejs"
             android:stopWithTask="true" />
+
+        <service
+            android:name=".download.DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
     </application>
 </manifest>

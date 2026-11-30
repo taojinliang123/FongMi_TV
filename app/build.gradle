@@ -150,6 +150,7 @@ dependencies {
     // Thunder（迅雷/磁力）运行时集成：源码与原生库随主 APK 分发，RuntimeModule 走 bundled 模式
     implementation project(':thunder')
     implementation libs.appcompat
+    implementation libs.documentfile
     implementation libs.lifecycle.service
     implementation libs.media
     implementation libs.media3.common
