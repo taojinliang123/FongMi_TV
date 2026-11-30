@@ -78,6 +78,7 @@ import com.fongmi.android.tv.ui.custom.CustomMovement;
 import com.fongmi.android.tv.ui.dialog.ContentDialog;
 import com.fongmi.android.tv.ui.dialog.DanmakuDialog;
 import com.fongmi.android.tv.ui.dialog.DecoderSettingDialog;
+import com.fongmi.android.tv.ui.dialog.ParallelDialog;
 import com.fongmi.android.tv.ui.dialog.ParseDialog;
 import com.fongmi.android.tv.ui.dialog.SniffDialog;
 import com.fongmi.android.tv.ui.dialog.PlayerEngineDialog;
@@ -91,7 +92,6 @@ import com.fongmi.android.tv.utils.KeyUtil;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.PartUtil;
 import com.fongmi.android.tv.utils.ResUtil;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.fongmi.android.tv.utils.Sniffer;
 import com.fongmi.android.tv.utils.Traffic;
 import com.fongmi.android.tv.utils.Util;
@@ -1045,19 +1045,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     // 与设置页共用同一 parallel_threads 值，弹窗选择，改后立即以当前进度重建生效
     private void onParallel() {
-        new MaterialAlertDialogBuilder(this).setTitle(R.string.player_parallel).setNegativeButton(R.string.dialog_negative, null).setSingleChoiceItems(parallelLabels(), parallelIndex(), (dialog, which) -> {
-            PlayerSetting.putParallelThreads(PlayerSetting.PARALLEL_THREAD_OPTIONS[which]);
-            updateParallel();
-            player().restartForDataSourceChange();
-            dialog.dismiss();
-        }).show();
-    }
-
-    private String[] parallelLabels() {
-        int[] options = PlayerSetting.PARALLEL_THREAD_OPTIONS;
-        String[] labels = new String[options.length];
-        for (int i = 0; i < options.length; i++) labels[i] = options[i] == 0 ? ResUtil.getString(R.string.player_parallel_off) : String.valueOf(options[i]);
-        return labels;
+        ParallelDialog.show(this, this::updateParallel);
     }
 
     private void updateParallel() {
