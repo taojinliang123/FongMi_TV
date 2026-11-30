@@ -36,6 +36,11 @@
             android:text="@string/decoder_action" />
 
         <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/parallel"
+            style="@style/Control"
+            android:text="@string/player_parallel" />
+
+        <com.google.android.material.textview.MaterialTextView
             android:id="@+id/reset"
             style="@style/Control"
             android:text="@string/play_reset" />
