@@ -1028,6 +1028,9 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
                 }
                 String fileName = downloadFileName(vodName, episode.getName(), url, result.getFormat());
                 if (oneDm) {
+                    // 1DM 会把 m3u8 合并输出为 mp4，文件名按最终产物给 .mp4，不留 .ts
+                    boolean hls = (result.getFormat() != null && result.getFormat().toLowerCase().contains("mpegurl")) || url.toLowerCase().contains(".m3u8");
+                    if (hls && fileName.endsWith(".ts")) fileName = fileName.substring(0, fileName.length() - 3) + ".mp4";
                     items.add(new OneDmDownloader.Item(url, fileName, result.getHeader()));
                 } else if (DownloadManager.get().enqueue(DownloadTask.create(vodName, episode.getName(), url, result.getHeader(), result.getFormat(), fileName))) {
                     added++;
