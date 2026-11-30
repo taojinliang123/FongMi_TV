@@ -23,6 +23,16 @@ public class PlayerSetting {
     private static final int MAX_BUFFER = 10;
     private static final int MIN_BACKGROUND = 0;
     private static final int MAX_BACKGROUND = 2;
+    // 多线程播放的可选线程数，0 为关闭；默认关闭
+    public static final int[] PARALLEL_THREAD_OPTIONS = {0, 2, 3, 4, 6, 8};
+
+    public static int getParallelThreads() {
+        return Prefers.getInt("parallel_threads", 0);
+    }
+
+    public static void putParallelThreads(int threads) {
+        Prefers.put("parallel_threads", threads);
+    }
 
     public static int getEngine() {
         // mpv 引擎已摘除：其历史持久化值（ENGINE_MPV）安全回退到 EXO

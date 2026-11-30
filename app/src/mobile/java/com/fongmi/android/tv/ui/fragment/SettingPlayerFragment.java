@@ -46,6 +46,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         setVisible();
         updateEngine();
         updateDecode();
+        updateParallel();
         mBinding.adblockText.setText(Setting.getSwitch(Setting.isAdblock()));
         mBinding.bufferText.setText(String.valueOf(PlayerSetting.getBuffer()));
         mBinding.backgroundText.setText((background = ResUtil.getStringArray(R.array.select_background))[PlayerSetting.getBackground()]);
@@ -55,6 +56,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     protected void initEvent() {
         mBinding.engine.setOnClickListener(this::setEngine);
         mBinding.decode.setOnClickListener(this::setDecode);
+        mBinding.parallel.setOnClickListener(this::setParallel);
         mBinding.output.setOnClickListener(this::onOutput);
         mBinding.adblock.setOnClickListener(this::setAdblock);
         mBinding.background.setOnClickListener(this::onBackground);
@@ -98,6 +100,31 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         decode = new String[]{getString(R.string.decoder_mode_auto), getString(R.string.decoder_mode_hardware), getString(R.string.decoder_mode_software)};
         mBinding.decodeLabel.setText(PlayerSetting.isIjk() ? R.string.player_ijk_decode : R.string.player_exo_decode);
         mBinding.decodeText.setText(decode[decodeIndex()]);
+    }
+
+    private void setParallel(View view) {
+        new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.player_parallel).setNegativeButton(R.string.dialog_negative, null).setSingleChoiceItems(parallelLabels(), parallelIndex(), (dialog, which) -> {
+            PlayerSetting.putParallelThreads(PlayerSetting.PARALLEL_THREAD_OPTIONS[which]);
+            updateParallel();
+            dialog.dismiss();
+        }).show();
+    }
+
+    private void updateParallel() {
+        mBinding.parallelText.setText(parallelLabels()[parallelIndex()]);
+    }
+
+    private String[] parallelLabels() {
+        int[] options = PlayerSetting.PARALLEL_THREAD_OPTIONS;
+        String[] labels = new String[options.length];
+        for (int i = 0; i < options.length; i++) labels[i] = options[i] == 0 ? getString(R.string.player_parallel_off) : String.valueOf(options[i]);
+        return labels;
+    }
+
+    private int parallelIndex() {
+        int[] options = PlayerSetting.PARALLEL_THREAD_OPTIONS;
+        for (int i = 0; i < options.length; i++) if (options[i] == PlayerSetting.getParallelThreads()) return i;
+        return 0;
     }
 
     private int decodeIndex() {

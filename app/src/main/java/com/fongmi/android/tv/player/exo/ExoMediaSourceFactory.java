@@ -25,6 +25,7 @@ import androidx.media3.extractor.ts.TsExtractor;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.player.media.ConcatenatingUrl;
+import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.PreloadSetting;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Auth;
@@ -74,7 +75,10 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
     static DataSource.Factory createUpstreamDataSourceFactory(Map<String, String> headers, Auth.Context auth) {
         HttpDataSource.Factory factory = new OkHttpDataSource.Factory(OkHttp.player(auth));
         factory.setDefaultRequestProperties(headers == null ? Map.of() : headers);
-        return new DefaultDataSource.Factory(App.get(), factory);
+        DataSource.Factory http = factory;
+        int threads = PlayerSetting.getParallelThreads();
+        if (threads > 1) http = new ParallelDataSource.Factory(factory, threads);
+        return new DefaultDataSource.Factory(App.get(), http);
     }
 
     public static DataSource.Factory createDataSourceFactory(Map<String, String> headers) {

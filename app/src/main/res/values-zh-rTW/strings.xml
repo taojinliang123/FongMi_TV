@@ -338,6 +338,8 @@
     <string name="player">播放核心</string>
     <string name="player_engine">播放引擎</string>
     <string name="player_ijk_decode">IJK解碼</string>
+    <string name="player_parallel">多線程播放</string>
+    <string name="player_parallel_off">關閉</string>
     <string name="player_exo_decode">EXO解碼</string>
     <string name="player_debug">偵錯</string>
     <string name="player_render">視訊輸出</string>
