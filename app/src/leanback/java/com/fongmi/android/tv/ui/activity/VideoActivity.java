@@ -374,6 +374,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.control.action.parse.setOnClickListener(view -> onParse());
         mBinding.control.action.player.setOnClickListener(view -> onPlayer());
         mBinding.control.action.decoder.setOnClickListener(view -> onDecoder());
+        mBinding.control.action.parallel.setOnClickListener(view -> onParallel());
         mBinding.control.action.ending.setOnClickListener(view -> onEnding());
         mBinding.control.action.repeat.setOnClickListener(view -> onRepeat());
         mBinding.control.action.danmaku.setOnClickListener(view -> onDanmaku());
@@ -431,6 +432,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         setSeekNextFocusDown(R.id.next);
         setActionFocusBoundary(mBinding.control.action.getRoot());
         PlayerEngineDialog.setText(mBinding.control.action.player);
+        updateParallel();
         mBinding.control.action.danmaku.setVisibility(DanmakuSetting.isLoad() ? View.VISIBLE : View.GONE);
     }
 
@@ -1040,6 +1042,26 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         setScale((getScale() + 1) % ResUtil.getStringArray(R.array.select_scale).length);
     }
 
+    // 与设置页共用同一 parallel_threads 值，点击循环切换；对下一条目生效
+    private void onParallel() {
+        int[] options = PlayerSetting.PARALLEL_THREAD_OPTIONS;
+        PlayerSetting.putParallelThreads(options[(parallelIndex() + 1) % options.length]);
+        updateParallel();
+    }
+
+    private void updateParallel() {
+        int[] options = PlayerSetting.PARALLEL_THREAD_OPTIONS;
+        int threads = options[parallelIndex()];
+        String value = threads == 0 ? ResUtil.getString(R.string.player_parallel_off) : String.valueOf(threads);
+        mBinding.control.action.parallel.setText(ResUtil.getString(R.string.player_parallel) + "：" + value);
+    }
+
+    private int parallelIndex() {
+        int[] options = PlayerSetting.PARALLEL_THREAD_OPTIONS;
+        for (int i = 0; i < options.length; i++) if (options[i] == PlayerSetting.getParallelThreads()) return i;
+        return 0;
+    }
+
     private void onSpeed() {
         SpeedSettingDialog.create().show(this);
         hideControl();
@@ -1561,7 +1583,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     protected void onWebPlaybackChanged(boolean active) {
-        PlaybackAction.setWebPlaybackMode(active, mBinding.control.action.player, mBinding.control.action.decoder, mBinding.control.action.reset, mBinding.control.action.replay, mBinding.control.action.repeat, mBinding.control.action.speed, mBinding.control.action.scale, mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video, mBinding.control.action.danmaku, mBinding.control.action.edition, mBinding.control.action.chapter, mBinding.control.action.opening, mBinding.control.action.ending);
+        PlaybackAction.setWebPlaybackMode(active, mBinding.control.action.player, mBinding.control.action.decoder, mBinding.control.action.parallel, mBinding.control.action.reset, mBinding.control.action.replay, mBinding.control.action.repeat, mBinding.control.action.speed, mBinding.control.action.scale, mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video, mBinding.control.action.danmaku, mBinding.control.action.edition, mBinding.control.action.chapter, mBinding.control.action.opening, mBinding.control.action.ending);
         if (!active) {
             setPlaybackMode();
             setTrackVisible();
