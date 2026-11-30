@@ -39,7 +39,7 @@
             android:ellipsize="end"
             android:gravity="end"
             android:maxLines="1"
-            android:textColor="@color/text"
+            android:textColor="@color/white_70"
             android:textSize="14sp" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
@@ -68,7 +68,7 @@
             android:layout_weight="1"
             android:gravity="end"
             android:maxLines="1"
-            android:textColor="@color/text"
+            android:textColor="@color/white_70"
             android:textSize="14sp" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
@@ -94,7 +94,7 @@
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:text="@string/download_empty"
-            android:textColor="@color/text"
+            android:textColor="@color/white_70"
             android:textSize="14sp"
             android:visibility="gone" />
 
