@@ -16,6 +16,7 @@ import androidx.media3.common.BasePlayer;
 import androidx.media3.common.C;
 import androidx.media3.common.DeviceInfo;
 import androidx.media3.common.FlagSet;
+import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.MimeTypes;
@@ -23,6 +24,8 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
+import androidx.media3.common.TrackGroup;
+import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
@@ -49,7 +52,10 @@ import java.io.FileInputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import okhttp3.Request;
@@ -57,14 +63,19 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 
 import tv.danmaku.ijk.media.player.IMediaPlayer;
+import tv.danmaku.ijk.media.player.IjkMediaMeta;
 import tv.danmaku.ijk.media.player.IjkMediaPlayer;
+import tv.danmaku.ijk.media.player.misc.IMediaFormat;
+import tv.danmaku.ijk.media.player.misc.ITrackInfo;
+import tv.danmaku.ijk.media.player.misc.IjkTrackInfo;
 
 /**
  * 把 ijkplayer 的 IMediaPlayer 适配成 Media3 的 Player 接口，
  * 使其能挂进既有的 PlayerManager / PlayerView / 弹幕时钟体系。
- * 单条目播放器：不支持播放列表与轨道选择，getCurrentTracks 恒为空；
+ * 单条目播放器：不支持播放列表；音轨/视频轨经内核 getTrackInfo/selectTrack
+ * 组装成 Media3 Tracks 接入既有轨道面板，内嵌字幕轨不纳入（选中也无法出字）；
  * 外挂字幕由本类在应用层解析（SRT/VTT/ASS/TTML），按进度经 onCues 喂给
- * PlayerView 的 SubtitleView 显示，内嵌字幕轨仍不可用。
+ * PlayerView 的 SubtitleView 显示。
  */
 public final class IjkPlayerAdapter extends BasePlayer {
 
@@ -103,6 +114,12 @@ public final class IjkPlayerAdapter extends BasePlayer {
     @Nullable private PlaybackException playerError;
     private PlaybackParameters playbackParameters = PlaybackParameters.DEFAULT;
     private TrackSelectionParameters trackSelectionParameters = TrackSelectionParameters.DEFAULT;
+    private Tracks currentTracks = Tracks.EMPTY;
+    private final Map<Integer, Integer> trackTypes = new HashMap<>(); // ijk 全局序号 -> C.TRACK_TYPE_*
+    private int selectedAudioTrack = -1;
+    private int selectedVideoTrack = -1;
+    private int defaultAudioTrack = -1;
+    private int defaultVideoTrack = -1;
     private AudioAttributes audioAttributes = AudioAttributes.DEFAULT;
     private MediaMetadata playlistMetadata = MediaMetadata.EMPTY;
     private VideoSize videoSize = VideoSize.UNKNOWN;
@@ -336,6 +353,7 @@ public final class IjkPlayerAdapter extends BasePlayer {
         }
         pendingSeekMs = C.TIME_UNSET;
         setState(STATE_READY);
+        refreshTracksFromKernel();
         clockSet(seekPositionMs);
         clockRunning = playWhenReady;
         if (clockRunning) clockResume();
@@ -529,6 +547,9 @@ public final class IjkPlayerAdapter extends BasePlayer {
         clockRunning = false;
         lastNativePosMs = -1;
         startKickUsed = false;
+        currentTracks = Tracks.EMPTY;
+        trackTypes.clear();
+        selectedAudioTrack = selectedVideoTrack = defaultAudioTrack = defaultVideoTrack = -1;
         try {
             ijk.reset();
         } catch (Throwable ignored) {
@@ -899,10 +920,172 @@ public final class IjkPlayerAdapter extends BasePlayer {
         return videoSize == VideoSize.UNKNOWN ? Size.UNKNOWN : new Size(videoSize.width, videoSize.height);
     }
 
+    // ---- 轨道：把 ijk 内核的轨道表组装成 Media3 Tracks，选轨回写内核 ----
+
+    /** 备好后从内核读轨道表：当前选中轨即内核默认轨，记下来供清 override 时回退。 */
+    private void refreshTracksFromKernel() {
+        try {
+            selectedAudioTrack = ijk.getSelectedTrack(ITrackInfo.MEDIA_TRACK_TYPE_AUDIO);
+            selectedVideoTrack = ijk.getSelectedTrack(ITrackInfo.MEDIA_TRACK_TYPE_VIDEO);
+        } catch (Throwable ignored) {
+            selectedAudioTrack = selectedVideoTrack = -1;
+        }
+        defaultAudioTrack = selectedAudioTrack;
+        defaultVideoTrack = selectedVideoTrack;
+        rebuildTracks();
+    }
+
+    private void rebuildTracks() {
+        currentTracks = buildTracks();
+        for (Player.Listener listener : listeners) listener.onTracksChanged(currentTracks);
+        notifyEvents(Player.EVENT_TRACKS_CHANGED);
+    }
+
+    private Tracks buildTracks() {
+        trackTypes.clear();
+        IjkTrackInfo[] infos;
+        try {
+            infos = ijk.getTrackInfo();
+        } catch (Throwable ignored) {
+            return Tracks.EMPTY;
+        }
+        if (infos == null || infos.length == 0) return Tracks.EMPTY;
+        List<Format> audio = new ArrayList<>();
+        List<Format> video = new ArrayList<>();
+        for (int i = 0; i < infos.length; i++) {
+            ITrackInfo info = infos[i];
+            if (info == null) continue;
+            if (info.getTrackType() == ITrackInfo.MEDIA_TRACK_TYPE_AUDIO) {
+                trackTypes.put(i, C.TRACK_TYPE_AUDIO);
+                audio.add(buildFormat(i, info, false));
+            } else if (info.getTrackType() == ITrackInfo.MEDIA_TRACK_TYPE_VIDEO) {
+                trackTypes.put(i, C.TRACK_TYPE_VIDEO);
+                video.add(buildFormat(i, info, true));
+            }
+            // 内嵌字幕轨（TIMEDTEXT/SUBTITLE）不纳入：面板选了也无法经现有管线出字，字幕继续走外挂
+        }
+        List<Tracks.Group> groups = new ArrayList<>();
+        if (!video.isEmpty()) groups.add(makeGroup(video, selectedVideoTrack));
+        if (!audio.isEmpty()) groups.add(makeGroup(audio, selectedAudioTrack));
+        return groups.isEmpty() ? Tracks.EMPTY : new Tracks(groups);
+    }
+
+    private Tracks.Group makeGroup(List<Format> formats, int selectedGlobal) {
+        int[] support = new int[formats.size()];
+        boolean[] selected = new boolean[formats.size()];
+        for (int i = 0; i < formats.size(); i++) {
+            support[i] = C.FORMAT_HANDLED;
+            selected[i] = parseGlobal(formats.get(i)) == selectedGlobal;
+        }
+        return new Tracks.Group(new TrackGroup(formats.toArray(new Format[0])), false, support, selected);
+    }
+
+    private int parseGlobal(@Nullable Format format) {
+        if (format == null || format.id == null) return -1;
+        try {
+            return Integer.parseInt(format.id);
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
+    }
+
+    private Format buildFormat(int global, ITrackInfo info, boolean isVideo) {
+        IMediaFormat format = null;
+        try {
+            format = info.getFormat();
+        } catch (Throwable ignored) {
+        }
+        String codec = format == null ? null : format.getString(IjkMediaMeta.IJKM_KEY_CODEC_NAME);
+        Format.Builder builder = new Format.Builder()
+                .setId(String.valueOf(global))
+                .setLanguage(info.getLanguage())
+                .setSampleMimeType(mimeTypeFor(isVideo, codec))
+                .setCodecs(codec);
+        if (format != null) {
+            int bitrate = format.getInteger(IjkMediaMeta.IJKM_KEY_BITRATE);
+            if (bitrate > 0) builder.setAverageBitrate(bitrate);
+            if (isVideo) {
+                int width = format.getInteger(IjkMediaMeta.IJKM_KEY_WIDTH);
+                int height = format.getInteger(IjkMediaMeta.IJKM_KEY_HEIGHT);
+                if (width > 0) builder.setWidth(width);
+                if (height > 0) builder.setHeight(height);
+                int fpsNum = format.getInteger(IjkMediaMeta.IJKM_KEY_FPS_NUM);
+                int fpsDen = format.getInteger(IjkMediaMeta.IJKM_KEY_FPS_DEN);
+                if (fpsNum > 0 && fpsDen > 0) builder.setFrameRate((float) fpsNum / fpsDen);
+            } else {
+                int sampleRate = format.getInteger(IjkMediaMeta.IJKM_KEY_SAMPLE_RATE);
+                if (sampleRate > 0) builder.setSampleRate(sampleRate);
+                int layout = format.getInteger(IjkMediaMeta.IJKM_KEY_CHANNEL_LAYOUT);
+                if (layout > 0) builder.setChannelCount(Integer.bitCount(layout));
+            }
+        }
+        return builder.build();
+    }
+
+    private String mimeTypeFor(boolean isVideo, @Nullable String codec) {
+        if (codec == null) return isVideo ? MimeTypes.VIDEO_UNKNOWN : MimeTypes.AUDIO_UNKNOWN;
+        switch (codec.toLowerCase(Locale.ROOT)) {
+            case "aac":
+                return MimeTypes.AUDIO_AAC;
+            case "mp3":
+                return MimeTypes.AUDIO_MPEG;
+            case "ac3":
+                return MimeTypes.AUDIO_AC3;
+            case "eac3":
+                return MimeTypes.AUDIO_E_AC3;
+            case "dts":
+                return MimeTypes.AUDIO_DTS;
+            case "flac":
+                return MimeTypes.AUDIO_FLAC;
+            case "opus":
+                return MimeTypes.AUDIO_OPUS;
+            case "vorbis":
+                return MimeTypes.AUDIO_VORBIS;
+            case "truehd":
+                return MimeTypes.AUDIO_TRUEHD;
+            case "alac":
+                return MimeTypes.AUDIO_ALAC;
+            case "h264":
+                return MimeTypes.VIDEO_H264;
+            case "hevc":
+            case "h265":
+                return MimeTypes.VIDEO_H265;
+            case "mpeg4":
+                return MimeTypes.VIDEO_MP4V;
+            case "mpeg2video":
+                return MimeTypes.VIDEO_MPEG2;
+            case "vp9":
+                return MimeTypes.VIDEO_VP9;
+            case "av1":
+                return MimeTypes.VIDEO_AV1;
+            case "wmv3":
+                return MimeTypes.VIDEO_VC1;
+            default:
+                return isVideo ? MimeTypes.VIDEO_UNKNOWN : MimeTypes.AUDIO_UNKNOWN;
+        }
+    }
+
+    private boolean selectTrack(int global, boolean audio) {
+        if (global < 0) return false;
+        if ((audio ? selectedAudioTrack : selectedVideoTrack) == global) return false;
+        try {
+            ijk.selectTrack(global);
+        } catch (Throwable ignored) {
+            return false;
+        }
+        if (audio) selectedAudioTrack = global;
+        else selectedVideoTrack = global;
+        return true;
+    }
+
+    private boolean selectDefault(boolean audio) {
+        return selectTrack(audio ? defaultAudioTrack : defaultVideoTrack, audio);
+    }
+
     @NonNull
     @Override
     public Tracks getCurrentTracks() {
-        return Tracks.EMPTY;
+        return currentTracks;
     }
 
     @NonNull
@@ -914,6 +1097,31 @@ public final class IjkPlayerAdapter extends BasePlayer {
     @Override
     public void setTrackSelectionParameters(@NonNull TrackSelectionParameters parameters) {
         trackSelectionParameters = parameters;
+        if (released || !prepared) return;
+        boolean changed = false;
+        boolean audioOverridden = false;
+        boolean videoOverridden = false;
+        for (Map.Entry<TrackGroup, TrackSelectionOverride> entry : parameters.overrides.entrySet()) {
+            TrackSelectionOverride override = entry.getValue();
+            if (override.trackIndices.isEmpty()) continue; // 空列表=禁用该组，ijk 无对应操作
+            TrackGroup group = entry.getKey();
+            int within = override.trackIndices.get(0);
+            if (within < 0 || within >= group.length) continue;
+            int global = parseGlobal(group.getFormat(within));
+            Integer type = trackTypes.get(global);
+            if (type == null) continue;
+            if (type == C.TRACK_TYPE_AUDIO) {
+                audioOverridden = true;
+                changed |= selectTrack(global, true);
+            } else if (type == C.TRACK_TYPE_VIDEO) {
+                videoOverridden = true;
+                changed |= selectTrack(global, false);
+            }
+        }
+        // 无 override 且未被显式禁用时回到内核默认轨，与 EXO 清 override 后回自动选择一致
+        if (!audioOverridden && !parameters.disabledTrackTypes.contains(C.TRACK_TYPE_AUDIO)) changed |= selectDefault(true);
+        if (!videoOverridden && !parameters.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO)) changed |= selectDefault(false);
+        if (changed) rebuildTracks();
     }
 
     @NonNull
