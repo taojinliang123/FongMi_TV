@@ -86,8 +86,10 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
     }
 
     public static DataSource.Factory createDataSourceFactory(Map<String, String> headers, Auth.Context auth) {
-        // ISO 磁盘缓存包装随 ISO 功能摘除，直接返回标准缓存数据源
-        return new CacheDataSource.Factory().setCache(getCache()).setUpstreamDataSourceFactory(createUpstreamDataSourceFactory(headers, auth)).setCacheWriteDataSinkFactory(null).setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
+        // ISO 磁盘缓存包装随 ISO 功能摘除，直接返回标准缓存数据源；
+        // 最外层套去广告包装：只拦播放列表请求做文本净化（受设置开关控制），缓存里存的仍是原始列表
+        DataSource.Factory cache = new CacheDataSource.Factory().setCache(getCache()).setUpstreamDataSourceFactory(createUpstreamDataSourceFactory(headers, auth)).setCacheWriteDataSinkFactory(null).setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
+        return new AdFilterDataSource.Factory(cache);
     }
 
     public static synchronized Cache getCache() {
