@@ -107,7 +107,7 @@ public class PlayerManager implements ParseCallback {
         this.engine = PlayerEngineFactory.create(listener);
         this.effects = new PlayerEffectManager(() -> engine);
         this.danmakuEnabled = DanmakuSetting.isShow();
-        this.player = engine.getPlayer(); // MPV 这里会是 null
+        this.player = engine.getPlayer();
         this.timeshift = new TimeshiftPlayback(this);
     }
 
@@ -386,7 +386,7 @@ public class PlayerManager implements ParseCallback {
     public int getEngine() {
         if (engine != null) {
             if (engine.getType() == PlayerEngine.Type.IJK) return PlayerSetting.ENGINE_IJK;
-            if (engine.getType() == PlayerEngine.Type.MPV) return PlayerSetting.ENGINE_MPV; // 实话实说
+            if (engine.getType() == PlayerEngine.Type.MPV) return PlayerSetting.ENGINE_MPV;
         }
         return PlayerSetting.ENGINE_EXO;
     }
@@ -840,7 +840,19 @@ public class PlayerManager implements ParseCallback {
         PlayerEngine old = engine;
         if (player != null) player.removeListener(listener);
         engine = replacement;
-        setPlayer(engine.getPlayer());
+        
+        Player newPlayer = engine.getPlayer();
+        if (newPlayer != null) {
+            setPlayer(newPlayer);
+        } else {
+            // 【绝杀黑科技】如果新引擎是 MPV（返回 null），为了防 UI 崩溃，保留旧的 Player 实例！
+            if (player != null) {
+                try {
+                    player.pause();
+                    player.clearMediaItems();
+                } catch (Exception ignored) {}
+            }
+        }
         if (old != null) old.release();
     }
 
