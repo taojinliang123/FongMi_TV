@@ -1,6 +1,9 @@
 package com.fongmi.android.tv.player.mpv;
 
 import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.TextureView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -48,6 +51,7 @@ public final class MpvPlayerAdapter extends BasePlayer {
     private long durationMs = C.TIME_UNSET;
     private VideoSize videoSize = VideoSize.UNKNOWN;
     private PlaybackParameters playbackParameters = PlaybackParameters.DEFAULT;
+    @Nullable private Surface surface;
     
     private final Runnable progressUpdater = new Runnable() {
         @Override
@@ -176,13 +180,6 @@ public final class MpvPlayerAdapter extends BasePlayer {
     }
 
     @Override
-    public void setVideoSurface(@Nullable Surface surface) {
-        if (mpv != null && surface != null) {
-            mpv.setPropertyString("wid", String.valueOf(surface.hashCode()));
-        }
-    }
-
-    @Override
     public void stop() {
         setState(STATE_ENDED);
     }
@@ -205,9 +202,56 @@ public final class MpvPlayerAdapter extends BasePlayer {
             mpv.setPropertyString("speed", String.valueOf(playbackParameters.speed));
         }
     }
-    
+
     // ==========================================
-    // 【终极全家桶】把编译器可能找茬的方法全写上
+    // 【终极大招】视频输出接口全家桶
+    // ==========================================
+    @Override
+    public void clearVideoSurface() {
+        surface = null;
+    }
+
+    @Override
+    public void clearVideoSurface(@Nullable Surface surface) {
+        if (this.surface == surface) this.surface = null;
+    }
+
+    @Override
+    public void setVideoSurface(@Nullable Surface surface) {
+        this.surface = surface;
+        if (mpv != null && surface != null) {
+            mpv.setPropertyString("wid", String.valueOf(surface.hashCode()));
+        }
+    }
+
+    @Override
+    public void setVideoSurfaceHolder(@Nullable SurfaceHolder surfaceHolder) {
+        setVideoSurface(surfaceHolder == null ? null : surfaceHolder.getSurface());
+    }
+
+    @Override
+    public void clearVideoSurfaceHolder(@Nullable SurfaceHolder surfaceHolder) {
+        if (surfaceHolder != null && surfaceHolder.getSurface() == surface) clearVideoSurface();
+    }
+
+    @Override
+    public void setVideoSurfaceView(@Nullable SurfaceView surfaceView) {
+        setVideoSurface(surfaceView == null ? null : surfaceView.getHolder().getSurface());
+    }
+
+    @Override
+    public void clearVideoSurfaceView(@Nullable SurfaceView surfaceView) {
+        if (surfaceView != null && surfaceView.getHolder().getSurface() == surface) clearVideoSurface();
+    }
+
+    @Override
+    public void setVideoTextureView(@Nullable TextureView textureView) {}
+
+    @Override
+    public void clearVideoTextureView(@Nullable TextureView textureView) {}
+
+    // ==========================================
+    // 其他必须实现的空方法
     // ==========================================
     @Override public void setRepeatMode(int repeatMode) {}
     @Override public int getRepeatMode() { return REPEAT_MODE_OFF; }
@@ -232,7 +276,6 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @NonNull @Override public DeviceInfo getDeviceInfo() { return DeviceInfo.UNKNOWN; }
     @Override public int getAudioSessionId() { return 0; }
 
-    // 音量控制防御
     @Override public int getDeviceVolume() { return 0; }
     @Override public void setDeviceVolume(int volume) {}
     @Override public void setDeviceVolume(int volume, int flags) {}
@@ -244,12 +287,10 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @Override public void setDeviceMuted(boolean muted) {}
     @Override public void setDeviceMuted(boolean muted, int flags) {}
 
-    // 【本次新增】Surface 尺寸和缓冲进度
     @NonNull @Override public Size getSurfaceSize() { return Size.UNKNOWN; }
     @Override public long getTotalBufferedDuration() { return 0; }
     @Override public long getContentBufferedPosition() { return 0; }
 
-    // 【本次新增】广告相关方法防御
     @Override public int getCurrentAdGroupIndex() { return -1; }
     @Override public int getCurrentAdIndexInAdGroup() { return -1; }
     @Override public boolean isPlayingAd() { return false; }
