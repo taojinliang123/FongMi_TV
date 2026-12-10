@@ -4,9 +4,12 @@ import android.view.Surface;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.BasePlayer;
 import androidx.media3.common.C;
+import androidx.media3.common.DeviceInfo;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
@@ -14,8 +17,6 @@ import androidx.media3.common.Timeline;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.text.CueGroup;
-import androidx.media3.common.AudioAttributes;
-import androidx.media3.common.DeviceInfo;
 import androidx.media3.exoplayer.source.SinglePeriodTimeline;
 
 import java.util.ArrayList;
@@ -23,10 +24,6 @@ import java.util.List;
 
 import dev.jdtech.mpv.MPVLib;
 
-/**
- * 强行把 MPV 伪装成 Media3 的 Player，专供 FongMi 的 UI 读取。
- * 由于 MPV 是 C 库，这里大量使用了定时轮询来假装是事件回调。
- */
 public final class MpvPlayerAdapter extends BasePlayer {
 
     private static final Player.Commands AVAILABLE_COMMANDS = new Player.Commands.Builder()
@@ -135,7 +132,8 @@ public final class MpvPlayerAdapter extends BasePlayer {
     public long getCurrentPosition() {
         if (mpv == null || !prepared) return 0;
         try {
-            return (long) (mpv.getDoubleProperty("time-pos") * 1000);
+            // 【修复】把 getDoubleProperty 改成 getPropertyDouble
+            return (long) (mpv.getPropertyDouble("time-pos") * 1000);
         } catch (Exception e) {
             return 0;
         }
@@ -145,7 +143,8 @@ public final class MpvPlayerAdapter extends BasePlayer {
     public long getDuration() {
         if (mpv == null || !prepared) return durationMs;
         try {
-            long dur = (long) (mpv.getDoubleProperty("duration") * 1000);
+            // 【修复】把 getDoubleProperty 改成 getPropertyDouble
+            long dur = (long) (mpv.getPropertyDouble("duration") * 1000);
             return dur > 0 ? dur : durationMs;
         } catch (Exception e) {
             return durationMs;
@@ -171,13 +170,11 @@ public final class MpvPlayerAdapter extends BasePlayer {
         return playWhenReady;
     }
 
-    @Override
-    public boolean isPlaying() {
-        return playWhenReady && state == STATE_READY;
-    }
+    // 【修复】删掉 isPlaying 的 @Override，BasePlayer 自己会利用 playWhenReady 和 state 算出这个值
 
+    // 【修复】严格按照 BasePlayer 要求的签名来写
     @Override
-    public void seekTo(long positionMs) {
+    protected void seekTo(int mediaItemIndex, long positionMs, int seekCommand, boolean isRepeatingPeriod) {
         if (mpv != null && prepared) {
             mpv.command(new String[]{"seek", String.valueOf(positionMs / 1000.0), "absolute"});
         }
@@ -214,7 +211,7 @@ public final class MpvPlayerAdapter extends BasePlayer {
         }
     }
     
-    // 其它必须实现的空方法，防止编译报错
+    // 其它必须实现的空方法
     @Override public void setRepeatMode(int repeatMode) {}
     @Override public int getRepeatMode() { return REPEAT_MODE_OFF; }
     @Override public void setShuffleModeEnabled(boolean shuffleModeEnabled) {}
@@ -231,10 +228,10 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @NonNull @Override public AudioAttributes getAudioAttributes() { return AudioAttributes.DEFAULT; }
     @Override public void setVolume(float audioVolume) {}
     @Override public float getVolume() { return 1f; }
-    @Nullable @Override public MediaItem getCurrentMediaItem() { return mediaItem; }
-    @NonNull @Override public androidx.media3.common.MediaMetadata getMediaMetadata() { return androidx.media3.common.MediaMetadata.EMPTY; }
-    @NonNull @Override public androidx.media3.common.MediaMetadata getPlaylistMetadata() { return androidx.media3.common.MediaMetadata.EMPTY; }
-    @Override public void setPlaylistMetadata(@NonNull androidx.media3.common.MediaMetadata mediaMetadata) {}
+    // 【修复】删掉 getCurrentMediaItem 的 @Override，BasePlayer 内部会通过 timeline 获取
+    @NonNull @Override public MediaMetadata getMediaMetadata() { return MediaMetadata.EMPTY; }
+    @NonNull @Override public MediaMetadata getPlaylistMetadata() { return MediaMetadata.EMPTY; }
+    @Override public void setPlaylistMetadata(@NonNull MediaMetadata mediaMetadata) {}
     @NonNull @Override public CueGroup getCurrentCues() { return CueGroup.EMPTY_TIME_ZERO; }
     @NonNull @Override public DeviceInfo getDeviceInfo() { return DeviceInfo.UNKNOWN; }
     @Override public int getAudioSessionId() { return 0; }
