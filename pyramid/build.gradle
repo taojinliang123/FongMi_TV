@@ -30,7 +30,7 @@ android {
     flavorDimensions "abi"
 
     productFlavors {
-        armeabi {
+        arm32 {
             dimension = "abi"
             ndk {
                 abiFilters 'armeabi-v7a'
