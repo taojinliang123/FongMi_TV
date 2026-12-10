@@ -243,7 +243,7 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @NonNull @Override public DeviceInfo getDeviceInfo() { return DeviceInfo.UNKNOWN; }
     @Override public int getAudioSessionId() { return 0; }
 
-    // 音量控制全家桶（包含静音）
+    // 音量控制全家桶
     @Override public int getDeviceVolume() { return 0; }
     @Override public void setDeviceVolume(int volume) {}
     @Override public void setDeviceVolume(int volume, int flags) {}
@@ -255,13 +255,16 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @Override public void setDeviceMuted(boolean muted) {}
     @Override public void setDeviceMuted(boolean muted, int flags) {}
 
-    // 【本次补全】静音接口
+    // 静音接口
     @Override public void mute() { setVolume(0f); }
     @Override public void unmute() { setVolume(1f); }
 
     @NonNull @Override public Size getSurfaceSize() { return Size.UNKNOWN; }
+    
+    // 【本次补全】缓冲进度接口
+    @Override public long getBufferedPosition() { return getCurrentPosition(); }
     @Override public long getTotalBufferedDuration() { return 0; }
-    @Override public long getContentBufferedPosition() { return 0; }
+    @Override public long getContentBufferedPosition() { return getCurrentPosition(); }
 
     @Override public int getCurrentAdGroupIndex() { return -1; }
     @Override public int getCurrentAdIndexInAdGroup() { return -1; }
