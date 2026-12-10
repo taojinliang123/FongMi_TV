@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.player.mpv;
 
+import android.os.Looper;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -31,7 +32,6 @@ import dev.jdtech.mpv.MPVLib;
 
 public final class MpvPlayerAdapter extends BasePlayer {
 
-    // 【修复】把命令常量加回来
     private static final Player.Commands AVAILABLE_COMMANDS = new Player.Commands.Builder()
             .addAll(
                     COMMAND_PLAY_PAUSE, COMMAND_PREPARE, COMMAND_STOP,
@@ -44,7 +44,7 @@ public final class MpvPlayerAdapter extends BasePlayer {
 
     private final List<Player.Listener> listeners = new ArrayList<>();
     private final MPVLib mpv;
-    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final android.os.Handler handler = new android.os.Handler(Looper.getMainLooper());
     
     @Nullable private MediaItem mediaItem;
     private Timeline timeline = Timeline.EMPTY;
@@ -105,6 +105,14 @@ public final class MpvPlayerAdapter extends BasePlayer {
         for (Player.Listener listener : listeners) listener.onPlaybackStateChanged(newState);
     }
 
+    // ==========================================
+    // 【修复】补回主线程 Looper
+    // ==========================================
+    @Override
+    public Looper getApplicationLooper() {
+        return Looper.getMainLooper();
+    }
+
     @Override
     public void addListener(@NonNull Player.Listener listener) {
         listeners.add(listener);
@@ -115,7 +123,6 @@ public final class MpvPlayerAdapter extends BasePlayer {
         listeners.remove(listener);
     }
 
-    // 【修复】把获取命令的方法加回来
     @Override
     public Player.Commands getAvailableCommands() {
         return AVAILABLE_COMMANDS;
