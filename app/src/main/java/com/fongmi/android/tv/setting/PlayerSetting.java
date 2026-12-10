@@ -35,8 +35,12 @@ public class PlayerSetting {
     }
 
     public static int getEngine() {
-        // mpv 引擎已摘除：其历史持久化值（ENGINE_MPV）安全回退到 EXO
-        return Prefers.getInt("player_engine", ENGINE_EXO) == ENGINE_IJK ? ENGINE_IJK : ENGINE_EXO;
+        // 【修改】解开封印，允许返回 MPV
+        int engine = Prefers.getInt("player_engine", ENGINE_EXO);
+        if (engine == ENGINE_MPV || engine == ENGINE_IJK) {
+            return engine;
+        }
+        return ENGINE_EXO;
     }
 
     public static int getEngineCount() {
@@ -56,13 +60,17 @@ public class PlayerSetting {
         return getEngine() == ENGINE_IJK;
     }
 
-    /** 设置页轮换顺序：只在实际可用的引擎间切换（MPV 已摘除，跳过其历史序号）。 */
+    /** 设置页轮换顺序：EXO -> MPV -> IJK -> EXO */
     public static int nextEngine() {
-        return getEngine() == ENGINE_EXO ? ENGINE_IJK : ENGINE_EXO;
+        int current = getEngine();
+        if (current == ENGINE_EXO) return ENGINE_MPV;
+        if (current == ENGINE_MPV) return ENGINE_IJK;
+        return ENGINE_EXO;
     }
 
     public static boolean isMpv() {
-        return false;
+        // 【修改】解开封印，允许判断 MPV
+        return getEngine() == ENGINE_MPV;
     }
 
     public static DecodeMode getDecoderMode(int engine, @C.TrackType int trackType) {
@@ -78,7 +86,6 @@ public class PlayerSetting {
 
     @Nullable
     private static String getDecoderModeKey(int engine, @C.TrackType int trackType) {
-        // IJK 只有视频硬/软解之分（音频恒为 FFmpeg 软解），仅持久化视频模式
         if (engine == ENGINE_IJK) return trackType == C.TRACK_TYPE_VIDEO ? "decode_ijk_video_mode" : null;
         if (engine != ENGINE_EXO) return null;
         return switch (trackType) {
