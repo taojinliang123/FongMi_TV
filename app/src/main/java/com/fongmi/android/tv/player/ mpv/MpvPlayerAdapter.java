@@ -228,13 +228,18 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @NonNull @Override public CueGroup getCurrentCues() { return CueGroup.EMPTY_TIME_ZERO; }
     @NonNull @Override public DeviceInfo getDeviceInfo() { return DeviceInfo.UNKNOWN; }
     @Override public int getAudioSessionId() { return 0; }
+
+    // ==========================================
+    // 【终极修复】把所有 Device 音量控制的签名全写上，堵死编译器的嘴
+    // ==========================================
     @Override public int getDeviceVolume() { return 0; }
-    @Override public boolean isDeviceMuted() { return false; }
-    
-    // 【核心修复】补上带 flags 参数的 setDeviceMuted
-    @Override public void setDeviceMuted(boolean muted, int flags) {}
-    
     @Override public void setDeviceVolume(int volume) {}
+    @Override public void setDeviceVolume(int volume, int flags) {}
     @Override public void increaseDeviceVolume() {}
+    @Override public void increaseDeviceVolume(int flags) {}
     @Override public void decreaseDeviceVolume() {}
+    @Override public void decreaseDeviceVolume(int flags) {}
+    @Override public boolean isDeviceMuted() { return false; }
+    @Override public void setDeviceMuted(boolean muted) {}
+    @Override public void setDeviceMuted(boolean muted, int flags) {}
 }
