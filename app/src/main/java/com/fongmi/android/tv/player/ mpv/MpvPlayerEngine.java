@@ -12,7 +12,7 @@ import androidx.media3.ui.PlayerView;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.player.engine.PlayerEngine;
 import com.fongmi.android.tv.player.media.PlaySpec;
-// 【修复】替换为正确的包名
+// 【修复】使用 Maven Central 的包名
 import dev.jdtech.mpv.MPVLib;
 import dev.jdtech.mpv.MPVView;
 
