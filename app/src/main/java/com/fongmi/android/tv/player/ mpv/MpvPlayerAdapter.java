@@ -31,16 +31,6 @@ import dev.jdtech.mpv.MPVLib;
 
 public final class MpvPlayerAdapter extends BasePlayer {
 
-    private static final Player.Commands AVAILABLE_COMMANDS = new Player.Commands.Builder()
-            .addAll(
-                    COMMAND_PLAY_PAUSE, COMMAND_PREPARE, COMMAND_STOP,
-                    COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, COMMAND_SET_SPEED_AND_PITCH,
-                    COMMAND_SET_REPEAT_MODE, COMMAND_GET_CURRENT_MEDIA_ITEM,
-                    COMMAND_GET_TIMELINE, COMMAND_GET_METADATA, COMMAND_SET_MEDIA_ITEM,
-                    COMMAND_SET_VIDEO_SURFACE, COMMAND_GET_TRACKS,
-                    COMMAND_SET_TRACK_SELECTION_PARAMETERS
-            ).build();
-
     private final List<Player.Listener> listeners = new ArrayList<>();
     private final MPVLib mpv;
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -115,12 +105,15 @@ public final class MpvPlayerAdapter extends BasePlayer {
     }
 
     // ==========================================
-    // 【核心修复】播放列表及索引相关全家桶
+    // 【修复】不再重写 BasePlayer 里的 final 方法
+    // 删除了 getMediaItemCount, getMediaItemAt, clearMediaItems
     // ==========================================
-    @Override public int getMediaItemCount() { return mediaItem == null ? 0 : 1; }
-    @Nullable @Override public MediaItem getMediaItemAt(int index) { return index == 0 ? mediaItem : null; }
-    @Override public int getCurrentMediaItemIndex() { return 0; }
-    @Override public int getCurrentPeriodIndex() { return 0; }
+    
+    // 【修复】补上两参数的 setMediaItems
+    @Override
+    public void setMediaItems(@NonNull List<MediaItem> mediaItems, boolean resetPosition) {
+        setMediaItems(mediaItems, 0, C.TIME_UNSET);
+    }
 
     @Override
     public void setMediaItems(@NonNull List<MediaItem> mediaItems, int startIndex, long startPositionMs) {
@@ -130,17 +123,8 @@ public final class MpvPlayerAdapter extends BasePlayer {
 
     @Override public void addMediaItems(int index, @NonNull List<MediaItem> mediaItems) {}
     @Override public void moveMediaItems(int fromIndex, int toIndex, int newFromIndex) {}
-    
-    // 【本次新增】补齐删除媒体的接口
     @Override public void removeMediaItems(int fromIndex, int toIndex) {}
-    
     @Override public void replaceMediaItems(int fromIndex, int toIndex, @NonNull List<MediaItem> mediaItems) {}
-    @Override public void clearMediaItems() { mediaItem = null; updateTimeline(); }
-
-    @Override
-    public Player.Commands getAvailableCommands() {
-        return AVAILABLE_COMMANDS;
-    }
 
     @Override
     public int getPlaybackState() {
@@ -251,6 +235,7 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @Override public long getSeekBackIncrement() { return 5000; }
     @Override public long getSeekForwardIncrement() { return 15000; }
     @Override public long getMaxSeekToPreviousPosition() { return 3000; }
+    @Override public int getCurrentPeriodIndex() { return 0; }
     @Override public int getPlaybackSuppressionReason() { return PLAYBACK_SUPPRESSION_REASON_NONE; }
     @Nullable @Override public PlaybackException getPlayerError() { return null; }
     @Override public void setAudioAttributes(@NonNull AudioAttributes audioAttributes, boolean handleAudioFocus) {}
