@@ -18,7 +18,8 @@ import dev.jdtech.mpv.MPVLib;
 public class MpvPlayerEngine implements PlayerEngine {
 
     private SurfaceView surfaceView;
-    private MPVLib mpv; 
+    private MPVLib mpv;
+    private MpvPlayerAdapter adapter; // 【核心】引入伪装者
     private final Player.Listener listener;
 
     public MpvPlayerEngine(Player.Listener listener) {
@@ -29,13 +30,19 @@ public class MpvPlayerEngine implements PlayerEngine {
     public Type getType() { return Type.MPV; }
 
     @Override
-    public Player getPlayer() { return null; }
+    public Player getPlayer() {
+        return adapter; // 【核心修复】不再返回 null，把伪装者交给 UI
+    }
 
     @Override
     public int getAudioChannelCount() { return 2; }
 
     @Override
     public void release() {
+        if (adapter != null) {
+            adapter.release();
+            adapter = null;
+        }
         if (mpv != null) {
             mpv.destroy();
             mpv = null;
@@ -56,11 +63,15 @@ public class MpvPlayerEngine implements PlayerEngine {
     @Override
     public void start(PlaySpec spec, long startPositionMs) {
         setMediaItem(spec, startPositionMs);
+        if (adapter != null) {
+            adapter.setPrepared(true, 0); // 假装已准备
+        }
     }
 
     @Override
     public void stop() {
         if (mpv != null) mpv.command(new String[]{"stop"});
+        if (adapter != null) adapter.stop();
     }
 
     @Override
@@ -85,10 +96,10 @@ public class MpvPlayerEngine implements PlayerEngine {
                     public void surfaceCreated(SurfaceHolder holder) {
                         mpv = MPVLib.create(playerView.getContext());
                         if (mpv != null) {
-                            mpv.setOptionString("vo", "gpu");
-                            mpv.setOptionString("hwdec", "auto");
+                            adapter = new MpvPlayerAdapter(mpv); // 实例化适配器
+                            if (listener != null) adapter.addListener(listener);
+                            // 把 Surface 直接交给 MPV
                             mpv.setPropertyString("wid", String.valueOf(holder.getSurface().hashCode()));
-                            mpv.init();
                         }
                     }
 
@@ -101,6 +112,7 @@ public class MpvPlayerEngine implements PlayerEngine {
                             mpv.destroy();
                             mpv = null;
                         }
+                        adapter = null;
                     }
                 });
                 parent.addView(surfaceView);
