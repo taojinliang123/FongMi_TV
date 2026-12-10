@@ -13,7 +13,9 @@ import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
-import androidx.media3.common.util.Size;
+import androidx.media3.common.text.CueGroup;
+import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.DeviceInfo;
 import androidx.media3.exoplayer.source.SinglePeriodTimeline;
 
 import java.util.ArrayList;
@@ -65,7 +67,6 @@ public final class MpvPlayerAdapter extends BasePlayer {
     public MpvPlayerAdapter(MPVLib mpv) {
         this.mpv = mpv;
         if (mpv != null) {
-            // 初始化 MPV 参数
             mpv.setOptionString("vo", "gpu");
             mpv.setOptionString("hwdec", "auto");
             mpv.init();
@@ -134,7 +135,6 @@ public final class MpvPlayerAdapter extends BasePlayer {
     public long getCurrentPosition() {
         if (mpv == null || !prepared) return 0;
         try {
-            // MPV 的时间单位是秒
             return (long) (mpv.getDoubleProperty("time-pos") * 1000);
         } catch (Exception e) {
             return 0;
@@ -201,30 +201,10 @@ public final class MpvPlayerAdapter extends BasePlayer {
         listeners.clear();
     }
 
-    @NonNull
-    @Override
-    public Timeline getCurrentTimeline() {
-        return timeline;
-    }
-
-    @NonNull
-    @Override
-    public VideoSize getVideoSize() {
-        return videoSize;
-    }
-
-    @NonNull
-    @Override
-    public Tracks getCurrentTracks() {
-        // 暂时留空，防止 UI 崩溃。音轨字幕后续再适配
-        return Tracks.EMPTY;
-    }
-
-    @NonNull
-    @Override
-    public PlaybackParameters getPlaybackParameters() {
-        return playbackParameters;
-    }
+    @NonNull @Override public Timeline getCurrentTimeline() { return timeline; }
+    @NonNull @Override public VideoSize getVideoSize() { return videoSize; }
+    @NonNull @Override public Tracks getCurrentTracks() { return Tracks.EMPTY; }
+    @NonNull @Override public PlaybackParameters getPlaybackParameters() { return playbackParameters; }
 
     @Override
     public void setPlaybackParameters(@NonNull PlaybackParameters playbackParameters) {
@@ -247,16 +227,16 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @Override public int getCurrentMediaItemIndex() { return 0; }
     @Override public int getPlaybackSuppressionReason() { return PLAYBACK_SUPPRESSION_REASON_NONE; }
     @Nullable @Override public PlaybackException getPlayerError() { return null; }
-    @Override public void setAudioAttributes(@NonNull androidx.media3.common.AudioAttributes audioAttributes, boolean handleAudioFocus) {}
-    @NonNull @Override public androidx.media3.common.AudioAttributes getAudioAttributes() { return androidx.media3.common.AudioAttributes.DEFAULT; }
+    @Override public void setAudioAttributes(@NonNull AudioAttributes audioAttributes, boolean handleAudioFocus) {}
+    @NonNull @Override public AudioAttributes getAudioAttributes() { return AudioAttributes.DEFAULT; }
     @Override public void setVolume(float audioVolume) {}
     @Override public float getVolume() { return 1f; }
-    @NonNull @Override public MediaItem getCurrentMediaItem() { return mediaItem; }
-    @NonNull @Override public androidx.media3.common.MediaMetadata getMediaMetadata() { return MediaMetadata.EMPTY; }
-    @NonNull @Override public androidx.media3.common.MediaMetadata getPlaylistMetadata() { return MediaMetadata.EMPTY; }
+    @Nullable @Override public MediaItem getCurrentMediaItem() { return mediaItem; }
+    @NonNull @Override public androidx.media3.common.MediaMetadata getMediaMetadata() { return androidx.media3.common.MediaMetadata.EMPTY; }
+    @NonNull @Override public androidx.media3.common.MediaMetadata getPlaylistMetadata() { return androidx.media3.common.MediaMetadata.EMPTY; }
     @Override public void setPlaylistMetadata(@NonNull androidx.media3.common.MediaMetadata mediaMetadata) {}
-    @NonNull @Override public androidx.media3.common.text.CueGroup getCurrentCues() { return CueGroup.EMPTY_TIME_ZERO; }
-    @NonNull @Override public androidx.media3.common.DeviceInfo getDeviceInfo() { return androidx.media3.common.DeviceInfo.UNKNOWN; }
+    @NonNull @Override public CueGroup getCurrentCues() { return CueGroup.EMPTY_TIME_ZERO; }
+    @NonNull @Override public DeviceInfo getDeviceInfo() { return DeviceInfo.UNKNOWN; }
     @Override public int getAudioSessionId() { return 0; }
     @Override public int getDeviceVolume() { return 0; }
     @Override public boolean isDeviceMuted() { return false; }
