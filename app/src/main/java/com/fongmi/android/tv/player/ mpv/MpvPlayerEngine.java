@@ -12,32 +12,27 @@ import androidx.media3.ui.PlayerView;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.player.engine.PlayerEngine;
 import com.fongmi.android.tv.player.media.PlaySpec;
-import com.github.jarnedemeulemeester.libmpv.MPVLib;
-import com.github.jarnedemeulemeester.libmpv.MPVView;
+// 【修复】替换为正确的包名
+import dev.jdtech.mpv.MPVLib;
+import dev.jdtech.mpv.MPVView;
 
 public class MpvPlayerEngine implements PlayerEngine {
 
     private MPVView mpvView;
-    private final Player.Listener listener; // 接收它，虽然MPV不用，但防止工厂报错
+    private final Player.Listener listener;
 
     public MpvPlayerEngine(Player.Listener listener) {
         this.listener = listener;
     }
 
     @Override
-    public Type getType() {
-        return Type.MPV;
-    }
+    public Type getType() { return Type.MPV; }
 
     @Override
-    public Player getPlayer() {
-        return null; // MPV 不是 Media3 的 Player
-    }
+    public Player getPlayer() { return null; }
 
     @Override
-    public int getAudioChannelCount() {
-        return 2;
-    }
+    public int getAudioChannelCount() { return 2; }
 
     @Override
     public void release() {
@@ -59,41 +54,29 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     @Override
     public void stop() {
-        if (mpvView != null) {
-            MPVLib.command(new String[]{"stop"});
-        }
+        if (mpvView != null) MPVLib.command(new String[]{"stop"});
     }
 
     @Override
-    public String getErrorMessage(PlaybackException e) {
-        return e != null ? e.getMessage() : "MPV Error";
-    }
+    public String getErrorMessage(PlaybackException e) { return e != null ? e.getMessage() : "MPV Error"; }
 
     @Override
-    public ErrorAction handleError(PlaybackException e) {
-        return ErrorAction.FATAL;
-    }
+    public ErrorAction handleError(PlaybackException e) { return ErrorAction.FATAL; }
 
     @Override
     public void bindPlayerView(PlayerView playerView) {
         if (playerView == null) return;
-        
         ViewGroup parent = (ViewGroup) playerView.getParent();
         if (parent != null) {
-            playerView.setVisibility(android.view.View.GONE); // 隐藏原界面
-            
+            playerView.setVisibility(android.view.View.GONE);
             if (mpvView == null) {
                 mpvView = new MPVView(playerView.getContext());
                 mpvView.setLayoutParams(new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT));
-                
-                // 初始化 MPV 引擎
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 MPVLib.create(playerView.getContext());
                 MPVLib.setOptionString("vo", "gpu");
                 MPVLib.setOptionString("hwdec", "auto");
                 MPVLib.init();
-                
                 parent.addView(mpvView);
             }
             mpvView.setVisibility(android.view.View.VISIBLE);
@@ -102,7 +85,6 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     @Override
     public void setSecondarySubtitleSelection(@Nullable TrackSelectionOverride selection) {}
-
     @Override
     public void restoreSecondarySubtitleSelection(@Nullable TrackSelectionOverride selection) {}
 }
