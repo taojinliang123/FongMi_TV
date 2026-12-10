@@ -19,6 +19,12 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      # 【核心修复】按照 Muse 要求，安装 Python 3.10，满足 Chaquopy 17 的构建要求
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
       # 这里已经按 AI 的提示，把 android-37 改成了 android-37.0
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4.0.4
