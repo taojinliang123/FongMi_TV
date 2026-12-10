@@ -1,5 +1,7 @@
 package com.fongmi.android.tv.player.mpv;
 
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
@@ -12,13 +14,11 @@ import androidx.media3.ui.PlayerView;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.player.engine.PlayerEngine;
 import com.fongmi.android.tv.player.media.PlaySpec;
-// 【修复】使用 Maven Central 的包名
 import dev.jdtech.mpv.MPVLib;
-import dev.jdtech.mpv.MPVView;
 
 public class MpvPlayerEngine implements PlayerEngine {
 
-    private MPVView mpvView;
+    private SurfaceView surfaceView;
     private final Player.Listener listener;
 
     public MpvPlayerEngine(Player.Listener listener) {
@@ -36,15 +36,15 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     @Override
     public void release() {
-        if (mpvView != null) {
+        if (surfaceView != null) {
             MPVLib.destroy();
-            mpvView = null;
+            surfaceView = null;
         }
     }
 
     @Override
     public boolean setMediaItem(PlaySpec spec, long startPositionMs) {
-        if (mpvView == null) return false;
+        if (surfaceView == null) return false;
         MPVLib.command(new String[]{"loadfile", spec.getUrl(), "replace"});
         if (startPositionMs > 0) {
             MPVLib.command(new String[]{"seek", String.valueOf(startPositionMs / 1000.0), "absolute"});
@@ -54,7 +54,7 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     @Override
     public void stop() {
-        if (mpvView != null) MPVLib.command(new String[]{"stop"});
+        if (surfaceView != null) MPVLib.command(new String[]{"stop"});
     }
 
     @Override
@@ -69,17 +69,33 @@ public class MpvPlayerEngine implements PlayerEngine {
         ViewGroup parent = (ViewGroup) playerView.getParent();
         if (parent != null) {
             playerView.setVisibility(android.view.View.GONE);
-            if (mpvView == null) {
-                mpvView = new MPVView(playerView.getContext());
-                mpvView.setLayoutParams(new FrameLayout.LayoutParams(
+            if (surfaceView == null) {
+                surfaceView = new SurfaceView(playerView.getContext());
+                surfaceView.setLayoutParams(new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                MPVLib.create(playerView.getContext());
-                MPVLib.setOptionString("vo", "gpu");
-                MPVLib.setOptionString("hwdec", "auto");
-                MPVLib.init();
-                parent.addView(mpvView);
+
+                surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
+                    @Override
+                    public void surfaceCreated(SurfaceHolder holder) {
+                        MPVLib.create(playerView.getContext());
+                        MPVLib.setOptionString("vo", "gpu");
+                        MPVLib.setOptionString("hwdec", "auto");
+                        // 将 Surface 交给 MPV 渲染
+                        MPVLib.setPropertyString("wid", String.valueOf(holder.getSurface().hashCode()));
+                        MPVLib.init();
+                    }
+
+                    @Override
+                    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
+
+                    @Override
+                    public void surfaceDestroyed(SurfaceHolder holder) {
+                        MPVLib.destroy();
+                    }
+                });
+                parent.addView(surfaceView);
             }
-            mpvView.setVisibility(android.view.View.VISIBLE);
+            surfaceView.setVisibility(android.view.View.VISIBLE);
         }
     }
 
