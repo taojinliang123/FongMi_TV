@@ -55,7 +55,6 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     @Override
     public void start(PlaySpec spec, long startPositionMs) {
-        // 【核心防御】不走默认的 getPlayer().prepare()，直接塞给 MPV 播放
         setMediaItem(spec, startPositionMs);
     }
 
