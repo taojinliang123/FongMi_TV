@@ -19,7 +19,7 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     private SurfaceView surfaceView;
     private MPVLib mpv;
-    private MpvPlayerAdapter adapter; // 【核心】引入伪装者
+    private MpvPlayerAdapter adapter;
     private final Player.Listener listener;
 
     public MpvPlayerEngine(Player.Listener listener) {
@@ -31,7 +31,7 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     @Override
     public Player getPlayer() {
-        return adapter; // 【核心修复】不再返回 null，把伪装者交给 UI
+        return adapter;
     }
 
     @Override
@@ -64,7 +64,7 @@ public class MpvPlayerEngine implements PlayerEngine {
     public void start(PlaySpec spec, long startPositionMs) {
         setMediaItem(spec, startPositionMs);
         if (adapter != null) {
-            adapter.setPrepared(true, 0); // 假装已准备
+            adapter.setPrepared(true, 0);
         }
     }
 
@@ -96,9 +96,8 @@ public class MpvPlayerEngine implements PlayerEngine {
                     public void surfaceCreated(SurfaceHolder holder) {
                         mpv = MPVLib.create(playerView.getContext());
                         if (mpv != null) {
-                            adapter = new MpvPlayerAdapter(mpv); // 实例化适配器
+                            adapter = new MpvPlayerAdapter(mpv);
                             if (listener != null) adapter.addListener(listener);
-                            // 把 Surface 直接交给 MPV
                             mpv.setPropertyString("wid", String.valueOf(holder.getSurface().hashCode()));
                         }
                     }
