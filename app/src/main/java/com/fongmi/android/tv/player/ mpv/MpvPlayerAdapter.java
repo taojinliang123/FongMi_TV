@@ -17,6 +17,7 @@ import androidx.media3.common.Timeline;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.text.CueGroup;
+import androidx.media3.common.util.Size;
 import androidx.media3.exoplayer.source.SinglePeriodTimeline;
 
 import java.util.ArrayList;
@@ -205,7 +206,9 @@ public final class MpvPlayerAdapter extends BasePlayer {
         }
     }
     
-    // 其它必须实现的空方法
+    // ==========================================
+    // 【终极全家桶】把编译器可能找茬的方法全写上
+    // ==========================================
     @Override public void setRepeatMode(int repeatMode) {}
     @Override public int getRepeatMode() { return REPEAT_MODE_OFF; }
     @Override public void setShuffleModeEnabled(boolean shuffleModeEnabled) {}
@@ -229,9 +232,7 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @NonNull @Override public DeviceInfo getDeviceInfo() { return DeviceInfo.UNKNOWN; }
     @Override public int getAudioSessionId() { return 0; }
 
-    // ==========================================
-    // 【终极修复】把所有 Device 音量控制的签名全写上，堵死编译器的嘴
-    // ==========================================
+    // 音量控制防御
     @Override public int getDeviceVolume() { return 0; }
     @Override public void setDeviceVolume(int volume) {}
     @Override public void setDeviceVolume(int volume, int flags) {}
@@ -242,4 +243,14 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @Override public boolean isDeviceMuted() { return false; }
     @Override public void setDeviceMuted(boolean muted) {}
     @Override public void setDeviceMuted(boolean muted, int flags) {}
+
+    // 【本次新增】Surface 尺寸和缓冲进度
+    @NonNull @Override public Size getSurfaceSize() { return Size.UNKNOWN; }
+    @Override public long getTotalBufferedDuration() { return 0; }
+    @Override public long getContentBufferedPosition() { return 0; }
+
+    // 【本次新增】广告相关方法防御
+    @Override public int getCurrentAdGroupIndex() { return -1; }
+    @Override public int getCurrentAdIndexInAdGroup() { return -1; }
+    @Override public boolean isPlayingAd() { return false; }
 }
