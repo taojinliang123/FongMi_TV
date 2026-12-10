@@ -203,56 +203,23 @@ public final class MpvPlayerAdapter extends BasePlayer {
         }
     }
 
-    // ==========================================
-    // 【终极大招】视频输出接口全家桶
-    // ==========================================
-    @Override
-    public void clearVideoSurface() {
-        surface = null;
-    }
-
-    @Override
-    public void clearVideoSurface(@Nullable Surface surface) {
-        if (this.surface == surface) this.surface = null;
-    }
-
-    @Override
-    public void setVideoSurface(@Nullable Surface surface) {
+    // 视频输出接口全家桶
+    @Override public void clearVideoSurface() { surface = null; }
+    @Override public void clearVideoSurface(@Nullable Surface surface) { if (this.surface == surface) this.surface = null; }
+    @Override public void setVideoSurface(@Nullable Surface surface) {
         this.surface = surface;
         if (mpv != null && surface != null) {
             mpv.setPropertyString("wid", String.valueOf(surface.hashCode()));
         }
     }
+    @Override public void setVideoSurfaceHolder(@Nullable SurfaceHolder surfaceHolder) { setVideoSurface(surfaceHolder == null ? null : surfaceHolder.getSurface()); }
+    @Override public void clearVideoSurfaceHolder(@Nullable SurfaceHolder surfaceHolder) { if (surfaceHolder != null && surfaceHolder.getSurface() == surface) clearVideoSurface(); }
+    @Override public void setVideoSurfaceView(@Nullable SurfaceView surfaceView) { setVideoSurface(surfaceView == null ? null : surfaceView.getHolder().getSurface()); }
+    @Override public void clearVideoSurfaceView(@Nullable SurfaceView surfaceView) { if (surfaceView != null && surfaceView.getHolder().getSurface() == surface) clearVideoSurface(); }
+    @Override public void setVideoTextureView(@Nullable TextureView textureView) {}
+    @Override public void clearVideoTextureView(@Nullable TextureView textureView) {}
 
-    @Override
-    public void setVideoSurfaceHolder(@Nullable SurfaceHolder surfaceHolder) {
-        setVideoSurface(surfaceHolder == null ? null : surfaceHolder.getSurface());
-    }
-
-    @Override
-    public void clearVideoSurfaceHolder(@Nullable SurfaceHolder surfaceHolder) {
-        if (surfaceHolder != null && surfaceHolder.getSurface() == surface) clearVideoSurface();
-    }
-
-    @Override
-    public void setVideoSurfaceView(@Nullable SurfaceView surfaceView) {
-        setVideoSurface(surfaceView == null ? null : surfaceView.getHolder().getSurface());
-    }
-
-    @Override
-    public void clearVideoSurfaceView(@Nullable SurfaceView surfaceView) {
-        if (surfaceView != null && surfaceView.getHolder().getSurface() == surface) clearVideoSurface();
-    }
-
-    @Override
-    public void setVideoTextureView(@Nullable TextureView textureView) {}
-
-    @Override
-    public void clearVideoTextureView(@Nullable TextureView textureView) {}
-
-    // ==========================================
     // 其他必须实现的空方法
-    // ==========================================
     @Override public void setRepeatMode(int repeatMode) {}
     @Override public int getRepeatMode() { return REPEAT_MODE_OFF; }
     @Override public void setShuffleModeEnabled(boolean shuffleModeEnabled) {}
@@ -276,6 +243,7 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @NonNull @Override public DeviceInfo getDeviceInfo() { return DeviceInfo.UNKNOWN; }
     @Override public int getAudioSessionId() { return 0; }
 
+    // 音量控制全家桶（包含静音）
     @Override public int getDeviceVolume() { return 0; }
     @Override public void setDeviceVolume(int volume) {}
     @Override public void setDeviceVolume(int volume, int flags) {}
@@ -286,6 +254,10 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @Override public boolean isDeviceMuted() { return false; }
     @Override public void setDeviceMuted(boolean muted) {}
     @Override public void setDeviceMuted(boolean muted, int flags) {}
+
+    // 【本次补全】静音接口
+    @Override public void mute() { setVolume(0f); }
+    @Override public void unmute() { setVolume(1f); }
 
     @NonNull @Override public Size getSurfaceSize() { return Size.UNKNOWN; }
     @Override public long getTotalBufferedDuration() { return 0; }
