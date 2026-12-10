@@ -8,6 +8,8 @@ pluginManagement {
 
 plugins {
     id "org.gradle.toolchains.foojay-resolver-convention" version "1.0.0"
+    // 【新增】声明 Chaquopy 插件版本（防止 pyramid 模块找不到插件）
+    id 'com.chaquo.python' version '14.0.2' apply false
 }
 
 dependencyResolutionManagement {
@@ -23,7 +25,8 @@ dependencyResolutionManagement {
 include ':app'
 include ':danmaku'
 include ':catvod'
-include ':chaquo'
+// include ':chaquo' // 【注释掉旧的 chaquo 模块】
+include ':pyramid'  // 【新增 pyramid 模块】
 include ':nodejs'
 include ':quickjs'
 include ':thunder'
