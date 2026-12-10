@@ -52,7 +52,6 @@ public final class MpvPlayerAdapter extends BasePlayer {
         @Override
         public void run() {
             if (prepared) {
-                // 把 MPV 的进度伪装成事件发给 UI，让进度条动起来
                 for (Player.Listener listener : listeners) {
                     listener.onEvents(MpvPlayerAdapter.this, new Player.Events(new androidx.media3.common.FlagSet.Builder().add(Player.EVENT_POSITION_DISCONTINUITY).build()));
                 }
@@ -132,7 +131,6 @@ public final class MpvPlayerAdapter extends BasePlayer {
     public long getCurrentPosition() {
         if (mpv == null || !prepared) return 0;
         try {
-            // 【修复】把 getDoubleProperty 改成 getPropertyDouble
             return (long) (mpv.getPropertyDouble("time-pos") * 1000);
         } catch (Exception e) {
             return 0;
@@ -143,7 +141,6 @@ public final class MpvPlayerAdapter extends BasePlayer {
     public long getDuration() {
         if (mpv == null || !prepared) return durationMs;
         try {
-            // 【修复】把 getDoubleProperty 改成 getPropertyDouble
             long dur = (long) (mpv.getPropertyDouble("duration") * 1000);
             return dur > 0 ? dur : durationMs;
         } catch (Exception e) {
@@ -170,9 +167,6 @@ public final class MpvPlayerAdapter extends BasePlayer {
         return playWhenReady;
     }
 
-    // 【修复】删掉 isPlaying 的 @Override，BasePlayer 自己会利用 playWhenReady 和 state 算出这个值
-
-    // 【修复】严格按照 BasePlayer 要求的签名来写
     @Override
     protected void seekTo(int mediaItemIndex, long positionMs, int seekCommand, boolean isRepeatingPeriod) {
         if (mpv != null && prepared) {
@@ -228,7 +222,6 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @NonNull @Override public AudioAttributes getAudioAttributes() { return AudioAttributes.DEFAULT; }
     @Override public void setVolume(float audioVolume) {}
     @Override public float getVolume() { return 1f; }
-    // 【修复】删掉 getCurrentMediaItem 的 @Override，BasePlayer 内部会通过 timeline 获取
     @NonNull @Override public MediaMetadata getMediaMetadata() { return MediaMetadata.EMPTY; }
     @NonNull @Override public MediaMetadata getPlaylistMetadata() { return MediaMetadata.EMPTY; }
     @Override public void setPlaylistMetadata(@NonNull MediaMetadata mediaMetadata) {}
@@ -237,8 +230,11 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @Override public int getAudioSessionId() { return 0; }
     @Override public int getDeviceVolume() { return 0; }
     @Override public boolean isDeviceMuted() { return false; }
+    
+    // 【核心修复】补上带 flags 参数的 setDeviceMuted
+    @Override public void setDeviceMuted(boolean muted, int flags) {}
+    
     @Override public void setDeviceVolume(int volume) {}
     @Override public void increaseDeviceVolume() {}
     @Override public void decreaseDeviceVolume() {}
-    @Override public void setDeviceMuted(boolean muted) {}
 }
