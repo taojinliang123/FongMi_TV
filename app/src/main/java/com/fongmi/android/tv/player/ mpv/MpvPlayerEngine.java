@@ -18,22 +18,25 @@ import com.github.jarnedemeulemeester.libmpv.MPVView;
 public class MpvPlayerEngine implements PlayerEngine {
 
     private MPVView mpvView;
+    private final Player.Listener listener; // 接收它，虽然MPV不用，但防止工厂报错
+
+    public MpvPlayerEngine(Player.Listener listener) {
+        this.listener = listener;
+    }
 
     @Override
     public Type getType() {
         return Type.MPV;
     }
 
-    // FongMi 强绑定了 Media3，这里我们只能返回 null 或者抛异常
-    // 因为 MPV 根本不是 Media3 Player
     @Override
     public Player getPlayer() {
-        return null; 
+        return null; // MPV 不是 Media3 的 Player
     }
 
     @Override
     public int getAudioChannelCount() {
-        return 2; // 假装是双声道
+        return 2;
     }
 
     @Override
@@ -47,7 +50,6 @@ public class MpvPlayerEngine implements PlayerEngine {
     @Override
     public boolean setMediaItem(PlaySpec spec, long startPositionMs) {
         if (mpvView == null) return false;
-        // 使用 MPV 的命令加载视频
         MPVLib.command(new String[]{"loadfile", spec.getUrl(), "replace"});
         if (startPositionMs > 0) {
             MPVLib.command(new String[]{"seek", String.valueOf(startPositionMs / 1000.0), "absolute"});
@@ -72,27 +74,21 @@ public class MpvPlayerEngine implements PlayerEngine {
         return ErrorAction.FATAL;
     }
 
-    // ==========================================
-    // 核心魔法：李代桃僵
-    // ==========================================
     @Override
     public void bindPlayerView(PlayerView playerView) {
         if (playerView == null) return;
         
-        // 1. 找到 PlayerView 的父容器
         ViewGroup parent = (ViewGroup) playerView.getParent();
         if (parent != null) {
-            // 2. 把原本的 Media3 播放画面隐藏掉
-            playerView.setVisibility(android.view.View.GONE);
+            playerView.setVisibility(android.view.View.GONE); // 隐藏原界面
             
-            // 3. 创建我们的 MPVView 并添加到父容器里
             if (mpvView == null) {
                 mpvView = new MPVView(playerView.getContext());
                 mpvView.setLayoutParams(new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT));
                 
-                // 初始化 MPV
+                // 初始化 MPV 引擎
                 MPVLib.create(playerView.getContext());
                 MPVLib.setOptionString("vo", "gpu");
                 MPVLib.setOptionString("hwdec", "auto");
@@ -105,10 +101,8 @@ public class MpvPlayerEngine implements PlayerEngine {
     }
 
     @Override
-    public void setSecondarySubtitleSelection(@Nullable TrackSelectionOverride selection) {
-    }
+    public void setSecondarySubtitleSelection(@Nullable TrackSelectionOverride selection) {}
 
     @Override
-    public void restoreSecondarySubtitleSelection(@Nullable TrackSelectionOverride selection) {
-    }
+    public void restoreSecondarySubtitleSelection(@Nullable TrackSelectionOverride selection) {}
 }
