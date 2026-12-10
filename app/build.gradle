@@ -17,7 +17,7 @@ android {
 
     defaultConfig {
         applicationId "com.fongmi.android.tv"
-        minSdk libs.versions.minSdk.get().toInteger() // 这里会自动读取你改好的 26
+        minSdk libs.versions.minSdk.get().toInteger()
         targetSdk libs.versions.targetSdk.get().toInteger()
         versionCode 590
         versionName "5.9.0"
@@ -47,6 +47,13 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = false
+            // 【核心修复】解决原生库重名冲突
+            pickFirsts.add("lib/**/libavcodec.so")
+            pickFirsts.add("lib/**/libplayer.so")
+            pickFirsts.add("lib/**/libavformat.so")
+            pickFirsts.add("lib/**/libavutil.so")
+            pickFirsts.add("lib/**/libswresample.so")
+            pickFirsts.add("lib/**/libswscale.so")
         }
     }
 
@@ -117,7 +124,6 @@ dependencies {
     implementation 'dev.jdtech.mpv:libmpv:1.0.0'
 
     implementation project(':catvod')
-    // 引入本地 pyramid 模块
     implementation project(':pyramid')
     implementation project(':thunder')
     implementation libs.appcompat
