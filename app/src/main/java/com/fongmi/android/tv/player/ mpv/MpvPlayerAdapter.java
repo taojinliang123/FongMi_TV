@@ -114,11 +114,23 @@ public final class MpvPlayerAdapter extends BasePlayer {
         listeners.remove(listener);
     }
 
+    // ==========================================
+    // 【真·终极修复】播放列表管理全家桶
+    // ==========================================
+    @Override public int getMediaItemCount() { return mediaItem == null ? 0 : 1; }
+    @Nullable @Override public MediaItem getMediaItemAt(int index) { return index == 0 ? mediaItem : null; }
+
     @Override
     public void setMediaItems(@NonNull List<MediaItem> mediaItems, int startIndex, long startPositionMs) {
         mediaItem = mediaItems.isEmpty() ? null : mediaItems.get(0);
         updateTimeline();
     }
+
+    @Override public void addMediaItems(int index, @NonNull List<MediaItem> mediaItems) {}
+    @Override public void moveMediaItems(int fromIndex, int toIndex, int newFromIndex) {}
+    @Override public void removeMediaItems(int fromIndex, int toIndex) {}
+    @Override public void replaceMediaItems(int fromIndex, int toIndex, @NonNull List<MediaItem> mediaItems) {}
+    @Override public void clearMediaItems() { mediaItem = null; updateTimeline(); }
 
     @Override
     public Player.Commands getAvailableCommands() {
@@ -195,8 +207,6 @@ public final class MpvPlayerAdapter extends BasePlayer {
 
     @NonNull @Override public Timeline getCurrentTimeline() { return timeline; }
     @NonNull @Override public VideoSize getVideoSize() { return videoSize; }
-    
-    // 【本次补全】轨道与字幕相关全家桶
     @NonNull @Override public Tracks getCurrentTracks() { return Tracks.EMPTY; }
     @NonNull @Override public TrackSelectionParameters getTrackSelectionParameters() { return trackSelectionParameters; }
     @Override public void setTrackSelectionParameters(@NonNull TrackSelectionParameters parameters) { this.trackSelectionParameters = parameters; }
