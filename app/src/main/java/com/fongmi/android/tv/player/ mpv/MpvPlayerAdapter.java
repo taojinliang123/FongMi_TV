@@ -115,10 +115,12 @@ public final class MpvPlayerAdapter extends BasePlayer {
     }
 
     // ==========================================
-    // 【真·终极修复】播放列表管理全家桶
+    // 【核心修复】播放列表及索引相关全家桶
     // ==========================================
     @Override public int getMediaItemCount() { return mediaItem == null ? 0 : 1; }
     @Nullable @Override public MediaItem getMediaItemAt(int index) { return index == 0 ? mediaItem : null; }
+    @Override public int getCurrentMediaItemIndex() { return 0; }
+    @Override public int getCurrentPeriodIndex() { return 0; }
 
     @Override
     public void setMediaItems(@NonNull List<MediaItem> mediaItems, int startIndex, long startPositionMs) {
@@ -128,7 +130,10 @@ public final class MpvPlayerAdapter extends BasePlayer {
 
     @Override public void addMediaItems(int index, @NonNull List<MediaItem> mediaItems) {}
     @Override public void moveMediaItems(int fromIndex, int toIndex, int newFromIndex) {}
+    
+    // 【本次新增】补齐删除媒体的接口
     @Override public void removeMediaItems(int fromIndex, int toIndex) {}
+    
     @Override public void replaceMediaItems(int fromIndex, int toIndex, @NonNull List<MediaItem> mediaItems) {}
     @Override public void clearMediaItems() { mediaItem = null; updateTimeline(); }
 
@@ -246,8 +251,6 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @Override public long getSeekBackIncrement() { return 5000; }
     @Override public long getSeekForwardIncrement() { return 15000; }
     @Override public long getMaxSeekToPreviousPosition() { return 3000; }
-    @Override public int getCurrentPeriodIndex() { return 0; }
-    @Override public int getCurrentMediaItemIndex() { return 0; }
     @Override public int getPlaybackSuppressionReason() { return PLAYBACK_SUPPRESSION_REASON_NONE; }
     @Nullable @Override public PlaybackException getPlayerError() { return null; }
     @Override public void setAudioAttributes(@NonNull AudioAttributes audioAttributes, boolean handleAudioFocus) {}
