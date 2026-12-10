@@ -4,10 +4,11 @@ plugins {
 }
 
 android {
+    namespace 'com.undcover.freedom.pyramid'
     compileSdk 34
 
     defaultConfig {
-        minSdkVersion 21
+        minSdkVersion 24
         targetSdkVersion 28
 
         python {
