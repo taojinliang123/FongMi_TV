@@ -142,6 +142,13 @@ tasks.configureEach { task ->
 
 dependencies {
     implementation fileTree(dir: "libs", include: ["*.aar"])
+    
+    // ==========================================
+    // 【新增】引入开源的 libmpv 封装库 (JitPack)
+    // ==========================================
+    implementation 'com.github.jarnedemeulemeester:libmpv-android:v1.0.0' 
+    implementation 'com.github.jarnedemeulemeester:libmpv-android-view:v1.0.0'
+
     implementation project(':catvod')
     implementation(project(':chaquo')) {
         // chaquopy_java 带的 annotations-java5 与工程已有的 org.jetbrains:annotations 类重复
