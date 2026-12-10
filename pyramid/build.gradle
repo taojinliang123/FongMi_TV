@@ -11,7 +11,8 @@ android {
         targetSdkVersion 28
 
         python {
-            buildPython("D:/Programs/Python/Python38/python.exe")
+            // 【核心修复】把 Windows 路径改成 Linux 通用路径
+            buildPython("python3") 
             pip {
                 install "lxml"
                 install "ujson"
@@ -67,5 +68,4 @@ android {
 }
 
 dependencies {
-
 }
