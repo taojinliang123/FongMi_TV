@@ -1,7 +1,7 @@
 import com.android.build.api.artifact.SingleArtifact
 import com.fongmi.gradle.AbiApkPackaging
 import com.fongmi.gradle.FetchIjkPayloadTask
-import com.fongmi.gradle.FetchPythonPayloadTask
+// 【修改】移除了 FetchPythonPayloadTask 的 import
 
 plugins {
     alias libs.plugins.android.application
@@ -40,8 +40,6 @@ android {
         mobile {
             dimension "device"
         }
-        // ABI 改用 flavor 而非 splits：Python 集成载荷的 assets 需按 ABI 区分，
-        // splits 的各分包共享同一份 assets，做不到
         arm64 {
             dimension "abi"
             ndk {
@@ -58,20 +56,22 @@ android {
 
     packaging {
         jniLibs {
-            // Python 原生库需以 STORED 方式打包，运行时经由 APK 内路径直接 System.load
             useLegacyPackaging = false
         }
     }
 
     sourceSets {
         main {
-            jniLibs.srcDirs = ['src/main/jniLibs', layout.buildDirectory.dir('generated/pythonPayload/libs').get().asFile, layout.buildDirectory.dir('generated/ijkPayload/libs').get().asFile]
+            // 【修改】移除了 pythonPayload 的路径引用
+            jniLibs.srcDirs = ['src/main/jniLibs', layout.buildDirectory.dir('generated/ijkPayload/libs').get().asFile]
         }
         arm64 {
-            assets.srcDirs = ['src/arm64/assets', layout.buildDirectory.dir('generated/pythonPayload/assetsArm64').get().asFile]
+            // 【修改】移除了 pythonPayload 的路径引用
+            assets.srcDirs = ['src/arm64/assets']
         }
         arm32 {
-            assets.srcDirs = ['src/arm32/assets', layout.buildDirectory.dir('generated/pythonPayload/assetsArm32').get().asFile]
+            // 【修改】移除了 pythonPayload 的路径引用
+            assets.srcDirs = ['src/arm32/assets']
         }
     }
 
@@ -124,13 +124,7 @@ android {
 
 AbiApkPackaging.configure(project, SingleArtifact.APK.INSTANCE)
 
-// Python 集成载荷不入仓库：构建时由该任务从官方插件包拉取并校验、解压到 generated 目录
-def fetchPythonPayload = tasks.register('fetchPythonPayload', FetchPythonPayloadTask) { task ->
-    task.outputDirectory.set(layout.buildDirectory.dir('generated/pythonPayload'))
-}
-tasks.configureEach { task ->
-    if (task.name.startsWith('merge') && (task.name.endsWith('Assets') || task.name.endsWith('JniLibFolders'))) task.dependsOn(fetchPythonPayload)
-}
+// 【修改】彻底删除了 fetchPythonPayload 相关的注册代码
 
 // TVBoxOS 定制 ijk 的原生库不入仓库：构建时从其仓库固定提交拉取并校验到 generated 目录（Java 层源码已内置）
 def fetchIjkPayload = tasks.register('fetchIjkPayload', FetchIjkPayloadTask) { task ->
@@ -143,16 +137,14 @@ tasks.configureEach { task ->
 dependencies {
     implementation fileTree(dir: "libs", include: ["*.aar"])
     
-    // ==========================================
-    // 【新增】引入开源的 libmpv 封装库 (JitPack)
-    // ==========================================
+    // 引入开源的 libmpv 封装库
     implementation 'dev.jdtech.mpv:libmpv:1.0.0'
 
     implementation project(':catvod')
-    implementation(project(':chaquo')) {
-        // chaquopy_java 带的 annotations-java5 与工程已有的 org.jetbrains:annotations 类重复
-        exclude group: 'org.jetbrains', module: 'annotations-java5'
-    }
+    
+    // 【修改】把原本的 chaquo 替换为 pyramid 模块
+    implementation project(':pyramid')
+    
     // Thunder（迅雷/磁力）运行时集成：源码与原生库随主 APK 分发，RuntimeModule 走 bundled 模式
     implementation project(':thunder')
     implementation libs.appcompat
