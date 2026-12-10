@@ -14,11 +14,14 @@ import androidx.media3.ui.PlayerView;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.player.engine.PlayerEngine;
 import com.fongmi.android.tv.player.media.PlaySpec;
+// 依然使用这个包名
 import dev.jdtech.mpv.MPVLib;
 
 public class MpvPlayerEngine implements PlayerEngine {
 
     private SurfaceView surfaceView;
+    // 【核心修复】声明一个实例变量，而不是直接用静态类
+    private MPVLib mpv; 
     private final Player.Listener listener;
 
     public MpvPlayerEngine(Player.Listener listener) {
@@ -36,25 +39,29 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     @Override
     public void release() {
-        if (surfaceView != null) {
-            MPVLib.destroy();
-            surfaceView = null;
+        // 【修复】通过实例调用 destroy
+        if (mpv != null) {
+            mpv.destroy();
+            mpv = null;
         }
+        surfaceView = null;
     }
 
     @Override
     public boolean setMediaItem(PlaySpec spec, long startPositionMs) {
-        if (surfaceView == null) return false;
-        MPVLib.command(new String[]{"loadfile", spec.getUrl(), "replace"});
+        if (mpv == null) return false;
+        // 【修复】通过实例调用 command
+        mpv.command(new String[]{"loadfile", spec.getUrl(), "replace"});
         if (startPositionMs > 0) {
-            MPVLib.command(new String[]{"seek", String.valueOf(startPositionMs / 1000.0), "absolute"});
+            mpv.command(new String[]{"seek", String.valueOf(startPositionMs / 1000.0), "absolute"});
         }
         return true;
     }
 
     @Override
     public void stop() {
-        if (surfaceView != null) MPVLib.command(new String[]{"stop"});
+        // 【修复】通过实例调用 command
+        if (mpv != null) mpv.command(new String[]{"stop"});
     }
 
     @Override
@@ -77,12 +84,16 @@ public class MpvPlayerEngine implements PlayerEngine {
                 surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
                     @Override
                     public void surfaceCreated(SurfaceHolder holder) {
-                        MPVLib.create(playerView.getContext());
-                        MPVLib.setOptionString("vo", "gpu");
-                        MPVLib.setOptionString("hwdec", "auto");
-                        // 将 Surface 交给 MPV 渲染
-                        MPVLib.setPropertyString("wid", String.valueOf(holder.getSurface().hashCode()));
-                        MPVLib.init();
+                        // 【核心修复】create 返回一个实例，赋值给 mpv
+                        mpv = MPVLib.create(playerView.getContext());
+                        
+                        // 然后全部通过实例来调用
+                        if (mpv != null) {
+                            mpv.setOptionString("vo", "gpu");
+                            mpv.setOptionString("hwdec", "auto");
+                            mpv.setPropertyString("wid", String.valueOf(holder.getSurface().hashCode()));
+                            mpv.init();
+                        }
                     }
 
                     @Override
@@ -90,7 +101,10 @@ public class MpvPlayerEngine implements PlayerEngine {
 
                     @Override
                     public void surfaceDestroyed(SurfaceHolder holder) {
-                        MPVLib.destroy();
+                        if (mpv != null) {
+                            mpv.destroy();
+                            mpv = null;
+                        }
                     }
                 });
                 parent.addView(surfaceView);
