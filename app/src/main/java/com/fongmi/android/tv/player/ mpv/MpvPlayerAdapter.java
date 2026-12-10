@@ -31,6 +31,17 @@ import dev.jdtech.mpv.MPVLib;
 
 public final class MpvPlayerAdapter extends BasePlayer {
 
+    // 【修复】把命令常量加回来
+    private static final Player.Commands AVAILABLE_COMMANDS = new Player.Commands.Builder()
+            .addAll(
+                    COMMAND_PLAY_PAUSE, COMMAND_PREPARE, COMMAND_STOP,
+                    COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, COMMAND_SET_SPEED_AND_PITCH,
+                    COMMAND_SET_REPEAT_MODE, COMMAND_GET_CURRENT_MEDIA_ITEM,
+                    COMMAND_GET_TIMELINE, COMMAND_GET_METADATA, COMMAND_SET_MEDIA_ITEM,
+                    COMMAND_SET_VIDEO_SURFACE, COMMAND_GET_TRACKS,
+                    COMMAND_SET_TRACK_SELECTION_PARAMETERS
+            ).build();
+
     private final List<Player.Listener> listeners = new ArrayList<>();
     private final MPVLib mpv;
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -104,16 +115,16 @@ public final class MpvPlayerAdapter extends BasePlayer {
         listeners.remove(listener);
     }
 
-    // ==========================================
-    // 【修复】补回被误删的方法
-    // ==========================================
+    // 【修复】把获取命令的方法加回来
+    @Override
+    public Player.Commands getAvailableCommands() {
+        return AVAILABLE_COMMANDS;
+    }
+
     @Override
     public int getCurrentMediaItemIndex() {
         return 0;
     }
-    
-    // 不再重写 BasePlayer 里的 final 方法
-    // 删除了 getMediaItemCount, getMediaItemAt, clearMediaItems
     
     @Override
     public void setMediaItems(@NonNull List<MediaItem> mediaItems, boolean resetPosition) {
