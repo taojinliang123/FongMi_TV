@@ -107,7 +107,7 @@ public class PlayerManager implements ParseCallback {
         this.engine = PlayerEngineFactory.create(listener);
         this.effects = new PlayerEffectManager(() -> engine);
         this.danmakuEnabled = DanmakuSetting.isShow();
-        this.player = engine.getPlayer();
+        this.player = engine.getPlayer(); // MPV 这里会是 null
         this.timeshift = new TimeshiftPlayback(this);
     }
 
@@ -180,7 +180,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public Tracks getCurrentTracks() {
-        return player.getCurrentTracks();
+        return player != null ? player.getCurrentTracks() : Tracks.EMPTY;
     }
 
     public int getAudioChannelCount() {
@@ -188,15 +188,15 @@ public class PlayerManager implements ParseCallback {
     }
 
     public MediaItem getCurrentMediaItem() {
-        return player.getCurrentMediaItem();
+        return player != null ? player.getCurrentMediaItem() : null;
     }
 
     public int getPlaybackState() {
-        return player.getPlaybackState();
+        return player != null ? player.getPlaybackState() : Player.STATE_IDLE;
     }
 
     public boolean isPlaying() {
-        return player.isPlaying();
+        return player != null && player.isPlaying();
     }
 
     public boolean isReleased() {
@@ -212,7 +212,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void updateKey(String oldKey, String newKey) {
-        if (spec == null || !oldKey.equals(spec.getKey())) return;
+        if (spec == null || !oldKey.equals(spec.getKey()) || player == null) return;
         spec.setKey(newKey);
         MediaItem current = player.getCurrentMediaItem();
         if (current != null) player.replaceMediaItem(player.getCurrentMediaItemIndex(), current.buildUpon().setMediaId(newKey).build());
@@ -236,7 +236,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void setMetadata(@NonNull MediaMetadata metadata) {
-        if (spec == null || metadata.equals(spec.getMetadata())) return;
+        if (spec == null || metadata.equals(spec.getMetadata()) || player == null) return;
         spec.setMetadata(metadata);
         if (TextUtils.isEmpty(spec.getUrl())) return;
         MediaItem current = player.getCurrentMediaItem();
@@ -248,7 +248,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public float getSpeed() {
-        return player.getPlaybackParameters().speed;
+        return player != null ? player.getPlaybackParameters().speed : 1.0f;
     }
 
     public boolean isEmpty() {
@@ -260,7 +260,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public boolean canPreloadNext() {
-        return PreloadSetting.shouldPreloadNextEpisode() && engine != null && engine.getType() == PlayerEngine.Type.EXO && !player.isCurrentMediaItemLive();
+        return PreloadSetting.shouldPreloadNextEpisode() && engine != null && engine.getType() == PlayerEngine.Type.EXO && player != null && !player.isCurrentMediaItemLive();
     }
 
     public boolean isPortrait() {
@@ -272,15 +272,15 @@ public class PlayerManager implements ParseCallback {
     }
 
     public boolean isLive() {
-        return player.getCurrentMediaItem() != null && (timeshift.isActive() || player.isCurrentMediaItemLive());
+        return player != null && player.getCurrentMediaItem() != null && (timeshift.isActive() || player.isCurrentMediaItemLive());
     }
 
     public boolean isVod() {
-        return player.getCurrentMediaItem() != null && !isLive();
+        return player != null && player.getCurrentMediaItem() != null && !isLive();
     }
 
     public boolean canSeek() {
-        return timeshift.isActive() || !isLive() && player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM);
+        return player != null && (timeshift.isActive() || !isLive() && player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM));
     }
 
     public boolean haveTrack(int type) {
@@ -288,12 +288,10 @@ public class PlayerManager implements ParseCallback {
     }
 
     public boolean haveEdition() {
-        // 版本（Edition）信息来自光盘/定制管线，已摘除
         return false;
     }
 
     public boolean haveChapter() {
-        // 章节信息来自光盘/定制管线，已摘除
         return false;
     }
 
@@ -310,15 +308,15 @@ public class PlayerManager implements ParseCallback {
     }
 
     public int getVideoWidth() {
-        return player == null ? 0 : player.getVideoSize().width;
+        return player != null ? player.getVideoSize().width : 0;
     }
 
     public int getVideoHeight() {
-        return player == null ? 0 : player.getVideoSize().height;
+        return player != null ? player.getVideoSize().height : 0;
     }
 
     public long getPosition() {
-        return timeshift.isActive() ? timeshift.getPosition() : player.getCurrentPosition();
+        return timeshift.isActive() ? timeshift.getPosition() : (player != null ? player.getCurrentPosition() : 0);
     }
 
     public String getSizeText() {
@@ -343,10 +341,10 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void changeDecoder(Runnable change) {
-        boolean recover = player.getPlayerError() != null;
+        boolean recover = player != null && player.getPlayerError() != null;
         clearPreload();
         change.run();
-        if (recover && player.getPlaybackState() == Player.STATE_IDLE) {
+        if (recover && player != null && player.getPlaybackState() == Player.STATE_IDLE) {
             player.prepare();
             App.post(runnable, Constant.TIMEOUT_PLAY);
         }
@@ -386,7 +384,11 @@ public class PlayerManager implements ParseCallback {
     }
 
     public int getEngine() {
-        return engine != null && engine.getType() == PlayerEngine.Type.IJK ? PlayerSetting.ENGINE_IJK : PlayerSetting.ENGINE_EXO;
+        if (engine != null) {
+            if (engine.getType() == PlayerEngine.Type.IJK) return PlayerSetting.ENGINE_IJK;
+            if (engine.getType() == PlayerEngine.Type.MPV) return PlayerSetting.ENGINE_MPV; // 实话实说
+        }
+        return PlayerSetting.ENGINE_EXO;
     }
 
     public void setEngine(int targetEngine) {
@@ -436,8 +438,8 @@ public class PlayerManager implements ParseCallback {
 
     public long getDuration() {
         if (timeshift.isActive()) return timeshift.getDuration();
-        long duration = engine.getOriginalDurationMs();
-        return duration == C.TIME_UNSET ? player.getDuration() : duration;
+        long duration = engine != null ? engine.getOriginalDurationMs() : C.TIME_UNSET;
+        return duration == C.TIME_UNSET ? (player != null ? player.getDuration() : 0) : duration;
     }
 
     public void setEnding(long endingMs) {
@@ -458,7 +460,7 @@ public class PlayerManager implements ParseCallback {
     public void setSub(Sub sub) {
         if (sub == null || sub.isEmpty()) return;
         if (spec != null) spec.setSub(sub);
-        if (engine.addSubtitle(sub)) play();
+        if (engine != null && engine.addSubtitle(sub)) play();
         else startCurrent();
     }
 
@@ -486,7 +488,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void setSecondarySubtitleSelection(@Nullable TrackSelectionOverride selection) {
-        if (engine == null) return;
+        if (engine == null || player == null) return;
         engine.setSecondarySubtitleSelection(selection);
         clearPendingTrackRestore(C.TRACK_TYPE_TEXT, Track.ROLE_SECONDARY);
         if (selection == null) {
@@ -505,13 +507,13 @@ public class PlayerManager implements ParseCallback {
         if (!applySpeed(speed)) return getSpeed();
         clearSpeedPressState();
         float applied = getSpeed();
-        MediaItem item = player.getCurrentMediaItem();
+        MediaItem item = player != null ? player.getCurrentMediaItem() : null;
         if (item != null && !isEmpty() && item.mediaId.equals(getKey()) && !isLive()) callback.onSpeedChanged(applied);
         return applied;
     }
 
     private boolean applySpeed(float speed) {
-        if (!player.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)) return false;
+        if (player == null || !player.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)) return false;
         player.setPlaybackParameters(player.getPlaybackParameters().withSpeed(SpeedSetting.clamp(speed)));
         return true;
     }
@@ -551,6 +553,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void setTrack(Track track) {
+        if (player == null) return;
         if (track.isSecondary()) setSecondaryTrack(track);
         else setPrimaryTrack(track);
     }
@@ -607,11 +610,11 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void play() {
-        player.play();
+        if (player != null) player.play();
     }
 
     public void pause() {
-        player.pause();
+        if (player != null) player.pause();
     }
 
     public void stop() {
@@ -620,7 +623,7 @@ public class PlayerManager implements ParseCallback {
         endSpeedPress();
         pendingPreload = null;
         queuedPreload = null;
-        engine.stop();
+        if (engine != null) engine.stop();
         stopParse();
     }
 
@@ -628,8 +631,10 @@ public class PlayerManager implements ParseCallback {
         timeshift.clear();
         endSpeedPress();
         clearPreload();
-        player.clearMediaItems();
-        applySpeed(SpeedSetting.NORMAL);
+        if (player != null) {
+            player.clearMediaItems();
+            applySpeed(SpeedSetting.NORMAL);
+        }
         setDanmakuConfig(DanmakuSetting.getConfig());
     }
 
@@ -642,23 +647,27 @@ public class PlayerManager implements ParseCallback {
     }
 
     public boolean isRepeatOne() {
-        return player.getRepeatMode() == Player.REPEAT_MODE_ONE;
+        return player != null && player.getRepeatMode() == Player.REPEAT_MODE_ONE;
     }
 
     public void setRepeatOne(boolean repeat) {
-        player.setRepeatMode(repeat ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
+        if (player != null) {
+            player.setRepeatMode(repeat ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
+        }
     }
 
     public void replay(long positionMs) {
         if (timeshift.isActive()) timeshift.seekTo(positionMs);
-        else if (positionMs == C.TIME_UNSET) player.seekToDefaultPosition();
-        else player.seekTo(positionMs);
-        player.play();
+        else if (player != null) {
+            if (positionMs == C.TIME_UNSET) player.seekToDefaultPosition();
+            else player.seekTo(positionMs);
+            player.play();
+        }
     }
 
     public void seekTo(long time) {
         if (timeshift.isActive()) timeshift.seekTo(time);
-        else player.seekTo(time);
+        else if (player != null) player.seekTo(time);
     }
 
     public long getTextOffsetMs() {
@@ -682,16 +691,9 @@ public class PlayerManager implements ParseCallback {
         return engine != null && engine.supportsSubtitleOffsets();
     }
 
-    // 官方 Player 无音频偏移 API：仅保存数值（供设置界面与命令读写，不作用于渲染）
     private long audioOffsetMs;
-
-    public long getAudioOffsetMs() {
-        return audioOffsetMs;
-    }
-
-    public void setAudioOffsetMs(long offsetMs) {
-        audioOffsetMs = offsetMs;
-    }
+    public long getAudioOffsetMs() { return audioOffsetMs; }
+    public void setAudioOffsetMs(long offsetMs) { audioOffsetMs = offsetMs; }
 
     public void reset() {
         App.removeCallbacks(runnable);
@@ -731,7 +733,7 @@ public class PlayerManager implements ParseCallback {
 
     public void resetTrack() {
         pendingTrackRestore.clear();
-        TrackUtil.reset(player);
+        if (player != null) TrackUtil.reset(player);
         refreshPreloadAudioSelection();
     }
 
@@ -748,8 +750,8 @@ public class PlayerManager implements ParseCallback {
         endSpeedPress();
         PlayerEngine.Type previousType = engine.getType();
         boolean replaying = timeshift.isReplaying();
-        boolean live = player.isCurrentMediaItemLive() && player.isCurrentMediaItemDynamic() && !replaying;
-        long timeshiftMediaPositionMs = replaying ? player.getCurrentPosition() : C.TIME_UNSET;
+        boolean live = player != null && player.isCurrentMediaItemLive() && player.isCurrentMediaItemDynamic() && !replaying;
+        long timeshiftMediaPositionMs = replaying && player != null ? player.getCurrentPosition() : C.TIME_UNSET;
         PlaybackSnapshot snapshot = PlaybackSnapshot.capture(this);
         ensureEngine(spec.checkUa());
         boolean engineTypeChanged = previousType != engine.getType();
@@ -772,16 +774,13 @@ public class PlayerManager implements ParseCallback {
         stop();
     }
 
-    // 解析兜底：EXO 报解析类错误（官方提取器拆不开：容器/清单不支持或损坏，含烂 HLS 与坏头直链文件）、
-    // 且引擎内 FFmpeg 提取器重试也已失败时，自动换 IJK 在原位置续播；每个条目只兜一次，
-    // 不改用户持久化的引擎设置，下一条目仍按设置走 EXO
     private boolean tryParsingIjkFallback(PlaybackException e) {
         if (parsingFallbackAttempted || spec == null || spec.getUrl() == null || engine == null) return false;
         if (engine.getType() != PlayerEngine.Type.EXO || spec.getDrm() != null || timeshift.isActive()) return false;
         if (!isParsingError(e)) return false;
         parsingFallbackAttempted = true;
         PlaybackSnapshot snapshot = PlaybackSnapshot.capture(this);
-        boolean live = player.isCurrentMediaItemLive() && player.isCurrentMediaItemDynamic();
+        boolean live = player != null && player.isCurrentMediaItemLive() && player.isCurrentMediaItemDynamic();
         replaceEngine(PlayerEngineFactory.create(PlayerEngine.Type.IJK, listener));
         startCurrent(live ? C.TIME_UNSET : snapshot.positionMs());
         snapshot.restorePlayerState(this);
@@ -799,8 +798,6 @@ public class PlayerManager implements ParseCallback {
         };
     }
 
-    // 播放中卡顿看门狗（仿 TVBoxOS）：起播成功后中途卡在 BUFFERING 且无任何推进，
-    // 先在原位置重载一次自愈；自愈后再卡死才按播放超时报错
     private void armStallCheck() {
         App.removeCallbacks(stallRunnable);
         if (!stallReady || player == null || spec == null) return;
@@ -841,10 +838,10 @@ public class PlayerManager implements ParseCallback {
 
     private void replaceEngine(PlayerEngine replacement) {
         PlayerEngine old = engine;
-        player.removeListener(listener);
+        if (player != null) player.removeListener(listener);
         engine = replacement;
         setPlayer(engine.getPlayer());
-        old.release();
+        if (old != null) old.release();
     }
 
     public boolean browse(Result result, String key, MediaMetadata metadata, long startPositionMs) {
@@ -853,11 +850,11 @@ public class PlayerManager implements ParseCallback {
         stopParse();
         spec = PlaySpec.from(result, key, metadata);
         boolean needsParse = result.needParse() || result.isUseParse();
-        if (needsParse) player.stop();
+        if (needsParse && player != null) player.stop();
         startMediaItem(Constant.TIMEOUT_PLAY, startPositionMs, true, false);
         if (!browseItemReady) return false;
         pendingStartPositionMs = startPositionMs;
-        browseResult = needsParse || player.getPlaybackState() == Player.STATE_IDLE ? result : null;
+        browseResult = needsParse || (player != null && player.getPlaybackState() == Player.STATE_IDLE) ? result : null;
         return true;
     }
 
@@ -867,9 +864,9 @@ public class PlayerManager implements ParseCallback {
         if (result != null && (result.needParse() || result.isUseParse())) {
             parse(spec.getKey(), result, result.isUseParse(), spec.getMetadata(), pendingStartPositionMs);
             browsePreparing = true;
-        } else if (!browsePreparing && (result == null || browseItemReady) && player.getPlaybackState() == Player.STATE_IDLE) {
+        } else if (!browsePreparing && (result == null || browseItemReady) && (player == null || player.getPlaybackState() == Player.STATE_IDLE)) {
             App.post(runnable, Constant.TIMEOUT_PLAY);
-            player.prepare();
+            if (player != null) player.prepare();
             callback.onPrepare();
         }
     }
@@ -924,9 +921,9 @@ public class PlayerManager implements ParseCallback {
         endSpeedPress();
         if (newMedia) parsingFallbackAttempted = false;
         if (newMedia && refreshAttempted) spec.refresh();
-        MediaItem current = player.getCurrentMediaItem();
+        MediaItem current = player != null ? player.getCurrentMediaItem() : null;
         boolean newContent = newMedia && (current == null || !TextUtils.equals(current.mediaId, spec.getKey()));
-        boolean playWhenReady = player.getPlayWhenReady();
+        boolean playWhenReady = player != null && player.getPlayWhenReady();
         ensureEngine(spec.checkUa());
         if (newMedia) timeshift.start(spec);
         Float initialSpeed = spec.getInitialSpeed();
@@ -941,7 +938,7 @@ public class PlayerManager implements ParseCallback {
         pendingTrackRestore.clear();
         if (!prepare) {
             browseItemReady = engine.setMediaItem(spec, startPositionMs);
-            player.setPlayWhenReady(playWhenReady);
+            if (player != null) player.setPlayWhenReady(playWhenReady);
         } else if (browsePreparing) {
             prepareBrowseItem(startPositionMs, playWhenReady);
         } else {
@@ -956,8 +953,10 @@ public class PlayerManager implements ParseCallback {
 
     private void prepareBrowseItem(long startPositionMs, boolean playWhenReady) {
         if (engine.setMediaItem(spec, startPositionMs)) {
-            player.setPlayWhenReady(playWhenReady);
-            player.prepare();
+            if (player != null) {
+                player.setPlayWhenReady(playWhenReady);
+                player.prepare();
+            }
         }
         browsePreparing = false;
     }
@@ -966,14 +965,12 @@ public class PlayerManager implements ParseCallback {
         startCurrent(getPosition());
     }
 
-    // 播放页调整数据源相关设置（如多线程数）后立即生效：以当前进度重建当前条目的媒体源；
-    // 仅 EXO 且正在播放/缓冲时执行，IJK 不受该类设置影响、时移中重建无意义，均跳过
     public void restartForDataSourceChange() {
         if (spec == null || spec.getUrl() == null || isReleased() || engine == null) return;
         if (engine.getType() != PlayerEngine.Type.EXO || timeshift.isActive()) return;
-        int state = player.getPlaybackState();
+        int state = player != null ? player.getPlaybackState() : Player.STATE_IDLE;
         if (state != Player.STATE_READY && state != Player.STATE_BUFFERING) return;
-        boolean live = player.isCurrentMediaItemLive() && player.isCurrentMediaItemDynamic();
+        boolean live = player != null && player.isCurrentMediaItemLive() && player.isCurrentMediaItemDynamic();
         startCurrent(live ? C.TIME_UNSET : getPosition());
     }
 
@@ -983,12 +980,12 @@ public class PlayerManager implements ParseCallback {
     }
 
     void applyTimeshift(String url, String format, Map<String, String> headers) {
-        boolean playWhenReady = player.getPlayWhenReady();
+        boolean playWhenReady = player != null && player.getPlayWhenReady();
         spec.setUrl(url);
         spec.setFormat(format);
         spec.setHeaders(new HashMap<>(headers));
         setMediaItem(Constant.TIMEOUT_PLAY, C.TIME_UNSET, false);
-        player.setPlayWhenReady(playWhenReady);
+        if (player != null) player.setPlayWhenReady(playWhenReady);
     }
 
     void onTimeshiftChanged() {
@@ -1001,7 +998,7 @@ public class PlayerManager implements ParseCallback {
 
     private void startPreloadIfReady() {
         PendingPreload preload = pendingPreload;
-        if (preload == null || player.getPlaybackState() != Player.STATE_READY) return;
+        if (preload == null || player == null || player.getPlaybackState() != Player.STATE_READY) return;
         pendingPreload = null;
         queuedPreload = preload;
         if (!engine.preload(preload.spec(), preload.startPositionMs(), () -> onPreloadError(preload))) onPreloadError(preload);
@@ -1084,7 +1081,6 @@ public class PlayerManager implements ParseCallback {
         return sniffIndex;
     }
 
-    /** 切换到另一个嗅探地址播放，保持当前进度。 */
     public void playSniffCandidate(int index) {
         if (spec == null || player == null || index < 0 || index >= sniffCandidates.size() || index == sniffIndex) return;
         ParseCandidate candidate = sniffCandidates.get(index);
@@ -1105,47 +1101,26 @@ public class PlayerManager implements ParseCallback {
     }
 
     public interface Callback {
-
-        default void onSpeedChanged(float speed) {
-        }
-
-        default void onTimeshiftChanged() {
-        }
-
-        default void onPreloadError(Object tag) {
-        }
-
-        default void onPreloadTransition(Object tag, long oldPositionMs, long oldDurationMs) {
-        }
-
+        default void onSpeedChanged(float speed) {}
+        default void onTimeshiftChanged() {}
+        default void onPreloadError(Object tag) {}
+        default void onPreloadTransition(Object tag, long oldPositionMs, long oldDurationMs) {}
         void onPrepare();
-
         void onTracksChanged();
-
         void onDecodeChanged();
-
         void onMediaOptionsChanged();
-
         void onError(String msg);
-
         boolean onRefresh();
-
         void onPlayerRebuild(Player newPlayer);
-
         void onDanmakuSourceChanged(@Nullable Uri uri);
-
         void onDanmakuConfigChanged(DanmakuOptions config);
-
         void onDanmakuEnabledChanged(boolean enabled);
-
         void onDanmakuSent(String text);
     }
 
-    public record AudioPassThroughChange(boolean enabled, ListenableFuture<Void> result) {
-    }
+    public record AudioPassThroughChange(boolean enabled, ListenableFuture<Void> result) {}
 
-    private record PendingPreload(PlaySpec spec, long startPositionMs, Object tag) {
-    }
+    private record PendingPreload(PlaySpec spec, long startPositionMs, Object tag) {}
 
     private void restoreTrackSelection() {
         pendingTrackRestore.clear();
@@ -1179,10 +1154,10 @@ public class PlayerManager implements ParseCallback {
     }
 
     private long getPreviousDuration(int mediaItemIndex) {
-        Timeline timeline = player.getCurrentTimeline();
+        Timeline timeline = player != null ? player.getCurrentTimeline() : Timeline.EMPTY;
         long duration = mediaItemIndex >= 0 && mediaItemIndex < timeline.getWindowCount()
                 ? timeline.getWindow(mediaItemIndex, new Timeline.Window()).getDurationMs() : C.TIME_UNSET;
-        long originalDuration = engine.getOriginalDurationMs();
+        long originalDuration = engine != null ? engine.getOriginalDurationMs() : C.TIME_UNSET;
         if (originalDuration != C.TIME_UNSET) duration = originalDuration;
         return duration;
     }
@@ -1197,7 +1172,7 @@ public class PlayerManager implements ParseCallback {
         reset();
         callback.onPreloadTransition(preload.tag(), oldPositionMs, duration);
         notifyDanmakuSourceChanged();
-        if (!player.getCurrentTracks().isEmpty()) {
+        if (player != null && !player.getCurrentTracks().isEmpty()) {
             initTrack = true;
             restoreTrackSelection();
             callback.onTracksChanged();
@@ -1205,16 +1180,17 @@ public class PlayerManager implements ParseCallback {
     }
 
     private record PlaybackSnapshot(long positionMs, boolean playWhenReady, PlaybackParameters playbackParameters, int repeatMode, float volume, long audioOffsetMs, SubtitleDelay subtitleOffsets) {
-
         private static PlaybackSnapshot capture(PlayerManager manager) {
             Player player = manager.player;
-            float volume = player.isCommandAvailable(Player.COMMAND_GET_VOLUME) ? player.getVolume() : Float.NaN;
-            int repeatMode = player.getRepeatMode();
-            return new PlaybackSnapshot(manager.getPosition(), player.getPlayWhenReady(), player.getPlaybackParameters(), repeatMode, volume, manager.getAudioOffsetMs(), manager.getSubtitleOffsets());
+            float volume = player != null && player.isCommandAvailable(Player.COMMAND_GET_VOLUME) ? player.getVolume() : Float.NaN;
+            int repeatMode = player != null ? player.getRepeatMode() : Player.REPEAT_MODE_OFF;
+            PlaybackParameters params = player != null ? player.getPlaybackParameters() : PlaybackParameters.DEFAULT;
+            return new PlaybackSnapshot(manager.getPosition(), player != null && player.getPlayWhenReady(), params, repeatMode, volume, manager.getAudioOffsetMs(), manager.getSubtitleOffsets());
         }
 
         private void restorePlayerState(PlayerManager manager) {
             Player player = manager.player;
+            if (player == null) return;
             if (player.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)) player.setPlaybackParameters(playbackParameters);
             if (player.isCommandAvailable(Player.COMMAND_SET_REPEAT_MODE)) player.setRepeatMode(repeatMode);
             if (!Float.isNaN(volume) && player.isCommandAvailable(Player.COMMAND_SET_VOLUME)) player.setVolume(volume);
@@ -1222,11 +1198,9 @@ public class PlayerManager implements ParseCallback {
             if (subtitleOffsets != null && manager.supportsSubtitleOffsets()) manager.setSubtitleOffsets(subtitleOffsets);
             if (player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)) player.setPlayWhenReady(playWhenReady);
         }
-
     }
 
     private final Player.Listener listener = new Player.Listener() {
-
         @Override
         public void onPositionDiscontinuity(@NonNull Player.PositionInfo oldPosition, @NonNull Player.PositionInfo newPosition, int reason) {
             PendingPreload preload = queuedPreload;
@@ -1254,7 +1228,7 @@ public class PlayerManager implements ParseCallback {
 
         @Override
         public void onTracksChanged(@NonNull Tracks tracks) {
-            if (tracks.isEmpty()) return;
+            if (tracks.isEmpty() || player == null) return;
             boolean initialize = !initTrack;
             if (initialize) {
                 initTrack = true;
