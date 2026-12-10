@@ -17,6 +17,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
+import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.text.CueGroup;
@@ -36,7 +37,8 @@ public final class MpvPlayerAdapter extends BasePlayer {
                     COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, COMMAND_SET_SPEED_AND_PITCH,
                     COMMAND_SET_REPEAT_MODE, COMMAND_GET_CURRENT_MEDIA_ITEM,
                     COMMAND_GET_TIMELINE, COMMAND_GET_METADATA, COMMAND_SET_MEDIA_ITEM,
-                    COMMAND_SET_VIDEO_SURFACE
+                    COMMAND_SET_VIDEO_SURFACE, COMMAND_GET_TRACKS,
+                    COMMAND_SET_TRACK_SELECTION_PARAMETERS
             ).build();
 
     private final List<Player.Listener> listeners = new ArrayList<>();
@@ -51,6 +53,7 @@ public final class MpvPlayerAdapter extends BasePlayer {
     private long durationMs = C.TIME_UNSET;
     private VideoSize videoSize = VideoSize.UNKNOWN;
     private PlaybackParameters playbackParameters = PlaybackParameters.DEFAULT;
+    private TrackSelectionParameters trackSelectionParameters = TrackSelectionParameters.DEFAULT;
     @Nullable private Surface surface;
     
     private final Runnable progressUpdater = new Runnable() {
@@ -192,7 +195,12 @@ public final class MpvPlayerAdapter extends BasePlayer {
 
     @NonNull @Override public Timeline getCurrentTimeline() { return timeline; }
     @NonNull @Override public VideoSize getVideoSize() { return videoSize; }
+    
+    // 【本次补全】轨道与字幕相关全家桶
     @NonNull @Override public Tracks getCurrentTracks() { return Tracks.EMPTY; }
+    @NonNull @Override public TrackSelectionParameters getTrackSelectionParameters() { return trackSelectionParameters; }
+    @Override public void setTrackSelectionParameters(@NonNull TrackSelectionParameters parameters) { this.trackSelectionParameters = parameters; }
+
     @NonNull @Override public PlaybackParameters getPlaybackParameters() { return playbackParameters; }
 
     @Override
@@ -260,8 +268,6 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @Override public void unmute() { setVolume(1f); }
 
     @NonNull @Override public Size getSurfaceSize() { return Size.UNKNOWN; }
-    
-    // 【本次补全】缓冲进度接口
     @Override public long getBufferedPosition() { return getCurrentPosition(); }
     @Override public long getTotalBufferedDuration() { return 0; }
     @Override public long getContentBufferedPosition() { return getCurrentPosition(); }
