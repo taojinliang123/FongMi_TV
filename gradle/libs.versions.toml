@@ -2,7 +2,7 @@
 agp = "9.5.1"
 python = "17.2.0"
 chaquopy = "17.2.0"
-minSdk = "24"
+minSdk = "26"
 targetSdk = "37"
 compileSdk = "37"
 buildTools = "37.0.0"
