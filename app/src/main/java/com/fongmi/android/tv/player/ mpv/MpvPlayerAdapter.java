@@ -105,11 +105,16 @@ public final class MpvPlayerAdapter extends BasePlayer {
     }
 
     // ==========================================
-    // 【修复】不再重写 BasePlayer 里的 final 方法
-    // 删除了 getMediaItemCount, getMediaItemAt, clearMediaItems
+    // 【修复】补回被误删的方法
     // ==========================================
+    @Override
+    public int getCurrentMediaItemIndex() {
+        return 0;
+    }
     
-    // 【修复】补上两参数的 setMediaItems
+    // 不再重写 BasePlayer 里的 final 方法
+    // 删除了 getMediaItemCount, getMediaItemAt, clearMediaItems
+    
     @Override
     public void setMediaItems(@NonNull List<MediaItem> mediaItems, boolean resetPosition) {
         setMediaItems(mediaItems, 0, C.TIME_UNSET);
