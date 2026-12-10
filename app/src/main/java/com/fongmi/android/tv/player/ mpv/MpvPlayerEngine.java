@@ -13,17 +13,17 @@ import androidx.media3.ui.PlayerView;
 
 import com.fongmi.android.tv.player.engine.PlayerEngine;
 import com.fongmi.android.tv.player.media.PlaySpec;
-import dev.jdtech.mpv.MPVLib;
 
 public class MpvPlayerEngine implements PlayerEngine {
 
     private SurfaceView surfaceView;
-    private MPVLib mpv;
-    private MpvPlayerAdapter adapter;
+    private final MpvPlayerAdapter adapter; // 【绝杀】在构造时就创建，绝不返回 null
     private final Player.Listener listener;
 
     public MpvPlayerEngine(Player.Listener listener) {
         this.listener = listener;
+        this.adapter = new MpvPlayerAdapter();
+        this.adapter.addListener(listener);
     }
 
     @Override
@@ -31,7 +31,7 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     @Override
     public Player getPlayer() {
-        return adapter;
+        return adapter; // 永远返回
     }
 
     @Override
@@ -39,39 +39,24 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     @Override
     public void release() {
-        if (adapter != null) {
-            adapter.release();
-            adapter = null;
-        }
-        if (mpv != null) {
-            mpv.destroy();
-            mpv = null;
-        }
+        if (adapter != null) adapter.release();
         surfaceView = null;
     }
 
     @Override
     public boolean setMediaItem(PlaySpec spec, long startPositionMs) {
-        if (mpv == null) return false;
-        mpv.command(new String[]{"loadfile", spec.getUrl(), "replace"});
-        if (startPositionMs > 0) {
-            mpv.command(new String[]{"seek", String.valueOf(startPositionMs / 1000.0), "absolute"});
-        }
+        adapter.playUrl(spec.getUrl(), startPositionMs); // 直接交给 Adapter 处理
         return true;
     }
 
     @Override
     public void start(PlaySpec spec, long startPositionMs) {
         setMediaItem(spec, startPositionMs);
-        if (adapter != null) {
-            adapter.setPrepared(true, 0);
-        }
     }
 
     @Override
     public void stop() {
-        if (mpv != null) mpv.command(new String[]{"stop"});
-        if (adapter != null) adapter.stop();
+        adapter.stop();
     }
 
     @Override
@@ -94,25 +79,15 @@ public class MpvPlayerEngine implements PlayerEngine {
                 surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
                     @Override
                     public void surfaceCreated(SurfaceHolder holder) {
-                        mpv = MPVLib.create(playerView.getContext());
-                        if (mpv != null) {
-                            adapter = new MpvPlayerAdapter(mpv);
-                            if (listener != null) adapter.addListener(listener);
-                            mpv.setPropertyString("wid", String.valueOf(holder.getSurface().hashCode()));
-                        }
+                        // 把 Surface 和 Context 交给 Adapter 去初始化 MPV
+                        adapter.initMpv(playerView.getContext(), holder); 
                     }
 
                     @Override
                     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
 
                     @Override
-                    public void surfaceDestroyed(SurfaceHolder holder) {
-                        if (mpv != null) {
-                            mpv.destroy();
-                            mpv = null;
-                        }
-                        adapter = null;
-                    }
+                    public void surfaceDestroyed(SurfaceHolder holder) {}
                 });
                 parent.addView(surfaceView);
             }
