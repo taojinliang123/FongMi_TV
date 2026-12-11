@@ -1,154 +1,46 @@
 package com.fongmi.android.tv.player.engine;
 
-import androidx.annotation.Nullable;
-import androidx.media3.common.C;
-import androidx.media3.common.MediaItem;
-import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
-import androidx.media3.common.TrackSelectionOverride;
-import androidx.media3.ui.PlayerView;
 
-import com.fongmi.android.tv.bean.Sub;
-import com.fongmi.android.tv.player.DecodeMode;
-import com.fongmi.android.tv.player.effect.PlayerEffect;
+import com.fongmi.android.tv.player.exo.ExoPlayerEngine;
+import com.fongmi.android.tv.player.ijk.IjkPlayerEngine;
+import com.fongmi.android.tv.player.mpv.MpvPlayerEngine; // 确保引入了 MPV
 import com.fongmi.android.tv.player.media.PlaySpec;
-import com.fongmi.android.tv.player.subtitle.SubtitleDelay;
-import com.fongmi.android.tv.player.subtitle.SubtitleSelectionSnapshot;
-import com.google.gson.JsonObject;
+import com.fongmi.android.tv.setting.PlayerSetting;
 
-import java.util.List;
+public final class PlayerEngineFactory {
 
-public interface PlayerEngine {
-
-    Type getType();
-
-    default boolean needsRebuild() {
-        return false;
+    public static PlayerEngine create(Player.Listener listener) {
+        return create(currentType(), listener);
     }
 
-    default boolean canReuseForPreload() {
-        return false;
+    public static PlayerEngine create(PlaySpec spec, Player.Listener listener) {
+        return create(currentType(), listener);
     }
 
-    Player getPlayer();
-
-    @Nullable
-    default JsonObject getPlaybackLog() {
-        return null;
+    public static PlayerEngine create(PlayerEngine.Type type, Player.Listener listener) {
+        return switch (type) {
+            case IJK -> new IjkPlayerEngine(listener);
+            case EXO -> new ExoPlayerEngine(listener);
+            case MPV -> new MpvPlayerEngine(listener); // 【核心】在这里创建 MPV 引擎
+        };
     }
 
-    int getAudioChannelCount();
-
-    default void setAudioOutputListener(@Nullable Runnable listener) {
+    private static PlayerEngine.Type currentType() {
+        int engine = PlayerSetting.getEngine();
+        if (engine == PlayerSetting.ENGINE_IJK) {
+            return PlayerEngine.Type.IJK;
+        } else if (engine == PlayerSetting.ENGINE_MPV) {
+            return PlayerEngine.Type.MPV; // 【核心】真正识别 MPV
+        }
+        return PlayerEngine.Type.EXO;
     }
 
-    void release();
-
-    default List<DecodeMode> getSupportedDecoderModes(@C.TrackType int trackType) {
-        return List.of();
+    public static boolean matches(PlayerEngine engine, PlaySpec spec) {
+        return engine != null && engine.getType() == currentType() && !engine.needsRebuild();
     }
 
-    @Nullable
-    default DecodeMode getDecoderMode(@C.TrackType int trackType) {
-        return null;
-    }
-
-    default void setDecoderMode(@C.TrackType int trackType, DecodeMode mode) {
-    }
-
-    default void prepareForNewMedia() {
-    }
-
-    default PlayerEffect getEffect() {
-        return PlayerEffect.NONE;
-    }
-
-    boolean setMediaItem(PlaySpec spec, long startPositionMs);
-
-    default void start(PlaySpec spec, long startPositionMs) {
-        if (!setMediaItem(spec, startPositionMs)) return;
-        getPlayer().prepare();
-        getPlayer().play();
-    }
-
-    default void setEnding(long endingMs) {
-    }
-
-    default boolean isEndingManaged() {
-        return false;
-    }
-
-    default long getOriginalDurationMs() {
-        return C.TIME_UNSET;
-    }
-
-    default boolean preload(PlaySpec spec, long startPositionMs) {
-        return preload(spec, startPositionMs, () -> {});
-    }
-
-    default boolean preload(PlaySpec spec, long startPositionMs, Runnable onError) {
-        return false;
-    }
-
-    @Nullable
-    default PlaySpec consumePreload(MediaItem mediaItem) {
-        return null;
-    }
-
-    default boolean seekToNext() {
-        return false;
-    }
-
-    default void clearPreload() {
-    }
-
-    default void onTrackRestoreRequested() {
-    }
-
-    default void bindPlayerView(PlayerView playerView) {
-    }
-
-    void stop();
-
-    default void applySubtitleStyle() {
-    }
-
-    default SubtitleSelectionSnapshot getSubtitleSelectionState() {
-        return SubtitleSelectionSnapshot.EMPTY;
-    }
-
-    default SubtitleDelay getSubtitleOffsets() {
-        return SubtitleDelay.EMPTY;
-    }
-
-    default void setSubtitleOffsets(SubtitleDelay offsets) {
-    }
-
-    default boolean supportsSubtitleOffsets() {
-        return false;
-    }
-
-    void setSecondarySubtitleSelection(@Nullable TrackSelectionOverride selection);
-
-    void restoreSecondarySubtitleSelection(@Nullable TrackSelectionOverride selection);
-
-    default boolean addSubtitle(Sub sub) {
-        return false;
-    }
-
-    String getErrorMessage(PlaybackException e);
-
-    ErrorAction handleError(PlaybackException e);
-
-    enum ErrorAction {
-        RECOVERED,
-        REFRESH,
-        FATAL
-    }
-
-    enum Type {
-        EXO,
-        IJK,
-        MPV
+    public static boolean canPreload(PlayerEngine engine, PlaySpec spec) {
+        return engine != null && engine.getType() == PlayerEngine.Type.EXO && engine.canReuseForPreload();
     }
 }
