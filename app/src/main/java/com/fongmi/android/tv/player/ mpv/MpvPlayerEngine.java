@@ -17,7 +17,7 @@ import com.fongmi.android.tv.player.media.PlaySpec;
 public class MpvPlayerEngine implements PlayerEngine {
 
     private SurfaceView surfaceView;
-    private final MpvPlayerAdapter adapter; // 【绝杀】在构造时就创建，绝不返回 null
+    private final MpvPlayerAdapter adapter;
     private final Player.Listener listener;
 
     public MpvPlayerEngine(Player.Listener listener) {
@@ -30,9 +30,7 @@ public class MpvPlayerEngine implements PlayerEngine {
     public Type getType() { return Type.MPV; }
 
     @Override
-    public Player getPlayer() {
-        return adapter; // 永远返回
-    }
+    public Player getPlayer() { return adapter; }
 
     @Override
     public int getAudioChannelCount() { return 2; }
@@ -45,7 +43,7 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     @Override
     public boolean setMediaItem(PlaySpec spec, long startPositionMs) {
-        adapter.playUrl(spec.getUrl(), startPositionMs); // 直接交给 Adapter 处理
+        adapter.playUrl(spec.getUrl(), startPositionMs);
         return true;
     }
 
@@ -79,7 +77,7 @@ public class MpvPlayerEngine implements PlayerEngine {
                 surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
                     @Override
                     public void surfaceCreated(SurfaceHolder holder) {
-                        // 把 Surface 和 Context 交给 Adapter 去初始化 MPV
+                        // Surface 准备就绪，初始化 MPV
                         adapter.initMpv(playerView.getContext(), holder); 
                     }
 
