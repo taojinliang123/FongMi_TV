@@ -48,6 +48,7 @@ public final class MpvPlayerAdapter extends BasePlayer {
     private MPVLib mpv; 
     @Nullable private String urlToPlay;
     private long startPositionToPlay = 0;
+    @Nullable private Surface surface;
     
     @Nullable private MediaItem mediaItem;
     private Timeline timeline = Timeline.EMPTY;
@@ -58,12 +59,12 @@ public final class MpvPlayerAdapter extends BasePlayer {
     private VideoSize videoSize = VideoSize.UNKNOWN;
     private PlaybackParameters playbackParameters = PlaybackParameters.DEFAULT;
     private TrackSelectionParameters trackSelectionParameters = TrackSelectionParameters.DEFAULT;
-    @Nullable private Surface surface;
     
     private final Runnable progressUpdater = new Runnable() {
         @Override
         public void run() {
-            if (prepared) {
+            if (prepared && mpv != null) {
+                // 每次更新进度，都假装触发一次 UI 事件，让进度条动起来
                 for (Player.Listener listener : listeners) {
                     listener.onEvents(MpvPlayerAdapter.this, new Player.Events(new androidx.media3.common.FlagSet.Builder().add(Player.EVENT_POSITION_DISCONTINUITY).build()));
                 }
@@ -77,22 +78,25 @@ public final class MpvPlayerAdapter extends BasePlayer {
     public void initMpv(android.content.Context context, SurfaceHolder holder) {
         if (mpv != null) return;
         try {
-            // 不再手动 System.loadLibrary，依赖包会自动处理
             mpv = MPVLib.create(context);
             if (mpv != null) {
+                // 配置 MPV 渲染和音频
                 mpv.setOptionString("vo", "gpu");
                 mpv.setOptionString("hwdec", "auto");
+                mpv.setOptionString("ao", "audiotrack"); 
+                
+                // 启动 MPV
                 mpv.init();
+                
+                // 【核心修复】绑定 Surface，不能用 hashCode
                 if (holder != null && holder.getSurface() != null) {
-                    mpv.setPropertyString("wid", String.valueOf(holder.getSurface().hashCode()));
+                    surface = holder.getSurface();
+                    mpv.attachSurface(surface); 
                 }
                 
+                // 如果之前有还没播的链接，现在播
                 if (urlToPlay != null) {
-                    mpv.command(new String[]{"loadfile", urlToPlay, "replace"});
-                    if (startPositionToPlay > 0) {
-                        mpv.command(new String[]{"seek", String.valueOf(startPositionToPlay / 1000.0), "absolute"});
-                    }
-                    setPrepared(true, 0);
+                    playUrl(urlToPlay, startPositionToPlay);
                 }
             }
         } catch (Throwable e) {
@@ -108,7 +112,10 @@ public final class MpvPlayerAdapter extends BasePlayer {
             if (startPositionMs > 0) {
                 mpv.command(new String[]{"seek", String.valueOf(startPositionMs / 1000.0), "absolute"});
             }
+            
+            // 【核心修复】强制向 UI 报告：我准备好了，正在播放，快把菜单和进度条亮出来！
             setPrepared(true, 0);
+            setPlayWhenReady(true);
         }
     }
 
@@ -117,7 +124,12 @@ public final class MpvPlayerAdapter extends BasePlayer {
         this.durationMs = durationMs;
         updateTimeline();
         setState(prepared ? STATE_READY : STATE_IDLE);
+        
         if (prepared) {
+            // 强制刷新 UI 播放状态
+            for (Player.Listener listener : listeners) {
+                listener.onIsPlayingChanged(true);
+            }
             handler.post(progressUpdater);
         }
     }
@@ -176,8 +188,13 @@ public final class MpvPlayerAdapter extends BasePlayer {
 
     @Override public void setPlayWhenReady(boolean playWhenReady) {
         this.playWhenReady = playWhenReady;
-        if (mpv != null) { mpv.setPropertyString("pause", playWhenReady ? "no" : "yes"); }
-        for (Player.Listener listener : listeners) listener.onPlayWhenReadyChanged(playWhenReady, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST);
+        if (mpv != null) { 
+            mpv.setPropertyString("pause", playWhenReady ? "no" : "yes"); 
+        }
+        for (Player.Listener listener : listeners) {
+            listener.onPlayWhenReadyChanged(playWhenReady, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST);
+            listener.onIsPlayingChanged(playWhenReady);
+        }
     }
 
     @Override public boolean getPlayWhenReady() { return playWhenReady; }
@@ -192,6 +209,9 @@ public final class MpvPlayerAdapter extends BasePlayer {
         handler.removeCallbacksAndMessages(null);
         listeners.clear();
         if (mpv != null) {
+            if (surface != null) {
+                mpv.detachSurface();
+            }
             mpv.destroy();
             mpv = null;
         }
@@ -209,11 +229,12 @@ public final class MpvPlayerAdapter extends BasePlayer {
         if (mpv != null) { mpv.setPropertyString("speed", String.valueOf(playbackParameters.speed)); }
     }
 
-    @Override public void clearVideoSurface() { surface = null; }
-    @Override public void clearVideoSurface(@Nullable Surface surface) { if (this.surface == surface) this.surface = null; }
-    @Override public void setVideoSurface(@Nullable Surface surface) {
+    // 视频输出接口全家桶
+    @Override public void clearVideoSurface() { if (mpv != null && surface != null) { mpv.detachSurface(); surface = null; } }
+    @Override public void clearVideoSurface(@Nullable Surface surface) { if (this.surface == surface) clearVideoSurface(); }
+    @Override public void setVideoSurface(@Nullable Surface surface) { 
         this.surface = surface;
-        if (mpv != null && surface != null) { mpv.setPropertyString("wid", String.valueOf(surface.hashCode())); }
+        if (mpv != null && surface != null) { mpv.attachSurface(surface); } 
     }
     @Override public void setVideoSurfaceHolder(@Nullable SurfaceHolder surfaceHolder) { setVideoSurface(surfaceHolder == null ? null : surfaceHolder.getSurface()); }
     @Override public void clearVideoSurfaceHolder(@Nullable SurfaceHolder surfaceHolder) { if (surfaceHolder != null && surfaceHolder.getSurface() == surface) clearVideoSurface(); }
@@ -222,6 +243,7 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @Override public void setVideoTextureView(@Nullable TextureView textureView) {}
     @Override public void clearVideoTextureView(@Nullable TextureView textureView) {}
 
+    // 其他必须实现的空方法
     @Override public void setRepeatMode(int repeatMode) {}
     @Override public int getRepeatMode() { return REPEAT_MODE_OFF; }
     @Override public void setShuffleModeEnabled(boolean shuffleModeEnabled) {}
@@ -235,7 +257,7 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @Nullable @Override public PlaybackException getPlayerError() { return null; }
     @Override public void setAudioAttributes(@NonNull AudioAttributes audioAttributes, boolean handleAudioFocus) {}
     @NonNull @Override public AudioAttributes getAudioAttributes() { return AudioAttributes.DEFAULT; }
-    @Override public void setVolume(float audioVolume) {}
+    @Override public void setVolume(float audioVolume) { if (mpv != null) mpv.setPropertyDouble("volume", audioVolume * 100); }
     @Override public float getVolume() { return 1f; }
     @NonNull @Override public MediaMetadata getMediaMetadata() { return MediaMetadata.EMPTY; }
     @NonNull @Override public MediaMetadata getPlaylistMetadata() { return MediaMetadata.EMPTY; }
@@ -254,7 +276,6 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @Override public boolean isDeviceMuted() { return false; }
     @Override public void setDeviceMuted(boolean muted) {}
     @Override public void setDeviceMuted(boolean muted, int flags) {}
-
     @Override public void mute() { setVolume(0f); }
     @Override public void unmute() { setVolume(1f); }
 
