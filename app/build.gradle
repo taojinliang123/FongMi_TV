@@ -21,12 +21,16 @@ android {
         targetSdk libs.versions.targetSdk.get().toInteger()
         versionCode 590
         versionName "5.9.0"
+        ndk { abiFilters "arm64-v8a" }
         manifestPlaceholders.runtimeCatalog = providers.gradleProperty('tvRuntimeCatalog').getOrElse('https://github.com/FongMi/Release/releases/download/module/catalog.json')
         javaCompileOptions {
             annotationProcessorOptions {
                 arguments = ["room.schemaLocation": "$projectDir/schemas".toString(), "eventBusIndex": "com.fongmi.android.tv.event.EventIndex"]
             }
         }
+    }
+    packagingOptions {
+        jniLibs { useLegacyPackaging = true }
     }
 
     flavorDimensions = ["device", "abi"]
@@ -122,8 +126,6 @@ tasks.configureEach { task ->
 dependencies {
     implementation fileTree(dir: "libs", include: ["*.aar"])
     
-    // 引入开源的 libmpv 封装库（自带底层 .so）
-    implementation 'dev.jdtech.mpv:libmpv:1.0.0'
 
     implementation project(':catvod')
     implementation project(':pyramid')
