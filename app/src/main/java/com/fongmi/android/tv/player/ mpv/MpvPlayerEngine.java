@@ -2,8 +2,7 @@ package com.fongmi.android.tv.player.mpv;
 
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
-import android.view.ViewGroup;
-import android.widget.FrameLayout;
+import android.view.View;
 
 import androidx.annotation.Nullable;
 import androidx.media3.common.PlaybackException;
@@ -16,7 +15,6 @@ import com.fongmi.android.tv.player.media.PlaySpec;
 
 public class MpvPlayerEngine implements PlayerEngine {
 
-    private SurfaceView surfaceView;
     private final MpvPlayerAdapter adapter;
     private final Player.Listener listener;
 
@@ -38,12 +36,10 @@ public class MpvPlayerEngine implements PlayerEngine {
     @Override
     public void release() {
         if (adapter != null) adapter.release();
-        surfaceView = null;
     }
 
     @Override
     public boolean setMediaItem(PlaySpec spec, long startPositionMs) {
-        // 【核心修复】把请求头也传进去！
         adapter.playUrl(spec.getUrl(), startPositionMs, spec.getHeaders());
         return true;
     }
@@ -67,29 +63,27 @@ public class MpvPlayerEngine implements PlayerEngine {
     @Override
     public void bindPlayerView(PlayerView playerView) {
         if (playerView == null) return;
-        ViewGroup parent = (ViewGroup) playerView.getParent();
-        if (parent != null) {
-            playerView.setVisibility(android.view.View.GONE);
-            if (surfaceView == null) {
-                surfaceView = new SurfaceView(playerView.getContext());
-                surfaceView.setLayoutParams(new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        
+        // 【核心修复 1】把咱们的适配器交给 PlayerView，这样进度条和 UI 就会重新出来！
+        playerView.setPlayer(adapter);
 
-                surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
-                    @Override
-                    public void surfaceCreated(SurfaceHolder holder) {
-                        adapter.initMpv(playerView.getContext(), holder); 
-                    }
+        // 【核心修复 2】不要隐藏 PlayerView！使用它自带的视频渲染层。
+        View surfaceView = playerView.getVideoSurfaceView();
+        if (surfaceView instanceof SurfaceView) {
+            SurfaceView sv = (SurfaceView) surfaceView;
+            // 等待 Surface 准备好后，把 Surface 交给 MPV 渲染画面
+            sv.getHolder().addCallback(new SurfaceHolder.Callback() {
+                @Override
+                public void surfaceCreated(SurfaceHolder holder) {
+                    adapter.initMpv(playerView.getContext(), holder); 
+                }
 
-                    @Override
-                    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
+                @Override
+                public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
 
-                    @Override
-                    public void surfaceDestroyed(SurfaceHolder holder) {}
-                });
-                parent.addView(surfaceView);
-            }
-            surfaceView.setVisibility(android.view.View.VISIBLE);
+                @Override
+                public void surfaceDestroyed(SurfaceHolder holder) {}
+            });
         }
     }
 
