@@ -63,13 +63,16 @@ android {
         }
     }
 
-    sourceSets {
-        main {
-            jniLibs.srcDirs = ['src/main/jniLibs', layout.buildDirectory.dir('generated/ijkPayload/libs').get().asFile]
-        }
-        arm64 { assets.srcDirs = ['src/arm64/assets'] }
-        arm32 { assets.srcDirs = ['src/arm32/assets'] }
+sourceSets {
+    main {
+        jniLibs.srcDirs = [layout.buildDirectory.dir('generated/ijkPayload/libs').get().asFile]
     }
+    arm64 {
+        assets.srcDirs = ['src/arm64/assets']
+        jniLibs.srcDirs = ['src/arm64/jniLibs']   // ← MPV 的 so 走这里
+    }
+    arm32 { assets.srcDirs = ['src/arm32/assets'] }
+}
 
     buildFeatures {
         buildConfig = true
