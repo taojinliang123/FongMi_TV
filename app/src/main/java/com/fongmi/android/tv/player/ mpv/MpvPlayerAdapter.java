@@ -32,15 +32,6 @@ import dev.jdtech.mpv.MPVLib;
 
 public final class MpvPlayerAdapter extends BasePlayer {
 
-    // 【核心修复】强行加载底层动态链接库
-    static {
-        try {
-            System.loadLibrary("mpv");
-        } catch (UnsatisfiedLinkError e) {
-            e.printStackTrace();
-        }
-    }
-
     private static final Player.Commands AVAILABLE_COMMANDS = new Player.Commands.Builder()
             .addAll(
                     COMMAND_PLAY_PAUSE, COMMAND_PREPARE, COMMAND_STOP,
@@ -86,12 +77,15 @@ public final class MpvPlayerAdapter extends BasePlayer {
     public void initMpv(android.content.Context context, SurfaceHolder holder) {
         if (mpv != null) return;
         try {
+            // 不再手动 System.loadLibrary，依赖包会自动处理
             mpv = MPVLib.create(context);
             if (mpv != null) {
                 mpv.setOptionString("vo", "gpu");
                 mpv.setOptionString("hwdec", "auto");
                 mpv.init();
-                mpv.setPropertyString("wid", String.valueOf(holder.getSurface().hashCode()));
+                if (holder != null && holder.getSurface() != null) {
+                    mpv.setPropertyString("wid", String.valueOf(holder.getSurface().hashCode()));
+                }
                 
                 if (urlToPlay != null) {
                     mpv.command(new String[]{"loadfile", urlToPlay, "replace"});
@@ -101,7 +95,7 @@ public final class MpvPlayerAdapter extends BasePlayer {
                     setPrepared(true, 0);
                 }
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             e.printStackTrace();
         }
     }
