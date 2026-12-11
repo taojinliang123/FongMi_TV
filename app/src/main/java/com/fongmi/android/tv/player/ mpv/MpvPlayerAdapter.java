@@ -94,10 +94,9 @@ public final class MpvPlayerAdapter extends BasePlayer implements MPVLib.EventOb
             mpvCreated = true;
             MPVLib.setOptionString("vo", "gpu");
             MPVLib.setOptionString("hwdec", "auto");
-            MPVLib.setOptionString("ao", "audiotrack");
-            MPVLib.setOptionString("user-agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
+            MPVLib.setOptionString("user-agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
             MPVLib.setOptionString("tls-verify", "no");
-            MPVLib.setOptionString("network-timeout", "20");
+            MPVLib.setOptionString("network-timeout", "30");
             MPVLib.addObserver(this);
             MPVLib.init();
             if (holder != null && holder.getSurface() != null && holder.getSurface().isValid()) {
@@ -126,6 +125,7 @@ public final class MpvPlayerAdapter extends BasePlayer implements MPVLib.EventOb
                     if (sb.length() > 0) sb.append(",");
                     sb.append(entry.getKey()).append(": ").append(entry.getValue());
                 }
+android.util.Log.d("MPV", "headers=" + sb.toString());
                 MPVLib.setPropertyString("http-header-fields", sb.toString());
             }
             MPVLib.command(new String[]{"loadfile", url, "replace"});
