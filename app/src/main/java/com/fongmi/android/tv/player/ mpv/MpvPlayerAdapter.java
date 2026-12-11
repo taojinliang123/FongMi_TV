@@ -45,7 +45,7 @@ public final class MpvPlayerAdapter extends BasePlayer {
             ).build();
 
     private final List<Player.Listener> listeners = new ArrayList<>();
-    private final android.os.Handler handler = new android.os.Handler(Looper.getMainLooper());
+    private final android.Handler handler = new android.os.Handler(Looper.getMainLooper());
 
     private MPVLib mpv;
     @Nullable private String urlToPlay;
@@ -296,10 +296,19 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @NonNull @Override public MediaMetadata getMediaMetadata() { return MediaMetadata.EMPTY; }
     @NonNull @Override public MediaMetadata getPlaylistMetadata() { return MediaMetadata.EMPTY; }
     @Override public void setPlaylistMetadata(@NonNull MediaMetadata mediaMetadata) {}
+    @NonNull @Override public Size getSurfaceSize() { return Size.UNKNOWN; }
+    @Override public long getBufferedPosition() { return getCurrentPosition(); }
+    @Override public long getTotalBufferedDuration() { return 0; }
+    @Override public long getContentBufferedPosition() { return getCurrentPosition(); }
+
+    @Override public int getCurrentAdGroupIndex() { return -1; }
+    @Override public int getCurrentAdIndexInAdGroup() { return -1; }
+    @Override public boolean isPlayingAd() { return false; }
     @NonNull @Override public CueGroup getCurrentCues() { return CueGroup.EMPTY_TIME_ZERO; }
     @NonNull @Override public DeviceInfo getDeviceInfo() { return DeviceInfo.UNKNOWN; }
     @Override public int getAudioSessionId() { return 0; }
 
+    // 音量 / 静音：单参 + 双参两个版本都要实现，注意不要重复写单参
     @Override public int getDeviceVolume() { return 0; }
     @Override public void setDeviceVolume(int volume) {}
     @Override public void setDeviceVolume(int volume, int flags) {}
@@ -309,16 +318,7 @@ public final class MpvPlayerAdapter extends BasePlayer {
     @Override public void decreaseDeviceVolume(int flags) {}
     @Override public boolean isDeviceMuted() { return false; }
     @Override public void setDeviceMuted(boolean muted) {}
-    @Override public void setDeviceMuted(boolean muted) {}
+    @Override public void setDeviceMuted(boolean muted, int flags) {}
     @Override public void mute() { setVolume(0f); }
     @Override public void unmute() { setVolume(1f); }
-
-    @NonNull @Override public Size getSurfaceSize() { return Size.UNKNOWN; }
-    @Override public long getBufferedPosition() { return getCurrentPosition(); }
-    @Override public long getTotalBufferedDuration() { return 0; }
-    @Override public long getContentBufferedPosition() { return getCurrentPosition(); }
-
-    @Override public int getCurrentAdGroupIndex() { return -1; }
-    @Override public int getCurrentAdIndexInAdGroup() { return -1; }
-    @Override public boolean isPlayingAd() { return false; }
 }
