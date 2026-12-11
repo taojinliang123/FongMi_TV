@@ -1,6 +1,7 @@
 package com.fongmi.android.tv.player.mpv;
 
 import android.net.Uri;
+import android.os.Handler;
 import android.os.Looper;
 import android.view.Surface;
 import android.view.SurfaceHolder;
@@ -45,7 +46,7 @@ public final class MpvPlayerAdapter extends BasePlayer {
             ).build();
 
     private final List<Player.Listener> listeners = new ArrayList<>();
-    private final android.Handler handler = new android.os.Handler(Looper.getMainLooper());
+    private final Handler handler = new Handler(Looper.getMainLooper());
 
     private MPVLib mpv;
     @Nullable private String urlToPlay;
