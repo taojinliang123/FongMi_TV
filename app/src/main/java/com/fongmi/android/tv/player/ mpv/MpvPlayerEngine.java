@@ -43,7 +43,8 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     @Override
     public boolean setMediaItem(PlaySpec spec, long startPositionMs) {
-        adapter.playUrl(spec.getUrl(), startPositionMs);
+        // 【核心修复】把请求头也传进去！
+        adapter.playUrl(spec.getUrl(), startPositionMs, spec.getHeaders());
         return true;
     }
 
@@ -77,7 +78,6 @@ public class MpvPlayerEngine implements PlayerEngine {
                 surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
                     @Override
                     public void surfaceCreated(SurfaceHolder holder) {
-                        // Surface 准备就绪，初始化 MPV
                         adapter.initMpv(playerView.getContext(), holder); 
                     }
 
