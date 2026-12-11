@@ -56,3 +56,10 @@
 -keep class com.google.zxing.qrcode.QRCodeReader { *; }
 -keep class com.google.zxing.qrcode.QRCodeWriter { *; }
 -keep class com.google.zxing.qrcode.decoder.ErrorCorrectionLevel { *; }
+
+# ==========================================
+# 【新增】MPV 播放器 JNI 接口保护，防止混淆导致 native 方法找不到
+# ==========================================
+-keep class dev.jdtech.mpv.** { *; }
+-keepclassmembers class dev.jdtech.mpv.** { *; }
+-dontwarn dev.jdtech.mpv.**
