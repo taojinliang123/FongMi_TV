@@ -66,7 +66,18 @@ public final class MpvPlayerAdapter extends BasePlayer {
         @Override
         public void run() {
             if (prepared && mpv != null) {
-                // 持续刷 UI 状态，防止进度条卡死
+                // 【核心修复】实时从 MPV 获取时长。如果刚开始是 0，一旦拿到就刷新 UI，让进度条弹出来！
+                try {
+                    long dur = (long) (mpv.getPropertyDouble("duration") * 1000);
+                    if (dur > 0 && dur != durationMs) {
+                        durationMs = dur;
+                        updateTimeline(); // 刷新时间轴
+                        setState(STATE_READY);
+                        for (Player.Listener listener : listeners) listener.onIsPlayingChanged(true);
+                    }
+                } catch (Exception ignored) {}
+
+                // 不停向 UI 广播进度事件，让进度条动起来
                 for (Player.Listener listener : listeners) {
                     listener.onEvents(MpvPlayerAdapter.this, new Player.Events(new androidx.media3.common.FlagSet.Builder().add(Player.EVENT_POSITION_DISCONTINUITY).build()));
                 }
@@ -84,6 +95,7 @@ public final class MpvPlayerAdapter extends BasePlayer {
             if (mpv != null) {
                 mpv.setOptionString("vo", "gpu");
                 mpv.setOptionString("hwdec", "auto");
+                // 【核心修复】开启音频输出，否则没声音
                 mpv.setOptionString("ao", "audiotrack"); 
                 mpv.init();
                 
@@ -107,10 +119,11 @@ public final class MpvPlayerAdapter extends BasePlayer {
         this.headersToPlay = headers;
         
         if (mpv != null) {
-            // 【核心修复1】注入 HTTP Headers，解决追剧/秒播源黑屏没声音的问题
+            // 【核心修复】标准化处理请求头，解决追剧/秒播源被 403 拦截黑屏的问题
             if (headers != null && !headers.isEmpty()) {
                 StringBuilder sb = new StringBuilder();
                 for (Map.Entry<String, String> entry : headers.entrySet()) {
+                    if (entry.getValue() == null || entry.getValue().isEmpty()) continue;
                     if (sb.length() > 0) sb.append(",");
                     sb.append(entry.getKey()).append(": ").append(entry.getValue());
                 }
