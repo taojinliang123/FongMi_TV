@@ -118,6 +118,7 @@ public final class MpvPlayerAdapter extends BasePlayer implements MPVLib.EventOb
         }
         updateTimeline();
         if (mpvCreated) {
+android.util.Log.d("MPV", ">>> playUrl called, url=" + url + ", mpvCreated=" + mpvCreated);
             if (headers != null && !headers.isEmpty()) {
                 StringBuilder sb = new StringBuilder();
                 for (Map.Entry<String, String> entry : headers.entrySet()) {
@@ -128,7 +129,8 @@ public final class MpvPlayerAdapter extends BasePlayer implements MPVLib.EventOb
 android.util.Log.d("MPV", "headers=" + sb.toString());
                 MPVLib.setPropertyString("http-header-fields", sb.toString());
             }
-            MPVLib.command(new String[]{"loadfile", url, "replace"});
+            android.util.Log.d("MPV", ">>> loadfile now: " + url);
+MPVLib.command(new String[]{"loadfile", url, "replace"});
             if (startPositionMs > 0) {
                 MPVLib.command(new String[]{"seek", String.valueOf(startPositionMs / 1000.0), "absolute"});
             }
