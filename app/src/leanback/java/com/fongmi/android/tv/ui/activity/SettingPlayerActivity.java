@@ -64,15 +64,8 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
 
     private void setVisible() {
         boolean exo = PlayerSetting.isExo();
-        boolean mpv = PlayerSetting.isMpv(); // 【新增】获取是否是MPV状态
-        
         if (PlayerSetting.isBackgroundPiP()) PlayerSetting.putBackground(1);
-        
         mBinding.buffer.setVisibility(exo ? View.VISIBLE : View.GONE);
-        
-        // 【核心修复】如果是 MPV，隐藏“解码”那一行（因为 MPV 走底层配置）
-        mBinding.decode.setVisibility(mpv ? View.GONE : View.VISIBLE); 
-        
         mBinding.mpvConf.setVisibility(View.GONE);
         int nextFocusDownId = exo ? R.id.buffer : R.id.ua;
         mBinding.adblock.setNextFocusDownId(nextFocusDownId);
@@ -92,27 +85,17 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.engineText.setText(engine[PlayerSetting.getEngine()]);
     }
 
-    // 解码行跟随当前引擎：EXO 时读写 EXO 的视频解码模式，IJK 时读写 IJK 的
     private int decodeEngine() {
         return PlayerSetting.isIjk() ? PlayerSetting.ENGINE_IJK : PlayerSetting.ENGINE_EXO;
     }
 
     private void setDecode(View view) {
-        if (PlayerSetting.isMpv()) return; // MPV 时禁止点击
         PlayerSetting.putDecoderMode(decodeEngine(), C.TRACK_TYPE_VIDEO, DECODE_MODES[(decodeIndex() + 1) % DECODE_MODES.length]);
         updateDecode();
     }
 
     private void updateDecode() {
         decode = new String[]{ResUtil.getString(R.string.decoder_mode_auto), ResUtil.getString(R.string.decoder_mode_hardware), ResUtil.getString(R.string.decoder_mode_software)};
-        
-        // 【修改】如果是 MPV，随便给个提示文字，反正被隐藏了看不到
-        if (PlayerSetting.isMpv()) {
-            mBinding.decodeLabel.setText("MPV解码");
-            mBinding.decodeText.setText("硬件");
-            return;
-        }
-        
         mBinding.decodeLabel.setText(PlayerSetting.isIjk() ? R.string.player_ijk_decode : R.string.player_exo_decode);
         mBinding.decodeText.setText(decode[decodeIndex()]);
     }
