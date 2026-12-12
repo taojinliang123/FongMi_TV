@@ -93,6 +93,7 @@ public class PlayerManager implements ParseCallback {
     private boolean initTrack;
     private final Runnable stallRunnable = this::onStallCheck;
     private boolean parsingFallbackAttempted;
+    private boolean ijkFallbackActive;
     private boolean stallReady;
     private boolean stallRecoveryAttempted;
     private long stallPosition;
@@ -390,6 +391,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void setEngine(int targetEngine) {
+        ijkFallbackActive = false;
         PlayerSetting.putEngine(targetEngine);
         if (isEmpty() || PlayerEngineFactory.matches(engine, spec)) return;
         restartCurrent();
@@ -780,6 +782,7 @@ public class PlayerManager implements ParseCallback {
         if (engine.getType() != PlayerEngine.Type.EXO || spec.getDrm() != null || timeshift.isActive()) return false;
         if (!isParsingError(e)) return false;
         parsingFallbackAttempted = true;
+        ijkFallbackActive = true;
         PlaybackSnapshot snapshot = PlaybackSnapshot.capture(this);
         boolean live = player.isCurrentMediaItemLive() && player.isCurrentMediaItemDynamic();
         replaceEngine(PlayerEngineFactory.create(PlayerEngine.Type.IJK, listener));
@@ -835,6 +838,8 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void ensureEngine(PlaySpec spec) {
+        // 解析兜底切到 IJK 后，重启当前条目不能按设置把引擎换回 EXO，否则兜底被立即撤销
+        if (ijkFallbackActive && engine != null && engine.getType() == PlayerEngine.Type.IJK) return;
         if (PlayerEngineFactory.matches(engine, spec)) return;
         replaceEngine(PlayerEngineFactory.create(spec, listener));
     }
@@ -922,7 +927,7 @@ public class PlayerManager implements ParseCallback {
 
     private void startMediaItem(long timeout, long startPositionMs, boolean newMedia, boolean prepare) {
         endSpeedPress();
-        if (newMedia) parsingFallbackAttempted = false;
+        if (newMedia) parsingFallbackAttempted = ijkFallbackActive = false;
         if (newMedia && refreshAttempted) spec.refresh();
         MediaItem current = player.getCurrentMediaItem();
         boolean newContent = newMedia && (current == null || !TextUtils.equals(current.mediaId, spec.getKey()));
