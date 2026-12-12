@@ -4,7 +4,6 @@ import androidx.media3.common.Player;
 
 import com.fongmi.android.tv.player.exo.ExoPlayerEngine;
 import com.fongmi.android.tv.player.ijk.IjkPlayerEngine;
-import com.fongmi.android.tv.player.mpv.MpvPlayerEngine; // 引入MPV引擎
 import com.fongmi.android.tv.player.media.PlaySpec;
 import com.fongmi.android.tv.setting.PlayerSetting;
 
@@ -22,18 +21,11 @@ public final class PlayerEngineFactory {
         return switch (type) {
             case IJK -> new IjkPlayerEngine(listener);
             case EXO -> new ExoPlayerEngine(listener);
-            case MPV -> new MpvPlayerEngine(listener); // 在这里创建 MPV 引擎
         };
     }
 
     private static PlayerEngine.Type currentType() {
-        int engine = PlayerSetting.getEngine();
-        if (engine == PlayerSetting.ENGINE_IJK) {
-            return PlayerEngine.Type.IJK;
-        } else if (engine == PlayerSetting.ENGINE_MPV) {
-            return PlayerEngine.Type.MPV; // 真正识别 MPV
-        }
-        return PlayerEngine.Type.EXO;
+        return PlayerSetting.getEngine() == PlayerSetting.ENGINE_IJK ? PlayerEngine.Type.IJK : PlayerEngine.Type.EXO;
     }
 
     public static boolean matches(PlayerEngine engine, PlaySpec spec) {
