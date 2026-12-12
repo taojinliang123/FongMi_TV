@@ -81,8 +81,7 @@ public class SettingOutputFragment extends BaseFragment {
     }
 
     private void setTunnel(View view) {
-        if (PlayerSetting.isMpv()) return;
-        OutputSetting.putTunnel(!OutputSetting.isTunnel());
+       OutputSetting.putTunnel(!OutputSetting.isTunnel());
         updateRenderAndTunnel();
     }
 
