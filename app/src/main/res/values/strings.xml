@@ -495,7 +495,6 @@
 
     <string-array name="select_engine">
         <item>EXO</item>
-        <item>MPV</item>
         <item>IJK</item>
     </string-array>
 
