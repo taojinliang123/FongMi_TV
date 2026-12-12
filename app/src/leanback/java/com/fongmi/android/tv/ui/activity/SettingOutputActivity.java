@@ -80,7 +80,6 @@ public class SettingOutputActivity extends BaseActivity {
     }
 
     private void setTunnel(View view) {
-        if (PlayerSetting.isMpv()) return;
         OutputSetting.putTunnel(!OutputSetting.isTunnel());
         updateRenderAndTunnel();
     }
