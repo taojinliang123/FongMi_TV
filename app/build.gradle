@@ -21,6 +21,7 @@ android {
         targetSdk libs.versions.targetSdk.get().toInteger()
         versionCode 590
         versionName "5.9.0"
+        
         ndk { abiFilters "arm64-v8a" }
         manifestPlaceholders.runtimeCatalog = providers.gradleProperty('tvRuntimeCatalog').getOrElse('https://github.com/FongMi/Release/releases/download/module/catalog.json')
         javaCompileOptions {
@@ -29,8 +30,13 @@ android {
             }
         }
     }
-    packagingOptions {
-        jniLibs { useLegacyPackaging = true }
+    
+    packaging {
+        jniLibs {
+            // 保留 true，以兼容部分原生库的加载
+            useLegacyPackaging = true
+            // 【已清理】所有针对 MPV 的 pickFirsts 已全部删除
+        }
     }
 
     flavorDimensions = ["device", "abi"]
@@ -48,31 +54,18 @@ android {
         }
     }
 
-    packaging {
-        jniLibs {
-            // 【核心修复】必须为 true，否则 Android 14 无法解压并加载 Maven 库自带的 libmpv.so
-            useLegacyPackaging = true
-            
-            // 解决原生库重名冲突
-            pickFirsts.add("lib/**/libavcodec.so")
-            pickFirsts.add("lib/**/libplayer.so")
-            pickFirsts.add("lib/**/libavformat.so")
-            pickFirsts.add("lib/**/libavutil.so")
-            pickFirsts.add("lib/**/libswresample.so")
-            pickFirsts.add("lib/**/libswscale.so")
+    sourceSets {
+        main {
+            jniLibs.srcDirs = ['src/main/jniLibs', layout.buildDirectory.dir('generated/ijkPayload/libs').get().asFile]
+        }
+        arm64 { 
+            assets.srcDirs = ['src/arm64/assets']
+            // 【已清理】删除了指向 src/arm64/jniLibs 的 MPV 残留
+        }
+        arm32 { 
+            assets.srcDirs = ['src/arm32/assets'] 
         }
     }
-
-sourceSets {
-    main {
-        jniLibs.srcDirs = [layout.buildDirectory.dir('generated/ijkPayload/libs').get().asFile]
-    }
-    arm64 {
-        assets.srcDirs = ['src/arm64/assets']
-        jniLibs.srcDirs = ['src/arm64/jniLibs']   // ← MPV 的 so 走这里
-    }
-    arm32 { assets.srcDirs = ['src/arm32/assets'] }
-}
 
     buildFeatures {
         buildConfig = true
@@ -129,6 +122,7 @@ tasks.configureEach { task ->
 dependencies {
     implementation fileTree(dir: "libs", include: ["*.aar"])
     
+    // 【已清理】移除了 dev.jdtech.mpv 的引入
 
     implementation project(':catvod')
     implementation project(':pyramid')
