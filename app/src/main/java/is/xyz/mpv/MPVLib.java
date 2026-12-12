@@ -17,7 +17,13 @@ public class MPVLib {
     static {
         String[] libs = {"mpv", "player"};
         for (String lib : libs) {
-            try { System.loadLibrary(lib); } catch (Throwable ignored) {}
+            try {
+                android.util.Log.e("MPV", "正在加载: " + lib);
+                System.loadLibrary(lib);
+                android.util.Log.e("MPV", "加载成功: " + lib);
+            } catch (Throwable t) {
+                android.util.Log.e("MPV", "加载失败: " + lib, t);
+            }
         }
     }
 
