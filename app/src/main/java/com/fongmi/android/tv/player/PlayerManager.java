@@ -383,10 +383,10 @@ public class PlayerManager implements ParseCallback {
         return effects.supportsVideoSharpness();
     }
 
+    // 【修改】移除了 MPV 的判断
     public int getEngine() {
-        if (engine != null) {
-            if (engine.getType() == PlayerEngine.Type.IJK) return PlayerSetting.ENGINE_IJK;
-            if (engine.getType() == PlayerEngine.Type.MPV) return PlayerSetting.ENGINE_MPV;
+        if (engine != null && engine.getType() == PlayerEngine.Type.IJK) {
+            return PlayerSetting.ENGINE_IJK;
         }
         return PlayerSetting.ENGINE_EXO;
     }
@@ -836,23 +836,12 @@ public class PlayerManager implements ParseCallback {
         replaceEngine(PlayerEngineFactory.create(spec, listener));
     }
 
+    // 【修改】移除了防 MPV 空指针的逻辑，回归最干净的替换
     private void replaceEngine(PlayerEngine replacement) {
         PlayerEngine old = engine;
         if (player != null) player.removeListener(listener);
         engine = replacement;
-        
-        Player newPlayer = engine.getPlayer();
-        if (newPlayer != null) {
-            setPlayer(newPlayer);
-        } else {
-            // 【绝杀黑科技】如果新引擎是 MPV（返回 null），为了防 UI 崩溃，保留旧的 Player 实例！
-            if (player != null) {
-                try {
-                    player.pause();
-                    player.clearMediaItems();
-                } catch (Exception ignored) {}
-            }
-        }
+        setPlayer(engine.getPlayer());
         if (old != null) old.release();
     }
 
