@@ -488,6 +488,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     private void setPlaybackMode() {
         if (isWebPlaybackActive()) return;
         PlaybackAction.setPlaybackMode(player(), mBinding.control.action.player);
+        updateParallel();
     }
 
     private void setViewModel() {
@@ -1249,6 +1250,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         int threads = options[parallelIndex()];
         String value = threads == 0 ? ResUtil.getString(R.string.player_parallel_off) : String.valueOf(threads);
         mBinding.control.action.parallel.setText(ResUtil.getString(R.string.player_parallel) + "：" + value);
+        boolean exo = PlaybackAction.getEngine(player()) == PlayerSetting.ENGINE_EXO;
+        mBinding.control.action.parallel.setVisibility(exo ? View.VISIBLE : View.GONE);
     }
 
     private int parallelIndex() {

@@ -16,6 +16,7 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.databinding.ActivityVideoBinding;
 import com.fongmi.android.tv.databinding.DialogControlBinding;
+import com.fongmi.android.tv.playback.PlaybackAction;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.SpeedSetting;
@@ -71,6 +72,9 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
         binding.timer.setSelected(Timer.get().isRunning());
         SpeedSetting.setup(binding.speed);
         updateParallel();
+        boolean exo = PlaybackAction.getEngine(player) == PlayerSetting.ENGINE_EXO;
+        binding.parallelTitle.setVisibility(exo ? View.VISIBLE : View.GONE);
+        binding.parallel.setVisibility(exo ? View.VISIBLE : View.GONE);
         setMediaOptionVisible();
         setTrackVisible();
         setPlayer();

@@ -68,6 +68,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     private void setVisible() {
         boolean exo = PlayerSetting.isExo();
         mBinding.mpvConf.setVisibility(View.GONE);
+        mBinding.parallel.setVisibility(exo ? View.VISIBLE : View.GONE);
         mBinding.buffer.setVisibility(exo ? View.VISIBLE : View.GONE);
     }
 
