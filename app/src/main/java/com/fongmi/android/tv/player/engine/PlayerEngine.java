@@ -148,7 +148,6 @@ public interface PlayerEngine {
 
     enum Type {
         EXO,
-        IJK,
-        MPV
+        IJK
     }
 }
