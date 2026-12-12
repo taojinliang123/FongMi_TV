@@ -54,13 +54,11 @@ public final class PlayerEngineDialog extends BaseBottomSheetDialog {
         if (player == null) return;
         int engine = PlaybackAction.getEngine(player);
         
-        // 【修改1】取消隐藏 MPV 按钮
-        binding.mpv.setVisibility(View.VISIBLE); 
+        // 【彻底隐藏 MPV 按钮】
+        binding.mpv.setVisibility(View.GONE); 
         
         binding.exo.setSelected(engine == PlayerSetting.ENGINE_EXO);
         binding.ijk.setSelected(engine == PlayerSetting.ENGINE_IJK);
-        // 【修改2】增加 MPV 被选中时的状态显示
-        binding.mpv.setSelected(engine == PlayerSetting.ENGINE_MPV); 
         
         binding.exo.requestFocus();
     }
@@ -71,8 +69,7 @@ public final class PlayerEngineDialog extends BaseBottomSheetDialog {
         binding.other.setOnClickListener(this::selectOther);
         binding.exo.setOnClickListener(view -> selectEngine(PlayerSetting.ENGINE_EXO));
         binding.ijk.setOnClickListener(view -> selectEngine(PlayerSetting.ENGINE_IJK));
-        // 【修改3】增加 MPV 按钮的点击事件
-        binding.mpv.setOnClickListener(view -> selectEngine(PlayerSetting.ENGINE_MPV)); 
+        // 移除了 MPV 的点击事件
     }
 
     private void selectDebug(View view) {
