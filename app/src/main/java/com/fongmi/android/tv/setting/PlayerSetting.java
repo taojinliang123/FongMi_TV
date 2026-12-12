@@ -13,8 +13,7 @@ import com.github.catvod.utils.Prefers;
 public class PlayerSetting {
 
     public static final int ENGINE_EXO = 0;
-    public static final int ENGINE_MPV = 1;
-    public static final int ENGINE_IJK = 2;
+    public static final int ENGINE_IJK = 1;
     public static final int MIN_SCALE = 0;
     public static final int MAX_SCALE = 2;
     private static final int MIN_SIZE = 0;
@@ -23,7 +22,6 @@ public class PlayerSetting {
     private static final int MAX_BUFFER = 10;
     private static final int MIN_BACKGROUND = 0;
     private static final int MAX_BACKGROUND = 2;
-    // 多线程播放的可选线程数，0 为关闭；默认关闭
     public static final int[] PARALLEL_THREAD_OPTIONS = {0, 2, 3, 4, 6, 8};
 
     public static int getParallelThreads() {
@@ -35,12 +33,7 @@ public class PlayerSetting {
     }
 
     public static int getEngine() {
-        // 【修改】解开封印，允许返回 MPV
-        int engine = Prefers.getInt("player_engine", ENGINE_EXO);
-        if (engine == ENGINE_MPV || engine == ENGINE_IJK) {
-            return engine;
-        }
-        return ENGINE_EXO;
+        return Prefers.getInt("player_engine", ENGINE_EXO);
     }
 
     public static int getEngineCount() {
@@ -60,17 +53,8 @@ public class PlayerSetting {
         return getEngine() == ENGINE_IJK;
     }
 
-    /** 设置页轮换顺序：EXO -> MPV -> IJK -> EXO */
     public static int nextEngine() {
-        int current = getEngine();
-        if (current == ENGINE_EXO) return ENGINE_MPV;
-        if (current == ENGINE_MPV) return ENGINE_IJK;
-        return ENGINE_EXO;
-    }
-
-    public static boolean isMpv() {
-        // 【修改】解开封印，允许判断 MPV
-        return getEngine() == ENGINE_MPV;
+        return getEngine() == ENGINE_EXO ? ENGINE_IJK : ENGINE_EXO;
     }
 
     public static DecodeMode getDecoderMode(int engine, @C.TrackType int trackType) {
