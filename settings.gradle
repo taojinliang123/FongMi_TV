@@ -23,7 +23,7 @@ dependencyResolutionManagement {
 include ':app'
 include ':danmaku'
 include ':catvod'
-// include ':chaquo' // 【注释掉旧的 chaquo 模块】
+include ':chaquo'
 include ':pyramid'  // 【新增 pyramid 模块】
 include ':nodejs'
 include ':quickjs'

@@ -126,6 +126,7 @@ dependencies {
 
     implementation project(':catvod')
     implementation project(':pyramid')
+    implementation project(':chaquo')
     implementation project(':thunder')
     implementation libs.appcompat
     implementation libs.documentfile
