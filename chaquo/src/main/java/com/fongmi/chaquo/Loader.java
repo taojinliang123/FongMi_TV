@@ -1,5 +1,7 @@
 package com.fongmi.chaquo;
 
+import android.util.Log;
+
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
 import com.github.catvod.net.Net;
@@ -17,6 +19,7 @@ public class Loader {
         synchronized (Python.class) {
             if (!Python.isStarted()) Python.start(Platform.create());
             app = Python.getInstance().getModule("app");
+            Log.e("Loader", "app file=" + app.get("__file__") + " dir=" + Python.getInstance().getBuiltins().callAttr("dir", app));
         }
     }
 
