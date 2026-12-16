@@ -35,7 +35,7 @@ import java.util.zip.ZipOutputStream;
 
 public final class Platform extends Python.Platform {
 
-    private static final String[] OBSOLETE_FILES = {"app.zip", "requirements.zip", "chaquopy.mp3", "stdlib.mp3", "chaquopy.zip", "lib-dynload", "stdlib.zip", "bootstrap.zip", "stdlib-common.zip", "ticket.txt"};
+    private static final String[] OBSOLETE_FILES = {"app.zip", "requirements.zip", "chaquopy.mp3", "stdlib.mp3", "chaquopy.zip", "lib-dynload", "stdlib.zip", "bootstrap.zip", "stdlib-common.zip", "ticket.txt", "AssetFinder/app"};
     private static final String[] OBSOLETE_CACHE = {"AssetFinder"};
 
     private final SharedPreferences preferences;
