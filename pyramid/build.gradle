@@ -70,3 +70,11 @@ android {
 
 dependencies {
 }
+
+chaquopy {
+    sourceSets {
+        main {
+            srcDir "src/python"
+        }
+    }
+}
