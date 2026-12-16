@@ -353,7 +353,9 @@ public enum RuntimeModule {
     }
 
     private void loadLibraries(Consumer<String> loader, External state, Metadata metadata) {
-        File directory = nativeDirectory(metadata);
+        // 内置模块的 .so 随主程序以 legacy packaging 压缩打包，安装时解压到 nativeLibraryDir，
+        // 不能用 base.apk!/lib/... 直读；外部模块仍从其 APK 内加载
+        File directory = isBundled() ? new File(Runtime.context().getApplicationInfo().nativeLibraryDir) : nativeDirectory(metadata);
         for (String name : libraries()) loadLibrary(loader, state, metadata, directory, name);
     }
 
