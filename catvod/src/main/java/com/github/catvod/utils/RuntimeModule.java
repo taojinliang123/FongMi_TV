@@ -5,6 +5,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.os.Build;
+import android.util.Log;
 import android.system.ErrnoException;
 import android.system.Os;
 
@@ -204,6 +205,7 @@ public enum RuntimeModule {
             if (state.entry == null) state.entry = createEntry(type, state);
             return type.cast(state.entry);
         } catch (ReflectiveOperationException | IOException | ClassCastException | LinkageError e) {
+            Log.e("RuntimeModule", title + " entry failed", e);
             state.entryFailure = new IllegalStateException("Unable to load " + title + " Java runtime; restart the app", e);
             throw state.entryFailure;
         }

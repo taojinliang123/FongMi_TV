@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageInstaller;
 import android.os.CancellationSignal;
+import android.util.Log;
 import android.os.OperationCanceledException;
 
 import androidx.annotation.NonNull;
@@ -188,6 +189,7 @@ public final class ModuleViewModel extends AndroidViewModel {
             installed = getTestedStatus(runtime, installed, version);
             result = new Health(HealthPhase.PASSED, null);
         } catch (Exception | LinkageError e) {
+            Log.e("ModuleViewModel", module.title + " check failed", e);
             result = signal.isCanceled() ? new Health(HealthPhase.UNKNOWN, null) : new Health(HealthPhase.FAILED, e.getMessage() == null ? e.toString() : e.getMessage());
             if (module == RuntimeModule.MPV) {
                 try {
