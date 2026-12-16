@@ -274,11 +274,11 @@ public enum RuntimeModule {
         if (this != PYTHON) return;
         File directory = directory(metadata);
         List<Payload> assets = metadata.files.stream().filter(payload -> payload.path.startsWith("assets/")).toList();
-        if (assets.stream().allMatch(payload -> assetFile(directory, payload).isFile())) return;
         try (ZipFile apk = new ZipFile(metadata.info.applicationInfo.sourceDir)) {
             for (Payload payload : assets) {
                 File file = assetFile(directory, payload);
-                if (file.isFile()) continue;
+                // 与 APK 内实际大小不一致说明是旧包解压的残留（如源码未打包时期的 app.imy），重新解压覆盖
+                if (file.isFile() && file.length() == getAssetEntry(apk, payload.path).getSize()) continue;
                 extract(apk, file, payload);
             }
         }
