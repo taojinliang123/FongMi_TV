@@ -21,7 +21,7 @@ android {
 }
 
 dependencies {
-    api libs.chaquopy
+    compileOnly libs.chaquopy
     compileOnly project(':catvod')
     coreLibraryDesugaring libs.desugar
 }
