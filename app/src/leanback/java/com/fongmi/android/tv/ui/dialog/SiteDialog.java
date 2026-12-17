@@ -48,11 +48,11 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
     }
 
     private boolean list() {
-        return false;
+        return Setting.getSiteMode() == 0 || adapter.getItemCount() < GRID_COUNT;
     }
 
     private int getCount() {
-        return Math.clamp(adapter.getItemCount(), 1, 3);
+        return list() ? 1 : Math.clamp((int) Math.ceil((double) adapter.getItemCount() / GRID_COUNT), 2, 3);
     }
 
     @Override
@@ -102,7 +102,8 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
     }
 
     private void setMode() {
-        binding.mode.setVisibility(View.GONE);
+        if (adapter.getItemCount() < GRID_COUNT) Setting.putSiteMode(0);
+        binding.mode.setEnabled(adapter.getItemCount() >= GRID_COUNT);
         binding.mode.setImageResource(list() ? R.drawable.ic_site_grid : R.drawable.ic_site_list);
         binding.mode.setContentDescription(getString(list() ? R.string.dialog_action_grid : R.string.dialog_action_list));
     }
