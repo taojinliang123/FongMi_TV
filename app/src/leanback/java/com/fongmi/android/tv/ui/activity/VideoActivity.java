@@ -304,7 +304,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     protected void onSizeChanged(VideoSize size) {
         // 分辨率显示（控制层进度条上方）：直接用回调给的尺寸
-        mBinding.control.size.setText(size.width == 0 && size.height == 0 ? "" : size.width + " x " + size.height);
+        mBinding.headerSize.setText(size.width == 0 && size.height == 0 ? "" : size.width + " x " + size.height);
     }
 
     @Override
@@ -1242,12 +1242,16 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private void showControl(View view) {
         mInput.cancelSeek();
         updateDiscMenuVisibility();
+        Episode episode = getEpisode();
+        mBinding.headerTitle.setText(episode == null || TextUtils.isEmpty(episode.getName()) ? getName() : getName() + " " + episode.getName());
+        mBinding.header.setVisibility(View.VISIBLE);
         mBinding.control.getRoot().setVisibility(View.VISIBLE);
         view.requestFocus();
         setR1Callback();
     }
 
     private void hideControl() {
+        mBinding.header.setVisibility(View.GONE);
         mBinding.control.getRoot().setVisibility(View.GONE);
         App.removeCallbacks(mR1);
     }
@@ -1554,7 +1558,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
             }
         }
         String text = width == 0 && height == 0 ? "" : width + " x " + height;
-        if (!text.contentEquals(mBinding.control.size.getText())) mBinding.control.size.setText(text);
+        if (!text.contentEquals(mBinding.headerSize.getText())) mBinding.headerSize.setText(text);
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
