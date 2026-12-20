@@ -129,6 +129,7 @@ dependencies {
     implementation project(':chaquo')
     implementation project(':thunder')
     implementation project(':quickjs')
+    implementation files('../quickjs/libs/runtime-release.aar')
     implementation project(':nodejs')
     implementation libs.appcompat
     implementation libs.documentfile

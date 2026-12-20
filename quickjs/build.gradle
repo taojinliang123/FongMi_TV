@@ -29,7 +29,6 @@ dependencies {
     compileOnly project(':catvod')
     testImplementation project(':catvod')
     api files('libs/wrapper-java.jar')
-    implementation files('libs/runtime-release.aar')
     coreLibraryDesugaring libs.desugar
 }
 
