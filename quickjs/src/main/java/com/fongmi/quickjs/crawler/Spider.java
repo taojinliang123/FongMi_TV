@@ -305,6 +305,7 @@ public class Spider extends com.github.catvod.crawler.Spider {
     }
 
     private void createObj() throws Exception {
+        evaluateModule("import 'assets://js/lib/globals.js';", api + "#globals");
         String content = module.load(api);
         evaluateModule(content, api);
         evaluateModule(String.format(RuntimeModule.QUICKJS.readAsset("js/lib/spider.js"), JSONObject.quote(api)), api + "#spider");
