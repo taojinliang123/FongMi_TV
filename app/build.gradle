@@ -129,6 +129,7 @@ dependencies {
     implementation project(':chaquo')
     implementation project(':thunder')
     implementation project(':quickjs')
+    implementation project(':nodejs')
     implementation libs.appcompat
     implementation libs.documentfile
     implementation libs.lifecycle.service
