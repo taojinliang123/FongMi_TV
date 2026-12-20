@@ -50,7 +50,11 @@ public class Module implements QuickJS.ModuleLoader {
     @Override
     public String normalize(String base, String name) {
         if (name.equals("catvod")) return "assets://js/lib/catvod.js";
-        return UriUtil.resolve(base, name);
+        String resolved = UriUtil.resolve(base, name);
+        for (String vendor : new String[]{"cheerio.min.js", "crypto-js.js", "gbk.js"}) {
+            if (resolved.equals("assets://js/lib/" + vendor)) return "assets://js/vendor/" + vendor;
+        }
+        return resolved;
     }
 
     @Override
