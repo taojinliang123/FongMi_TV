@@ -29,6 +29,11 @@ function createSpider(api) {
 
 function output(value, method) {
     if (method === 'liveContent' && typeof value === 'string') return value;
+    if (typeof value === 'string') {
+        const text = value.trim();
+        if (text[0] === '{' || text[0] === '[') return text;
+        throw new TypeError('Spider data must be an object or array');
+    }
     if (!value || typeof value !== 'object') throw new TypeError('Spider data must be an object or array');
     const json = stringify(value);
     if (json[0] !== '{' && json[0] !== '[') throw new TypeError('Spider data must be an object or array');
