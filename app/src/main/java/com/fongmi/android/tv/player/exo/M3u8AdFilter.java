@@ -4,6 +4,7 @@ import androidx.media3.common.util.UriUtil;
 
 import com.fongmi.android.tv.api.config.RuleConfig;
 import com.fongmi.android.tv.bean.Rule;
+import com.fongmi.android.tv.setting.Setting;
 import com.github.catvod.utils.Util;
 
 import java.math.BigDecimal;
@@ -80,12 +81,83 @@ public final class M3u8AdFilter {
 
         String result = removeMinorityUrl(baseUrl, content, removed);
         result = get(baseUrl, result != null ? result : content, removed);
+        if (Setting.isAdblockEnhance()) result = removeByFps(result != null ? result : content, split, removed);
         result = keepVodEndList(content, result);
 
         // 安全检查：删太多多半是误判，整体回退原文
         if (removed[0] > totalSegments * 0.5) return null;
         if (removed[0] > 0 && !isPlayableMediaPlaylist(result)) return null;
         return removed[0] > 0 ? result : null;
+    }
+
+
+    // ---- 增强：帧率指纹（参考 zyfun 的 SSAI 判定）----
+    // 正片切片时长通常对齐主帧率的整帧，拼接广告块的时长对不齐；
+    // 以 DISCONTINUITY 分块，块内任一切片不对齐即整块剔除。误杀由 purify 的 50% 回滚兜底。
+
+    private static final double[] COMMON_FPS = {23.976, 24, 25, 29.97, 30, 50, 60};
+
+    private static String removeByFps(String content, String split, int[] removed) {
+        if (!content.contains(TAG_DISCONTINUITY)) return content;
+        String[] lines = content.split(split);
+
+        int[] fpsCounts = new int[COMMON_FPS.length];
+        for (String line : lines) {
+            double dur = extinfDuration(line);
+            if (dur <= 0) continue;
+            for (int i = 0; i < COMMON_FPS.length; i++) {
+                double frames = dur * COMMON_FPS[i];
+                if (Math.abs(frames - Math.round(frames)) < 0.05) fpsCounts[i]++;
+            }
+        }
+        int best = 0;
+        for (int i = 1; i < fpsCounts.length; i++) if (fpsCounts[i] > fpsCounts[best]) best = i;
+        if (fpsCounts[best] == 0) return content;
+        double mainFps = COMMON_FPS[best];
+
+        StringBuilder out = new StringBuilder(content.length());
+        List<String> block = new ArrayList<>();
+        boolean[] adBlock = {false};
+        int[] blockSegments = {0};
+        Runnable flush = () -> {
+            if (block.isEmpty()) return;
+            if (adBlock[0]) removed[0] += blockSegments[0];
+            else for (String line : block) out.append(line).append(split);
+            block.clear();
+            adBlock[0] = false;
+            blockSegments[0] = 0;
+        };
+        for (String line : lines) {
+            String t = line.trim();
+            if (t.startsWith("#EXTM3U") || t.startsWith("#EXT-X-VERSION") || t.startsWith("#EXT-X-TARGETDURATION")
+                    || t.startsWith("#EXT-X-MEDIA-SEQUENCE") || t.startsWith("#EXT-X-PLAYLIST-TYPE") || t.startsWith(TAG_ENDLIST)) {
+                out.append(line).append(split);
+                continue;
+            }
+            if (t.startsWith(TAG_DISCONTINUITY)) {
+                flush.run();
+                block.add(line);
+                continue;
+            }
+            block.add(line);
+            if (!t.isEmpty() && t.charAt(0) != '#') blockSegments[0]++;
+            double dur = extinfDuration(line);
+            if (dur > 0) {
+                double frames = dur * mainFps;
+                if (Math.abs(frames - Math.round(frames)) > 0.1) adBlock[0] = true;
+            }
+        }
+        flush.run();
+        return out.toString();
+    }
+
+    private static double extinfDuration(String line) {
+        if (!line.startsWith(TAG_MEDIA_DURATION + ":")) return -1;
+        try {
+            return Double.parseDouble(line.substring(TAG_MEDIA_DURATION.length() + 1).split(",")[0].trim());
+        } catch (NumberFormatException e) {
+            return -1;
+        }
     }
 
     // ---- 少数派 URL 剔除：正片切片的 URL 前缀必然占绝大多数，少数派即插入广告 ----
