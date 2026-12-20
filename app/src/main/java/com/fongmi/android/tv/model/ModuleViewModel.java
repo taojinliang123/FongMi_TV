@@ -312,6 +312,10 @@ public final class ModuleViewModel extends AndroidViewModel {
         return new Status(runtime.abi(), installed, available, installed != null && newer, runtime.restartRequired(), runtime.removable());
     }
 
+    public String getFailureDetail() {
+        return module.getFailureDetail();
+    }
+
     public int getStatusText(State state) {
         Status runtime = state.runtime();
         return switch (state.phase()) {

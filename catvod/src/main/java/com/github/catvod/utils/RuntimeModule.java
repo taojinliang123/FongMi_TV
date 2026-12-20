@@ -366,6 +366,19 @@ public enum RuntimeModule {
         if (name.equals(library)) state.loaded = file;
     }
 
+    public String getFailureDetail() {
+        External state = external();
+        Throwable failure = state.entryFailure != null ? state.entryFailure : state.loadFailure;
+        if (failure == null) return null;
+        StringBuilder detail = new StringBuilder();
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (detail.length() > 0) detail.append("\nCaused by: ");
+            detail.append(cause.getClass().getSimpleName());
+            if (cause.getMessage() != null) detail.append(": ").append(cause.getMessage());
+        }
+        return detail.toString();
+    }
+
     public synchronized boolean isRestartRequired() throws IOException {
         External state = external();
         if (state.loadFailure != null || state.entryFailure != null) return true;

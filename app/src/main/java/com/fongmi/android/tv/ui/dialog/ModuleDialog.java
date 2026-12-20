@@ -134,6 +134,7 @@ public class ModuleDialog extends BaseAlertDialog {
         boolean installed = runtime != null && runtime.installedVersion() != null;
         ModuleViewModel.Health health = model.getHealth().getValue();
         String error = state.error() == null ? health.error() : state.error();
+        if (error == null) error = model.getFailureDetail();
         binding.status.setText(state.phase() == ModuleViewModel.Phase.TESTING ? model.getRuntimeText(runtime) : model.getStatusText(state));
         renderTransfer(state);
         renderHealth(health, installed);
