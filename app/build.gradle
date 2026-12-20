@@ -56,7 +56,7 @@ android {
 
     sourceSets {
         main {
-            jniLibs.srcDirs = ['src/main/jniLibs', layout.buildDirectory.dir('generated/ijkPayload/libs').get().asFile]
+            jniLibs.srcDirs = ['src/main/jniLibs', layout.buildDirectory.dir('generated/ijkPayload/libs').get().asFile, layout.buildDirectory.dir('generated/quickjsPayload/libs').get().asFile]
         }
         arm64 { 
             assets.srcDirs = ['src/arm64/assets']
@@ -129,7 +129,6 @@ dependencies {
     implementation project(':chaquo')
     implementation project(':thunder')
     implementation project(':quickjs')
-    implementation files('../quickjs/libs/runtime-release.aar')
     implementation project(':nodejs')
     implementation libs.appcompat
     implementation libs.documentfile
@@ -184,3 +183,14 @@ dependencies {
 }
 
 if (file('test.gradle').isFile()) apply from: 'test.gradle'
+
+// QuickJS .so 从 runtime-release.aar 解出进 jniLibs（本地 aar 依赖的 jni 未被打包）
+tasks.register('extractQuickjsPayload', Copy) {
+    from(zipTree(rootProject.file('quickjs/libs/runtime-release.aar'))) {
+        include 'jni/**'
+        eachFile { details -> details.path = details.path.replaceFirst('^jni/', '') }
+        includeEmptyDirs = false
+    }
+    into layout.buildDirectory.dir('generated/quickjsPayload/libs')
+}
+tasks.named('preBuild') { dependsOn 'extractQuickjsPayload' }
