@@ -81,7 +81,7 @@ public final class M3u8AdFilter {
 
         String result = removeMinorityUrl(baseUrl, content, removed);
         result = get(baseUrl, result != null ? result : content, removed);
-        if (Setting.isAdblockEnhance()) result = removeByFps(result != null ? result : content, split, removed);
+        if (Setting.isAdblockEnhance()) result = removeByFps(result != null ? result : content, removed);
         result = keepVodEndList(content, result);
 
         // 安全检查：删太多多半是误判，整体回退原文
@@ -97,8 +97,9 @@ public final class M3u8AdFilter {
 
     private static final double[] COMMON_FPS = {23.976, 24, 25, 29.97, 30, 50, 60};
 
-    private static String removeByFps(String content, String split, int[] removed) {
+    private static String removeByFps(String content, int[] removed) {
         if (!content.contains(TAG_DISCONTINUITY)) return content;
+        String split = content.contains("\r\n") ? "\r\n" : "\n";
         String[] lines = content.split(split);
 
         int[] fpsCounts = new int[COMMON_FPS.length];
