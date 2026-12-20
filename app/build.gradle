@@ -193,4 +193,6 @@ tasks.register('extractQuickjsPayload', Copy) {
     }
     into layout.buildDirectory.dir('generated/quickjsPayload/libs')
 }
-tasks.named('preBuild') { dependsOn 'extractQuickjsPayload' }
+tasks.configureEach { task ->
+    if (task.name.startsWith('merge') && task.name.endsWith('JniLibFolders')) task.dependsOn('extractQuickjsPayload')
+}
