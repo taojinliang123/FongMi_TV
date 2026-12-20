@@ -43,7 +43,6 @@ class AbiApkPackaging {
     }
 
     private static void configureNativeLibraries(Project project, def variant, List<String> abis) {
-        variant.packaging.jniLibs.excludes.addAll(THUNDER_LIBRARIES.collect { "**/${it}".toString() })
         variant.packaging.jniLibs.keepDebugSymbols.add('**/libc++_shared.so')
     }
 
