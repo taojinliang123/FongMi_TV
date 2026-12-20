@@ -5,8 +5,19 @@ import {Spider} from 'catvod';
 import {stringify} from 'assets://js/lib/net.js';
 import {dialogActions} from 'assets://js/lib/dialog.js';
 
-if (typeof entry.default !== 'function' || !(entry.default.prototype instanceof Spider)) throw new TypeError('Spider requires a default class extending Spider');
-host.attach(createSpider(new entry.default()), dialogActions);
+host.attach(createSpider(resolveApi(entry.default)), dialogActions);
+
+// drpy 源导出的是普通对象（init/home/category/detail/search/play），映射到 Spider 方法名
+function resolveApi(def) {
+    if (typeof def === 'function' && def.prototype instanceof Spider) return new def();
+    const obj = typeof def === 'function' ? new def() : def;
+    if (!obj || typeof obj !== 'object') throw new TypeError('Spider requires a default class extending Spider');
+    const aliases = {homeContent: 'home', homeVideoContent: 'homeVod', categoryContent: 'category', detailContent: 'detail', searchContent: 'search', playerContent: 'play', liveContent: 'live'};
+    for (const [name, alias] of Object.entries(aliases)) {
+        if (typeof obj[name] !== 'function' && typeof obj[alias] === 'function') obj[name] = obj[alias].bind(obj);
+    }
+    return obj;
+}
 
 function createSpider(api) {
     const wrapped = Object.create(api);
