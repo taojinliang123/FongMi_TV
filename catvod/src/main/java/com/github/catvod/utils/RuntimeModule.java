@@ -68,7 +68,7 @@ public enum RuntimeModule {
     // Python、Thunder 运行时已集成进主程序（源码编入 + 载荷随 APK 分发），不再依赖外部模块包；
     // 其余模块仍走外部包加载，路径不变
     public boolean isBundled() {
-        return this == PYTHON || this == THUNDER;
+        return this == PYTHON || this == THUNDER || this == QUICKJS;
     }
 
     public boolean isInstalled() {
