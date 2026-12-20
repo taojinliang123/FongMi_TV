@@ -298,7 +298,7 @@ public class Spider extends com.github.catvod.crawler.Spider {
         try {
             Class<?> clz = dex.loadClass("com.github.catvod.js.Function");
             clz.getDeclaredConstructor(QuickJSContext.class).newInstance(new QuickJSContext(ctx));
-        } catch (ClassNotFoundException ignored) {
+        } catch (ClassNotFoundException | LinkageError ignored) {
         } catch (ReflectiveOperationException error) {
             throw new IllegalStateException("Cannot initialize JavaScript JAR functions", error);
         }
