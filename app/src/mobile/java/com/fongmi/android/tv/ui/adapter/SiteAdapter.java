@@ -61,6 +61,16 @@ public class SiteAdapter extends RecyclerView.Adapter<SiteAdapter.ViewHolder> {
         return mItems;
     }
 
+    public void filter(String keyword) {
+        mItems.clear();
+        String text = keyword == null ? "" : keyword.trim().toLowerCase();
+        for (Site site : VodConfig.get().getSites()) {
+            if (site.isHide()) continue;
+            if (text.isEmpty() || site.getName().toLowerCase().contains(text) || site.getKey().toLowerCase().contains(text)) mItems.add(site);
+        }
+        notifyDataSetChanged();
+    }
+
     @Override
     public int getItemCount() {
         return mItems.size();
