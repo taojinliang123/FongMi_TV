@@ -57,6 +57,7 @@ import com.fongmi.android.tv.ui.custom.BrowserWebView;
 import com.fongmi.android.tv.ui.custom.SeekBarView;
 import com.fongmi.android.tv.ui.dialog.CloudflareDialog;
 import com.fongmi.android.tv.utils.Notify;
+import com.fongmi.android.tv.utils.PlaybackKeyEvents;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.fongmi.android.tv.utils.Util;
@@ -97,10 +98,15 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     private boolean initialized;
     private boolean audioOnly;
     private boolean scrubbing;
+    private final PlaybackKeyEvents playbackKeys = new PlaybackKeyEvents();
     private boolean redirect;
     private boolean stop;
     private boolean lock;
     private boolean debugViewVisible;
+
+    protected KeyEvent pairPlaybackKeyRelease(KeyEvent event) {
+        return playbackKeys.pairRelease(event);
+    }
 
     protected MediaController controller() {
         return mController;
@@ -1104,6 +1110,12 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         } else {
             restoreWebPlayback();
         }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus) playbackKeys.reset();
     }
 
     @Override
