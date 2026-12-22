@@ -192,7 +192,14 @@ public final class IjkPlayerAdapter extends BasePlayer {
                     if (clockRunning) clockResume();
                 }
                 if (nativePos >= 0) lastNativePosMs = nativePos;
-                if (state == STATE_BUFFERING && rendered && playWhenReady && ijk.isPlaying() && ++monitorPlayingTicks >= 4) {
+                if (state == STATE_BUFFERING && playWhenReady && ijk.isPlaying() && nativePos > 0 && nativePos != monitorPosMs) {
+                    if (monitorPosMs >= 0 && ++monitorPlayingTicks >= 2) {
+                        setLoading(false);
+                        setState(STATE_READY);
+                        notifyIsPlayingChanged();
+                    }
+                    monitorPosMs = nativePos;
+                } else if (state == STATE_BUFFERING && rendered && playWhenReady && ijk.isPlaying() && ++monitorPlayingTicks >= 4) {
                     setLoading(false);
                     setState(STATE_READY);
                     notifyIsPlayingChanged();
@@ -433,8 +440,10 @@ public final class IjkPlayerAdapter extends BasePlayer {
         for (Player.Listener listener : listeners) listener.onPositionDiscontinuity(oldPosition, newPosition, DISCONTINUITY_REASON_SEEK);
         notifyEvents(Player.EVENT_POSITION_DISCONTINUITY);
         clockSet(seekPositionMs);
-        clockRunning = playWhenReady;
-        if (clockRunning) clockResume();
+        if (!playWhenReady) {
+            setLoading(false);
+            setState(STATE_READY);
+        }
         updateCues(true);
     }
 
@@ -694,8 +703,11 @@ public final class IjkPlayerAdapter extends BasePlayer {
             return;
         }
         clockSet(seekPositionMs);
-        clockRunning = playWhenReady;
-        if (clockRunning) clockResume();
+        // 快进后 ijk 可能不发 BUFFERING_START，主动进 BUFFERING 转圈并冻结时钟，
+        // 靠出画/BUFFERING_END/巡检回 READY，避免黑屏加载中界面却显示正常播放
+        rendered = false;
+        setLoading(true);
+        setState(STATE_BUFFERING);
         try {
             ijk.seekTo(seekPositionMs);
         } catch (Throwable ignored) {
