@@ -532,6 +532,8 @@ final class AudioSettingPanel implements Player.Listener {
         if (mode == AudioSetting.CHANNEL_STEREO) chip = binding.channelStereo.getId();
         else if (mode == AudioSetting.CHANNEL_MONO) chip = binding.channelMono.getId();
         else if (mode == AudioSetting.CHANNEL_REVERSE) chip = binding.channelReverse.getId();
+        else if (mode == AudioSetting.CHANNEL_LEFT) chip = binding.channelLeft.getId();
+        else if (mode == AudioSetting.CHANNEL_RIGHT) chip = binding.channelRight.getId();
         return chip;
     }
 
@@ -540,6 +542,8 @@ final class AudioSettingPanel implements Player.Listener {
         if (chipId == binding.channelStereo.getId()) mode = AudioSetting.CHANNEL_STEREO;
         else if (chipId == binding.channelMono.getId()) mode = AudioSetting.CHANNEL_MONO;
         else if (chipId == binding.channelReverse.getId()) mode = AudioSetting.CHANNEL_REVERSE;
+        else if (chipId == binding.channelLeft.getId()) mode = AudioSetting.CHANNEL_LEFT;
+        else if (chipId == binding.channelRight.getId()) mode = AudioSetting.CHANNEL_RIGHT;
         return mode;
     }
 

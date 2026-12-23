@@ -25,9 +25,11 @@ public class AudioSetting {
     public static final int CHANNEL_STEREO = 1;
     public static final int CHANNEL_MONO = 2;
     public static final int CHANNEL_REVERSE = 3;
+    public static final int CHANNEL_LEFT = 4;
+    public static final int CHANNEL_RIGHT = 5;
 
     public static int clampChannelMode(int mode) {
-        return mode >= CHANNEL_AUTO && mode <= CHANNEL_REVERSE ? mode : CHANNEL_AUTO;
+        return mode >= CHANNEL_AUTO && mode <= CHANNEL_RIGHT ? mode : CHANNEL_AUTO;
     }
 
     public static boolean isChannelModeAuto(int mode) {
@@ -39,7 +41,7 @@ public class AudioSetting {
             case CHANNEL_AUTO -> true;
             case CHANNEL_STEREO -> channelCount > 2;
             case CHANNEL_MONO -> channelCount > 0;
-            case CHANNEL_REVERSE -> channelCount == 2;
+            case CHANNEL_REVERSE, CHANNEL_LEFT, CHANNEL_RIGHT -> channelCount >= 2;
             default -> false;
         };
     }

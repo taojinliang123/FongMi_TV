@@ -11,19 +11,21 @@ import com.fongmi.android.tv.setting.AudioSetting;
  * 音频效果（官方路径）：
  * 均衡器改用系统 android.media.audiofx.Equalizer，挂在播放器当前音频会话上，
  * 把 AudioSetting 的 10 段电平（millibel）按中心频率就近映射到设备均衡器频段。
- * 原软件 DSP 的声道模式/平衡/中置增益/响度/稳定性/增益提升等无系统等价物，已摘除（设置项保留但不生效）。
+ * 声道模式由 ChannelMixAudioProcessor 软件处理；平衡/中置增益/响度/稳定性/增益提升等无系统等价物，设置项保留但不生效。
  */
 public final class ExoAudioEffectController {
 
+    private final ChannelMixAudioProcessor channelProcessor = new ChannelMixAudioProcessor();
     private Equalizer equalizer;
     private int sessionId = -1;
 
-    /** 官方路径没有可插入渲染管线的软件 AudioProcessor，恒为 null。 */
+    /** 声道模式软件处理（下混/单声道/反转/只左/只右），插入 EXO 音频管线。 */
     public AudioProcessor getProcessor() {
-        return null;
+        return channelProcessor;
     }
 
     public boolean apply(ExoPlayer player, boolean bypass) {
+        channelProcessor.setBypass(bypass);
         if (bypass) {
             release();
             return true;

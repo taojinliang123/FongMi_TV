@@ -118,6 +118,8 @@
     <string name="audio_channel_stereo">立体</string>
     <string name="audio_channel_mono">单声</string>
     <string name="audio_channel_reverse">反转</string>
+    <string name="audio_channel_left">左声</string>
+    <string name="audio_channel_right">右声</string>
     <string name="audio_effect_balance_center">中央</string>
     <string name="audio_effect_balance_left">左 %1$d%%</string>
     <string name="audio_effect_balance_right">右 %1$d%%</string>
