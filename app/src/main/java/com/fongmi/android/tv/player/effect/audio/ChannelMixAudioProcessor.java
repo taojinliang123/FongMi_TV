@@ -27,7 +27,8 @@ public final class ChannelMixAudioProcessor extends BaseAudioProcessor {
     @Override
     protected AudioFormat onConfigure(AudioFormat inputAudioFormat) throws AudioProcessor.UnhandledAudioFormatException {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) {
-            throw new AudioProcessor.UnhandledAudioFormatException(inputAudioFormat);
+            // 编码直通（AC3/EAC3 等）不处理：返回 NOT_SET 让管线旁路本处理器，抛异常会报 Failed Runtime Check
+            return AudioFormat.NOT_SET;
         }
         return inputAudioFormat;
     }
