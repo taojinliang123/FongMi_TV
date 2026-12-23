@@ -10,13 +10,15 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * 声道模式软件处理（EXO 管线）：立体下混/单声道/左右反转/只左/只右。
- * 输出声道数与输入一致（下混只保留前左右、其余静音），模式切换即时生效无需重配管线。
+ * 音频软件处理（EXO 管线）：声道模式（立体下混/单声道/左右反转/只左/只右）、
+ * 平衡、中置增益、前级衰减、增益提升、响度与稳定性（动态压缩）。
+ * 输出声道数与输入一致，设置切换即时生效无需重配管线。
  * 仅处理 PCM16 与 float，其余编码直通（直通/透传时管线本身不走这里）。
  */
 public final class ChannelMixAudioProcessor extends BaseAudioProcessor {
 
     private volatile boolean bypass;
+    private float envelope;
 
     public void setBypass(boolean bypass) {
         this.bypass = bypass;
@@ -31,35 +33,48 @@ public final class ChannelMixAudioProcessor extends BaseAudioProcessor {
     }
 
     @Override
+    protected void onFlush() {
+        envelope = 0;
+    }
+
+    @Override
     public void queueInput(ByteBuffer inputBuffer) {
-        int mode = bypass ? AudioSetting.CHANNEL_AUTO : AudioSetting.resolveChannelMode(AudioSetting.getChannelMode(), inputAudioFormat.channelCount);
         int channels = inputAudioFormat.channelCount;
-        if (mode == AudioSetting.CHANNEL_AUTO || channels < 2 || !inputBuffer.hasRemaining()) {
+        if (bypass || !inputBuffer.hasRemaining()) {
             ByteBuffer output = replaceOutputBuffer(inputBuffer.remaining());
             output.put(inputBuffer);
             output.flip();
             return;
         }
-        if (inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT) processFloat(inputBuffer, mode, channels);
-        else processPcm16(inputBuffer, mode, channels);
+        Params params = new Params(channels);
+        if (!params.active) {
+            ByteBuffer output = replaceOutputBuffer(inputBuffer.remaining());
+            output.put(inputBuffer);
+            output.flip();
+            return;
+        }
+        if (inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT) processFloat(inputBuffer, params);
+        else processPcm16(inputBuffer, params);
     }
 
-    private void processPcm16(ByteBuffer input, int mode, int channels) {
+    private void processPcm16(ByteBuffer input, Params params) {
+        int channels = params.channels;
         int frameSize = channels * 2;
         int frames = input.remaining() / frameSize;
         ByteBuffer output = replaceOutputBuffer(frames * frameSize);
         output.order(ByteOrder.nativeOrder());
         input.order(ByteOrder.nativeOrder());
-        short[] frame = new short[channels];
+        float[] frame = new float[channels];
         for (int i = 0; i < frames; i++) {
-            for (int ch = 0; ch < channels; ch++) frame[ch] = input.getShort();
-            mix(frame, mode, channels);
-            for (int ch = 0; ch < channels; ch++) output.putShort(frame[ch]);
+            for (int ch = 0; ch < channels; ch++) frame[ch] = input.getShort() / 32768f;
+            process(frame, params);
+            for (int ch = 0; ch < channels; ch++) output.putShort((short) Math.round(clamp(frame[ch]) * 32767f));
         }
         output.flip();
     }
 
-    private void processFloat(ByteBuffer input, int mode, int channels) {
+    private void processFloat(ByteBuffer input, Params params) {
+        int channels = params.channels;
         int frameSize = channels * 4;
         int frames = input.remaining() / frameSize;
         ByteBuffer output = replaceOutputBuffer(frames * frameSize);
@@ -68,44 +83,34 @@ public final class ChannelMixAudioProcessor extends BaseAudioProcessor {
         float[] frame = new float[channels];
         for (int i = 0; i < frames; i++) {
             for (int ch = 0; ch < channels; ch++) frame[ch] = input.getFloat();
-            mix(frame, mode, channels);
-            for (int ch = 0; ch < channels; ch++) output.putFloat(frame[ch]);
+            process(frame, params);
+            for (int ch = 0; ch < channels; ch++) output.putFloat(clamp(frame[ch]));
         }
         output.flip();
     }
 
-    private void mix(short[] frame, int mode, int channels) {
-        switch (mode) {
-            case AudioSetting.CHANNEL_MONO -> {
-                int sum = 0;
-                for (short sample : frame) sum += sample;
-                short mono = (short) (sum / channels);
-                for (int ch = 0; ch < channels; ch++) frame[ch] = mono;
-            }
-            case AudioSetting.CHANNEL_REVERSE -> {
-                short left = frame[0];
-                frame[0] = frame[1];
-                frame[1] = left;
-            }
-            case AudioSetting.CHANNEL_LEFT -> fillFront(frame, frame[0]);
-            case AudioSetting.CHANNEL_RIGHT -> fillFront(frame, frame[1]);
-            case AudioSetting.CHANNEL_STEREO -> {
-                // 多声道下混到前左右：中置均分、环绕衰减叠加，其余静音
-                int left = frame[0];
-                int right = frame[1];
-                if (channels > 2) {
-                    left += frame[2] / 2;
-                    right += frame[2] / 2;
-                }
-                if (channels > 4) {
-                    left += frame[4] / 2;
-                    right += frame[5] / 2;
-                }
-                frame[0] = clamp(left);
-                frame[1] = clamp(right);
-                for (int ch = 2; ch < channels; ch++) frame[ch] = 0;
-            }
+    private void process(float[] frame, Params params) {
+        int channels = params.channels;
+        if (channels >= 2) mix(frame, params.mode, channels);
+        if (params.centerGain != 1f && channels > 2) frame[2] *= params.centerGain;
+        if (params.balanceLeft != 1f && channels >= 2) {
+            frame[0] *= params.balanceLeft;
+            frame[1] *= params.balanceRight;
         }
+        float peak = 0;
+        for (float sample : frame) peak = Math.max(peak, Math.abs(sample));
+        float gain = params.gain;
+        if (params.ratio > 1f) {
+            // 包络跟随：快攻慢放，阈值以上按 ratio 压缩，响度另加 makeup 提升
+            float coefficient = peak > envelope ? 0.01f : 0.0005f;
+            envelope += coefficient * (peak - envelope);
+            if (envelope > params.threshold) {
+                float compressed = params.threshold + (envelope - params.threshold) / params.ratio;
+                gain *= compressed / envelope;
+            }
+            gain *= params.makeup;
+        }
+        if (gain != 1f) for (int ch = 0; ch < channels; ch++) frame[ch] *= gain;
     }
 
     private void mix(float[] frame, int mode, int channels) {
@@ -124,6 +129,7 @@ public final class ChannelMixAudioProcessor extends BaseAudioProcessor {
             case AudioSetting.CHANNEL_LEFT -> fillFront(frame, frame[0]);
             case AudioSetting.CHANNEL_RIGHT -> fillFront(frame, frame[1]);
             case AudioSetting.CHANNEL_STEREO -> {
+                // 多声道下混到前左右：中置均分、环绕衰减叠加，其余静音
                 float left = frame[0];
                 float right = frame[1];
                 if (channels > 2) {
@@ -134,17 +140,11 @@ public final class ChannelMixAudioProcessor extends BaseAudioProcessor {
                     left += frame[4] / 2;
                     right += frame[5] / 2;
                 }
-                frame[0] = clamp(left);
-                frame[1] = clamp(right);
+                frame[0] = left;
+                frame[1] = right;
                 for (int ch = 2; ch < channels; ch++) frame[ch] = 0;
             }
         }
-    }
-
-    private void fillFront(short[] frame, short sample) {
-        frame[0] = sample;
-        frame[1] = sample;
-        for (int ch = 2; ch < frame.length; ch++) frame[ch] = 0;
     }
 
     private void fillFront(float[] frame, float sample) {
@@ -153,11 +153,41 @@ public final class ChannelMixAudioProcessor extends BaseAudioProcessor {
         for (int ch = 2; ch < frame.length; ch++) frame[ch] = 0;
     }
 
-    private short clamp(int value) {
-        return (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, value));
-    }
-
     private float clamp(float value) {
         return Math.max(-1f, Math.min(1f, value));
+    }
+
+    private static float millibelToGain(int millibel) {
+        return (float) Math.pow(10, millibel / 2000.0);
+    }
+
+    private static final class Params {
+
+        final int channels;
+        final int mode;
+        final float centerGain;
+        final float balanceLeft;
+        final float balanceRight;
+        final float gain;
+        final float ratio;
+        final float threshold;
+        final float makeup;
+        final boolean active;
+
+        Params(int channels) {
+            this.channels = channels;
+            mode = AudioSetting.resolveChannelMode(AudioSetting.getChannelMode(), channels);
+            centerGain = AudioSetting.isCenterGainAvailable(channels) ? millibelToGain(AudioSetting.getCenterGain()) : 1f;
+            int balance = AudioSetting.canBalanceChannel(mode) ? AudioSetting.getBalance() : 0;
+            balanceLeft = balance > 0 ? 1f - balance / 100f : 1f;
+            balanceRight = balance < 0 ? 1f + balance / 100f : 1f;
+            gain = millibelToGain(AudioSetting.getPreamp() + AudioSetting.getBoost());
+            int stability = AudioSetting.getStability();
+            boolean loudness = AudioSetting.isLoudnessEnabled();
+            ratio = loudness ? 3f : stability > 0 ? 1f + stability / 100f * 3f : 1f;
+            threshold = loudness ? 0.125f : 0.25f;
+            makeup = loudness ? 2f : 1f;
+            active = mode != AudioSetting.CHANNEL_AUTO || centerGain != 1f || balance != 0 || gain != 1f || ratio > 1f;
+        }
     }
 }
