@@ -42,20 +42,24 @@ public final class ChannelMixAudioProcessor extends BaseAudioProcessor {
     public void queueInput(ByteBuffer inputBuffer) {
         int channels = inputAudioFormat.channelCount;
         if (bypass || !inputBuffer.hasRemaining()) {
-            ByteBuffer output = replaceOutputBuffer(inputBuffer.remaining());
-            output.put(inputBuffer);
-            output.flip();
+            passThrough(inputBuffer);
             return;
         }
         Params params = new Params(channels);
         if (!params.active) {
-            ByteBuffer output = replaceOutputBuffer(inputBuffer.remaining());
-            output.put(inputBuffer);
-            output.flip();
+            passThrough(inputBuffer);
             return;
         }
         if (inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT) processFloat(inputBuffer, params);
         else processPcm16(inputBuffer, params);
+    }
+
+    private void passThrough(ByteBuffer inputBuffer) {
+        ByteBuffer output = replaceOutputBuffer(inputBuffer.remaining());
+        // replaceOutputBuffer 可能复用输入 buffer 本身，自拷贝会抛 The source buffer is this buffer
+        if (output != inputBuffer) output.put(inputBuffer);
+        else output.position(output.limit());
+        output.flip();
     }
 
     private void processPcm16(ByteBuffer input, Params params) {
