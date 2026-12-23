@@ -137,6 +137,14 @@ public class Setting {
         Prefers.put("adblock_enhance", enhance);
     }
 
+    public static boolean isAutoSwitchSource() {
+        return Prefers.getBoolean("auto_switch_source", true);
+    }
+
+    public static void putAutoSwitchSource(boolean auto) {
+        Prefers.put("auto_switch_source", auto);
+    }
+
     public static boolean isZhuyin() {
         return Prefers.getBoolean("zhuyin");
     }

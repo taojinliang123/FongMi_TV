@@ -382,6 +382,7 @@
     <string name="player_aac_track">Prefer aac track</string>
     <string name="player_adblock">Remove ads</string>
     <string name="player_adblock_enhance">Enhanced ad removal</string>
+    <string name="player_auto_switch_source">Auto switch source</string>
     <string name="player_tunnel">Tunnel mode</string>
     <string name="player_buffer">Buffer time</string>
     <string name="player_output_setting">Output settings</string>

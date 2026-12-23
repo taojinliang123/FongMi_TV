@@ -5,6 +5,7 @@ import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
+import com.fongmi.android.tv.setting.Setting;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -24,15 +25,15 @@ class VodFallbackPolicy {
     }
 
     void playbackError() {
-        fallbackToNextLineOrSource();
+        if (Setting.isAutoSwitchSource()) fallbackToNextLineOrSource();
     }
 
     void emptyFlag() {
-        fallbackToNextLineOrSource();
+        if (Setting.isAutoSwitchSource()) fallbackToNextLineOrSource();
     }
 
     void emptyDetail() {
-        fallbackToNextSource(false);
+        if (Setting.isAutoSwitchSource()) fallbackToNextSource(false);
     }
 
     void manualSwitchSource() {

@@ -50,6 +50,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.adblockText.setText(Setting.getSwitch(Setting.isAdblock()));
         mBinding.adblockEnhanceText.setText(Setting.getSwitch(Setting.isAdblockEnhance()));
         mBinding.adblockEnhance.setVisibility(Setting.isAdblock() ? View.VISIBLE : View.GONE);
+        mBinding.autoSwitchText.setText(Setting.getSwitch(Setting.isAutoSwitchSource()));
         mBinding.bufferText.setText(String.valueOf(PlayerSetting.getBuffer()));
         mBinding.backgroundText.setText((background = ResUtil.getStringArray(R.array.select_background))[PlayerSetting.getBackground()]);
     }
@@ -62,6 +63,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.output.setOnClickListener(this::onOutput);
         mBinding.adblock.setOnClickListener(this::setAdblock);
         mBinding.adblockEnhance.setOnClickListener(this::setAdblockEnhance);
+        mBinding.autoSwitch.setOnClickListener(this::setAutoSwitch);
         mBinding.background.setOnClickListener(this::onBackground);
         mBinding.buffer.setOnClickListener(this::onBuffer);
         mBinding.preload.setOnClickListener(this::onPreload);
@@ -165,6 +167,11 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     private void setAdblockEnhance(View view) {
         Setting.putAdblockEnhance(!Setting.isAdblockEnhance());
         mBinding.adblockEnhanceText.setText(Setting.getSwitch(Setting.isAdblockEnhance()));
+    }
+
+    private void setAutoSwitch(View view) {
+        Setting.putAutoSwitchSource(!Setting.isAutoSwitchSource());
+        mBinding.autoSwitchText.setText(Setting.getSwitch(Setting.isAutoSwitchSource()));
     }
 
     private void onPreload(View view) {

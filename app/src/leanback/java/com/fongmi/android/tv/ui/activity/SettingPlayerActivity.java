@@ -46,6 +46,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.engine.requestFocus();
         mBinding.adblockText.setText(Setting.getSwitch(Setting.isAdblock()));
         mBinding.adblockEnhanceText.setText(Setting.getSwitch(Setting.isAdblockEnhance()));
+        mBinding.autoSwitchText.setText(Setting.getSwitch(Setting.isAutoSwitchSource()));
         mBinding.bufferText.setText(String.valueOf(PlayerSetting.getBuffer()));
         mBinding.backgroundText.setText(Setting.getSwitch(PlayerSetting.isBackgroundOn()));
     }
@@ -58,6 +59,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.output.setOnClickListener(this::onOutputSetting);
         mBinding.adblock.setOnClickListener(this::setAdblock);
         mBinding.adblockEnhance.setOnClickListener(this::setAdblockEnhance);
+        mBinding.autoSwitch.setOnClickListener(this::setAutoSwitch);
         mBinding.background.setOnClickListener(this::onBackground);
         mBinding.buffer.setOnClickListener(this::onBuffer);
         mBinding.preload.setOnClickListener(this::onPreloadSetting);
@@ -75,10 +77,12 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         int nextFocusDownId = exo ? R.id.buffer : R.id.ua;
         boolean adblock = Setting.isAdblock();
         mBinding.adblockEnhance.setVisibility(adblock ? View.VISIBLE : View.GONE);
-        mBinding.adblock.setNextFocusDownId(adblock ? R.id.adblockEnhance : nextFocusDownId);
-        mBinding.background.setNextFocusDownId(nextFocusDownId);
+        mBinding.adblock.setNextFocusDownId(adblock ? R.id.adblockEnhance : R.id.autoSwitch);
+        mBinding.background.setNextFocusDownId(R.id.autoSwitch);
         mBinding.adblockEnhance.setNextFocusUpId(R.id.adblock);
-        mBinding.adblockEnhance.setNextFocusDownId(nextFocusDownId);
+        mBinding.adblockEnhance.setNextFocusDownId(R.id.autoSwitch);
+        mBinding.autoSwitch.setNextFocusUpId(adblock ? R.id.adblockEnhance : R.id.adblock);
+        mBinding.autoSwitch.setNextFocusDownId(nextFocusDownId);
         mBinding.ua.setNextFocusUpId(exo ? R.id.buffer : View.NO_ID);
     }
 
@@ -163,6 +167,11 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
     private void setAdblockEnhance(View view) {
         Setting.putAdblockEnhance(!Setting.isAdblockEnhance());
         mBinding.adblockEnhanceText.setText(Setting.getSwitch(Setting.isAdblockEnhance()));
+    }
+
+    private void setAutoSwitch(View view) {
+        Setting.putAutoSwitchSource(!Setting.isAutoSwitchSource());
+        mBinding.autoSwitchText.setText(Setting.getSwitch(Setting.isAutoSwitchSource()));
     }
 
     private void onPreloadSetting(View view) {
