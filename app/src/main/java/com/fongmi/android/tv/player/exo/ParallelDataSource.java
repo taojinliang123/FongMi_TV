@@ -230,6 +230,8 @@ public final class ParallelDataSource implements DataSource {
     }
 
     private void runWorker() {
+        Block[] blocks = this.blocks;
+        if (blocks == null) return;
         while (!closed) {
             int index;
             synchronized (lock) {
