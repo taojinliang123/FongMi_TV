@@ -161,14 +161,20 @@ public class Thunder implements Source.Extractor {
     }
 
     private String waitTorrentTask(ThunderRuntime.Task task, Selection selection) throws Exception {
-        for (int i = 0; i < 100; i++) {
+        // 有下载速度/进度增长就不超时；连续 10 秒无进展才放弃
+        long lastSize = -1;
+        for (int idle = 0; idle < 100; ) {
             synchronized (this) {
                 if (taskId != task || Thread.currentThread().isInterrupted()) throw new CancellationException();
                 ThunderRuntime.Status info = runtime().getTaskInfo(task);
                 if (info.taskStatus() == 3) throw new ExtractException(info.errorMessage());
-                info = runtime().getBtSubTaskInfo(task, selection.index());
-                if (info.taskStatus() == 3) throw new ExtractException(info.errorMessage());
-                if (info.taskStatus() != 0) return runtime().getLocalUrl(selection.media());
+                ThunderRuntime.Status sub = runtime().getBtSubTaskInfo(task, selection.index());
+                if (sub.taskStatus() == 3) throw new ExtractException(sub.errorMessage());
+                if (sub.taskStatus() != 0) return runtime().getLocalUrl(selection.media());
+                long size = Math.max(info.downloadSize(), sub.downloadSize());
+                if (info.downloadSpeed() > 0 || sub.downloadSpeed() > 0 || size > lastSize) idle = 0;
+                else idle++;
+                lastSize = Math.max(lastSize, size);
             }
             Thread.sleep(100);
         }
@@ -318,10 +324,15 @@ public class Thunder implements Source.Extractor {
         }
 
         private void waitDone(ThunderRuntime runtime, ThunderRuntime.Task taskId) throws Exception {
-            for (int i = 0; i < 100; i++) {
+            // 有下载速度/进度增长就不超时；连续 10 秒无进展才放弃
+            long lastSize = -1;
+            for (int idle = 0; idle < 100; ) {
                 ThunderRuntime.Status info = runtime.getTaskInfo(taskId);
                 if (info.taskStatus() == 3) throw new ExtractException(info.errorMessage());
                 if (info.taskStatus() == 2) return;
+                if (info.downloadSpeed() > 0 || info.downloadSize() > lastSize) idle = 0;
+                else idle++;
+                lastSize = Math.max(lastSize, info.downloadSize());
                 Thread.sleep(100);
             }
             throw new ExtractException(ResUtil.getString(R.string.error_play_timeout));

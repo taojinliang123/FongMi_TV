@@ -52,7 +52,7 @@ public final class RuntimeEntry implements ThunderRuntime {
     }
 
     private Status status(XLTaskInfo info) {
-        return new Status(info.getTaskStatus(), info.getErrorMsg());
+        return new Status(info.getTaskStatus(), info.getErrorMsg(), info.mDownloadSpeed, info.mDownloadSize);
     }
 
     @Override

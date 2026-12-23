@@ -34,7 +34,7 @@ public interface ThunderRuntime extends RuntimePlugin {
         String getRealUrl();
     }
 
-    record Status(int taskStatus, String errorMessage) {
+    record Status(int taskStatus, String errorMessage, long downloadSpeed, long downloadSize) {
     }
 
     record Media(String fileName, String size, String playUrl) {
