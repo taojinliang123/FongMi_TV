@@ -33,6 +33,18 @@ import okhttp3.logging.HttpLoggingInterceptor;
 public class OkHttp {
 
     private static final long TIMEOUT = TimeUnit.SECONDS.toMillis(30);
+    private static final ThreadLocal<String> CALL_TAG = new ThreadLocal<>();
+
+    /** 当前线程后续 newCall 自动打标记，供按标记取消（如旧搜索请求）。 */
+    public static void setCallTag(String tag) {
+        if (tag == null) CALL_TAG.remove();
+        else CALL_TAG.set(tag);
+    }
+
+    private static Request.Builder tagged(Request.Builder builder) {
+        String tag = CALL_TAG.get();
+        return tag == null ? builder : builder.tag(tag);
+    }
 
     private ResponseInterceptor responseInterceptor;
     private RequestInterceptor requestInterceptor;
@@ -140,7 +152,7 @@ public class OkHttp {
     }
 
     public static Call newCall(String url) {
-        return client().newCall(new Request.Builder().url(url).build());
+        return client().newCall(tagged(new Request.Builder().url(url)).build());
     }
 
     public static Call newCall(String url, String tag) {
@@ -148,7 +160,7 @@ public class OkHttp {
     }
 
     public static Call newCall(OkHttpClient client, String url) {
-        return client.newCall(new Request.Builder().url(url).build());
+        return client.newCall(tagged(new Request.Builder().url(url)).build());
     }
 
     public static Call newCall(OkHttpClient client, String url, String tag) {
@@ -156,7 +168,7 @@ public class OkHttp {
     }
 
     public static Call newCall(String url, Map<String, String> headers) {
-        return client().newCall(new Request.Builder().url(url).headers(Headers.of(headers)).build());
+        return client().newCall(tagged(new Request.Builder().url(url).headers(Headers.of(headers))).build());
     }
 
     public static Call newCall(String url, Map<String, String> headers, Auth.Context auth) {
@@ -164,11 +176,11 @@ public class OkHttp {
     }
 
     public static Call newCall(String url, Map<String, String> headers, ArrayMap<String, String> params) {
-        return client().newCall(new Request.Builder().url(buildUrl(url, params)).headers(Headers.of(headers)).build());
+        return client().newCall(tagged(new Request.Builder().url(buildUrl(url, params)).headers(Headers.of(headers))).build());
     }
 
     public static Call newCall(String url, Map<String, String> headers, RequestBody body) {
-        return client().newCall(new Request.Builder().url(url).headers(Headers.of(headers)).post(body).build());
+        return client().newCall(tagged(new Request.Builder().url(url).headers(Headers.of(headers)).post(body)).build());
     }
 
     public static Call newCall(String url, RequestBody body, String tag) {
@@ -176,7 +188,7 @@ public class OkHttp {
     }
 
     public static Call newCall(OkHttpClient client, String url, RequestBody body) {
-        return client.newCall(new Request.Builder().url(url).post(body).build());
+        return client.newCall(tagged(new Request.Builder().url(url).post(body)).build());
     }
 
     public static void cancel(String tag) {
