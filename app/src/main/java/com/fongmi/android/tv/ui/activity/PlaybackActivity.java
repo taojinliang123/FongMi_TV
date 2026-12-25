@@ -11,6 +11,8 @@ import android.os.IBinder;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
@@ -816,12 +818,34 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
             // 先断开并强制重建 Surface（GONE->VISIBLE 触发 surfaceDestroyed/Created），再绑新引擎
             playerView.setPlayer(null);
             View surfaceView = playerView.getVideoSurfaceView();
-            if (surfaceView != null) {
-                surfaceView.setVisibility(View.GONE);
-                surfaceView.post(() -> {
-                    surfaceView.setVisibility(View.VISIBLE);
+            if (surfaceView instanceof SurfaceView) {
+                // 等新 Surface 真正创建完成再绑，否则 EXO 拿到旧/无效 Surface configure 硬解失败
+                SurfaceHolder holder = ((SurfaceView) surfaceView).getHolder();
+                boolean[] bound = {false};
+                Runnable bind = () -> {
+                    if (bound[0]) return;
+                    bound[0] = true;
+                    Log.e("TV-Playback", "bindAfterSurfaceRecreate valid=" + holder.getSurface().isValid() + " size=" + surfaceView.getWidth() + "x" + surfaceView.getHeight());
                     playerView.setPlayer(player);
+                };
+                holder.addCallback(new SurfaceHolder.Callback() {
+                    @Override
+                    public void surfaceCreated(@NonNull SurfaceHolder h) {
+                        h.removeCallback(this);
+                        surfaceView.post(bind);
+                    }
+
+                    @Override
+                    public void surfaceChanged(@NonNull SurfaceHolder h, int format, int width, int height) {
+                    }
+
+                    @Override
+                    public void surfaceDestroyed(@NonNull SurfaceHolder h) {
+                    }
                 });
+                surfaceView.setVisibility(View.GONE);
+                surfaceView.post(() -> surfaceView.setVisibility(View.VISIBLE));
+                surfaceView.postDelayed(bind, 1000);
                 return;
             }
         }
