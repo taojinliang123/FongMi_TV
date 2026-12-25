@@ -11,8 +11,6 @@ import com.fongmi.android.tv.player.effect.video.ExoVideoEffectController;
 import com.fongmi.android.tv.player.effect.video.VideoEffectProfile;
 import com.fongmi.android.tv.setting.VideoSetting;
 
-import java.util.List;
-
 /**
  * Exo 效果门面（官方 API）。原定制版的 getVideoEffectsSupport/getAudioProcessingSupport 查询不存在于
  * 官方 Media3：视频效果改为默认可用（setVideoEffects 由官方管线处理），音频效果以系统 Equalizer
@@ -39,7 +37,8 @@ public final class ExoPlayerEffect implements PlayerEffect {
 
     public void setPlayer(ExoPlayer player) {
         this.player = player;
-        player.setVideoEffects(List.of());
+        // 不要无条件 setVideoEffects(空)：会激活 GL 视频管线，引擎切换后建 EGL surface 失败；
+        // 只在真有效果时由 applyVideoEffect 设置
     }
 
     public void release() {
