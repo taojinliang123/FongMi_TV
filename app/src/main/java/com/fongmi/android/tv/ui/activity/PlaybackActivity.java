@@ -811,8 +811,9 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
     private static void bindPlayerOutput(PlayerView playerView, Player player, int render) {
         Player previous = playerView.getPlayer();
-        boolean renderChanged = (playerView.getVideoSurfaceView() instanceof TextureView) != (render == OutputSetting.RENDER_TEXTURE);
-        if (previous != null && previous != player && renderChanged) playerView.setPlayer(null);
+        // 换引擎（player 变化）一律先断开：IJK 用过的 Surface 直接给 EXO 硬解会 Decoder Init Failed，
+        // 先 setPlayer(null) 让 PlayerView 重新走 surface 交接
+        if (previous != null && previous != player) playerView.setPlayer(null);
         // 官方 PlayerView 不支持运行时切换渲染面（定制版 setRender 已摘除），渲染面类型由布局 surface_type 决定，render 设置仅作保存
         playerView.setPlayer(player);
     }
