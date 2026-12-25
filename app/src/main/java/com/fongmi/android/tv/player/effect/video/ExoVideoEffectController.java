@@ -18,6 +18,7 @@ import java.util.List;
 public final class ExoVideoEffectController {
 
     private boolean configured;
+    private String appliedSignature;
 
     public void apply(ExoPlayer player, VideoEffectProfile profile) {
         if (profile.isNoOp()) {
@@ -37,13 +38,19 @@ public final class ExoVideoEffectController {
             clear(player);
             return;
         }
+        // 效果没变不重复 setVideoEffects：每次调用都强制 GL 管线重新配置，
+        // 引擎切换/轨道变化密集时撞上帧处理会报 VIDEO_FRAME_PROCESSING_FAILED
+        String signature = profile.getContrast() + "/" + profile.getBrightness() + "/" + profile.redGain() + "/" + profile.blueGain() + "/" + profile.getSaturation() + "/" + profile.getHue();
+        if (configured && signature.equals(appliedSignature)) return;
         player.setVideoEffects(effects);
         configured = true;
+        appliedSignature = signature;
     }
 
     public void clear(ExoPlayer player) {
         if (!configured) return;
         player.setVideoEffects(List.of());
         configured = false;
+        appliedSignature = null;
     }
 }
