@@ -847,9 +847,12 @@ public class PlayerManager implements ParseCallback {
     private void replaceEngine(PlayerEngine replacement) {
         PlayerEngine old = engine;
         player.removeListener(listener);
+        // 先断开并释放旧引擎再绑新引擎：旧引擎（尤其 IJK）还占着 Surface 时，
+        // 新 EXO 效果管线在同一 Surface 上建 EGL surface 会 EGL_BAD_ALLOC
+        player.clearVideoSurface();
+        old.release();
         engine = replacement;
         setPlayer(engine.getPlayer());
-        old.release();
     }
 
     public boolean browse(Result result, String key, MediaMetadata metadata, long startPositionMs) {
