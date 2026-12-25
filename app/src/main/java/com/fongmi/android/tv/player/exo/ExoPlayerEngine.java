@@ -59,6 +59,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     @Nullable private Runnable audioOutputListener;
     private EventLogger eventLogger;
     private boolean ffmpegRetried;
+    private boolean decoderInitRetried;
     private PlaySpec spec;
     private PlaySpec preloadSpec;
     private MediaItem preloadItem;
@@ -252,6 +253,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         this.spec = spec;
         this.endingMs = spec.getEnding();
         ffmpegRetried = false;
+        decoderInitRetried = false;
         session.clearPreloadAudioPreference();
         clearPreloadQueue();
         MediaItem item = MediaItemFactory.from(this.spec);
@@ -438,9 +440,31 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         return switch (e.errorCode) {
             case PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> seekToDefaultPosition();
             case PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED -> retryWithFfmpegExtractor();
+            case PlaybackException.ERROR_CODE_DECODER_INIT_FAILED -> retryDecoderInit(e);
             case PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> ErrorAction.REFRESH;
             default -> ErrorAction.FATAL;
         };
+    }
+
+    // 引擎切换后旧解码器实例可能未释放完，新 EXO 申请同一硬解被拒（Decoder Init Failed）：
+    // 记录原因链，延迟重试一次等释放完成；再失败才报错
+    private ErrorAction retryDecoderInit(PlaybackException e) {
+        StringBuilder chain = new StringBuilder();
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (chain.length() > 0) chain.append(" <- ");
+            chain.append(cause.getClass().getSimpleName()).append(": ").append(cause.getMessage());
+        }
+        Log.e("TV-Playback", "decoderInitFailed retried=" + decoderInitRetried + " position=" + player.getCurrentPosition() + " causes=" + chain);
+        if (decoderInitRetried) return ErrorAction.FATAL;
+        decoderInitRetried = true;
+        long position = player.getCurrentPosition();
+        boolean playWhenReady = player.getPlayWhenReady();
+        App.post(() -> {
+            player.prepare();
+            if (position > 0) player.seekTo(position);
+            player.setPlayWhenReady(playWhenReady);
+        }, 600);
+        return ErrorAction.RECOVERED;
     }
 
     private ErrorAction retryWithFfmpegExtractor() {
