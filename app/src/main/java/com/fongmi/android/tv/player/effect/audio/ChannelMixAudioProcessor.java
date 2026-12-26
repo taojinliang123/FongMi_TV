@@ -98,7 +98,7 @@ public final class ChannelMixAudioProcessor extends BaseAudioProcessor {
         int channels = params.channels;
         if (channels >= 2) mix(frame, params.mode, channels);
         if (params.centerGain != 1f && channels > 2) frame[2] *= params.centerGain;
-        if (params.balanceLeft != 1f && channels >= 2) {
+        if ((params.balanceLeft != 1f || params.balanceRight != 1f) && channels >= 2) {
             frame[0] *= params.balanceLeft;
             frame[1] *= params.balanceRight;
         }
@@ -141,10 +141,8 @@ public final class ChannelMixAudioProcessor extends BaseAudioProcessor {
                     left += frame[2] / 2;
                     right += frame[2] / 2;
                 }
-                if (channels > 4) {
-                    left += frame[4] / 2;
-                    right += frame[5] / 2;
-                }
+                if (channels > 4) left += frame[4] / 2;
+                if (channels > 5) right += frame[5] / 2;
                 frame[0] = left;
                 frame[1] = right;
                 for (int ch = 2; ch < channels; ch++) frame[ch] = 0;
