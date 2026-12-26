@@ -813,41 +813,51 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
     private static void bindPlayerOutput(PlayerView playerView, Player player, int render) {
         Player previous = playerView.getPlayer();
-        if (previous != null && previous != player) {
-            // 换引擎：IJK 用过的 Surface 直接给 EXO 硬解会 Decoder Init Failed（重试也无效），
-            // 先断开并强制重建 Surface（GONE->VISIBLE 触发 surfaceDestroyed/Created），再绑新引擎
+        if (previous != null && previous != player && playerView.getParent() instanceof ViewGroup parent) {
+            // 换引擎：照 TVBoxOS/Box 的 addDisplay——旧渲染面整个摘掉重建，不复用 IJK 用过的 Surface。
+            // PlayerView 被多处引用不能换实例，改为把 PlayerView 从父容器摘下再挂回，
+            // 强制 surfaceDestroyed/surfaceCreated 走一遍，新 Surface 创建完成再绑新引擎
             playerView.setPlayer(null);
-            View surfaceView = playerView.getVideoSurfaceView();
-            if (surfaceView instanceof SurfaceView) {
-                // 等新 Surface 真正创建完成再绑，否则 EXO 拿到旧/无效 Surface configure 硬解失败
-                SurfaceHolder holder = ((SurfaceView) surfaceView).getHolder();
-                boolean[] bound = {false};
-                Runnable bind = () -> {
-                    if (bound[0]) return;
-                    bound[0] = true;
-                    Log.e("TV-Playback", "bindAfterSurfaceRecreate valid=" + holder.getSurface().isValid() + " size=" + surfaceView.getWidth() + "x" + surfaceView.getHeight());
+            int index = parent.indexOfChild(playerView);
+            ViewGroup.LayoutParams params = playerView.getLayoutParams();
+            parent.removeView(playerView);
+            parent.post(() -> {
+                parent.addView(playerView, index, params);
+                View surfaceView = playerView.getVideoSurfaceView();
+                if (surfaceView instanceof SurfaceView) {
+                    SurfaceHolder holder = ((SurfaceView) surfaceView).getHolder();
+                    boolean[] bound = {false};
+                    Runnable bind = () -> {
+                        if (bound[0]) return;
+                        bound[0] = true;
+                        Log.e("TV-Playback", "bindAfterSurfaceRecreate valid=" + holder.getSurface().isValid() + " size=" + surfaceView.getWidth() + "x" + surfaceView.getHeight());
+                        playerView.setPlayer(player);
+                    };
+                    if (holder.getSurface().isValid()) {
+                        bind.run();
+                    } else {
+                        holder.addCallback(new SurfaceHolder.Callback() {
+                            @Override
+                            public void surfaceCreated(@NonNull SurfaceHolder h) {
+                                h.removeCallback(this);
+                                surfaceView.post(bind);
+                            }
+
+                            @Override
+                            public void surfaceChanged(@NonNull SurfaceHolder h, int format, int width, int height) {
+                            }
+
+                            @Override
+                            public void surfaceDestroyed(@NonNull SurfaceHolder h) {
+                            }
+                        });
+                        surfaceView.postDelayed(bind, 1000);
+                    }
+                } else {
                     playerView.setPlayer(player);
-                };
-                holder.addCallback(new SurfaceHolder.Callback() {
-                    @Override
-                    public void surfaceCreated(@NonNull SurfaceHolder h) {
-                        h.removeCallback(this);
-                        surfaceView.post(bind);
-                    }
-
-                    @Override
-                    public void surfaceChanged(@NonNull SurfaceHolder h, int format, int width, int height) {
-                    }
-
-                    @Override
-                    public void surfaceDestroyed(@NonNull SurfaceHolder h) {
-                    }
-                });
-                surfaceView.setVisibility(View.GONE);
-                surfaceView.post(() -> surfaceView.setVisibility(View.VISIBLE));
-                surfaceView.postDelayed(bind, 1000);
-                return;
-            }
+                }
+            });
+            return;
         }
         // 官方 PlayerView 不支持运行时切换渲染面（定制版 setRender 已摘除），渲染面类型由布局 surface_type 决定，render 设置仅作保存
         playerView.setPlayer(player);
