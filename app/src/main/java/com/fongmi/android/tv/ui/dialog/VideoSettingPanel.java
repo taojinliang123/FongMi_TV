@@ -295,11 +295,11 @@ final class VideoSettingPanel implements Player.Listener {
         applyEnabled(binding.saturation.getRoot(), enabled);
         applyEnabled(binding.contrast.getRoot(), enabled);
         applyEnabled(binding.brightness.getRoot(), enabled);
-        applyEnabled(binding.gamma.getRoot(), enabled);
+        applyEnabled(binding.gamma.getRoot(), false); // 官方 Media3 无伽马等价物，死设置不可选
         applyEnabled(binding.hue.getRoot(), enabled);
         applyEnabled(binding.temperature.getRoot(), enabled);
         applyEnabled(binding.sharpness.getRoot(), enabled && sharpnessSupported);
-        applyEnabled(binding.shadow.getRoot(), enabled);
+        applyEnabled(binding.shadow.getRoot(), false); // 官方 Media3 无暗部提升等价物，死设置不可选
     }
 
     private void updateEffectActions() {
