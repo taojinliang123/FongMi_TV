@@ -27,7 +27,7 @@ public final class ExoVideoEffectController {
         }
         List<Effect> effects = new ArrayList<>();
         if (!profile.isColorNoOp()) {
-            if (profile.getContrast() != 1.0f) effects.add(new Contrast(profile.getContrast()));
+            if (profile.getContrast() != 1.0f) effects.add(new Contrast(Math.clamp(profile.getContrast() - 1.0f, -1.0f, 1.0f)));
             if (profile.getBrightness() != 0.0f) effects.add(new Brightness(profile.getBrightness()));
             if (profile.redGain() != 1.0f || profile.blueGain() != 1.0f) effects.add(new RgbAdjustment.Builder().setRedScale(profile.redGain()).setGreenScale(1.0f).setBlueScale(profile.blueGain()).build());
         }
