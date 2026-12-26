@@ -125,7 +125,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         mBinding.cache.setOnClickListener(this::onCache);
         mBinding.backup.setOnClickListener(this::onBackup);
         mBinding.player.setOnClickListener(this::onPlayer);
-        mBinding.module.setOnClickListener(this::onModule);
+        mBinding.module.setVisibility(android.view.View.GONE); // 模块管理入口隐藏
         mBinding.download.setOnClickListener(this::onDownload);
         mBinding.danmaku.setOnClickListener(this::onDanmaku);
         mBinding.restore.setOnClickListener(this::onRestore);
