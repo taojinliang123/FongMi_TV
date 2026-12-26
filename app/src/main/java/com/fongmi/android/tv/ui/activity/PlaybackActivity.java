@@ -32,6 +32,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
+import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.session.MediaController;
 import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.SubtitleView;
@@ -813,8 +814,8 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
     private static void bindPlayerOutput(PlayerView playerView, Player player, int render) {
         Player previous = playerView.getPlayer();
-        if (previous != null && previous != player && playerView.getParent() instanceof ViewGroup parent) {
-            // 换引擎：照 TVBoxOS/Box 的 addDisplay——旧渲染面整个摘掉重建，不复用 IJK 用过的 Surface。
+        if (previous != null && previous != player && player instanceof ExoPlayer && playerView.getParent() instanceof ViewGroup parent) {
+            // 切回 EXO：照 TVBoxOS/Box 的 addDisplay——旧渲染面整个摘掉重建，不复用 IJK 用过的 Surface。
             // PlayerView 被多处引用不能换实例，改为把 PlayerView 从父容器摘下再挂回，
             // 强制 surfaceDestroyed/surfaceCreated 走一遍，新 Surface 创建完成再绑新引擎
             playerView.setPlayer(null);
