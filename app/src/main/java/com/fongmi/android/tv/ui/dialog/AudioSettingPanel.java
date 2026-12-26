@@ -319,6 +319,10 @@ final class AudioSettingPanel implements Player.Listener {
 
     private void setupOffsetSlider() {
         Slider slider = binding.offset.slider;
+        // 官方 Player 无音频偏移 API，死设置不可选
+        binding.offset.getRoot().setEnabled(false);
+        binding.offset.getRoot().setAlpha(0.4f);
+        slider.setEnabled(false);
         binding.offset.title.setText(R.string.audio_offset);
         slider.setContentDescription(binding.offset.title.getText());
         slider.clearOnChangeListeners();

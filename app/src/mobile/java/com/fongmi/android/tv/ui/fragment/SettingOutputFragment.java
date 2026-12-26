@@ -58,6 +58,11 @@ public class SettingOutputFragment extends BaseFragment {
         boolean vulkan = false;
         boolean motionSupported = exo ? Build.VERSION.SDK_INT >= Build.VERSION_CODES.O : vulkan;
         boolean showMpvOptions = false;
+        // 渲染面/杜比视界策略/运动补偿官方 Media3 无等价物，死设置不可选
+        for (View dead : new View[]{mBinding.render, mBinding.dolbyVisionOutput, mBinding.motion}) {
+            dead.setEnabled(false);
+            dead.setAlpha(0.4f);
+        }
         mBinding.tunnel.setVisibility(exo ? View.VISIBLE : View.GONE);
         mBinding.motion.setVisibility(motionSupported ? View.VISIBLE : View.GONE);
         mBinding.mpvGpuNext.setVisibility(showMpvOptions ? View.VISIBLE : View.GONE);

@@ -52,7 +52,8 @@ final class SubtitleOffsetPanel {
         item.slider.setValueTo(SubtitleOffsetUtil.MAX_OFFSET_MS);
         item.slider.setStepSize(STEP_MS);
         item.slider.setLabelFormatter(this::format);
-        item.slider.setEnabled(isAvailable() && (primary || hasSecondary()));
+        item.slider.setEnabled(false); // 官方 Media3 无字幕偏移 API，死设置不可选
+        item.getRoot().setAlpha(0.4f);
         item.slider.addOnChangeListener((slider, value, fromUser) -> {
             if (fromUser) setOffset(Math.round(value), primary);
         });
