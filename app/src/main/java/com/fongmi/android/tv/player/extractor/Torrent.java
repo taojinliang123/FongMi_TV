@@ -17,6 +17,7 @@ import org.libtorrent4j.AnnounceEntry;
 import org.libtorrent4j.FileStorage;
 import org.libtorrent4j.Priority;
 import org.libtorrent4j.SessionManager;
+import org.libtorrent4j.SessionParams;
 import org.libtorrent4j.SettingsPack;
 import org.libtorrent4j.swig.settings_pack;
 import org.libtorrent4j.TorrentHandle;
@@ -47,6 +48,7 @@ public class Torrent implements Source.Extractor {
     private static final String TAG = "TV-Playback";
 
     private SessionManager session;
+    private volatile boolean sessionReady;
     private volatile int diagGeneration;
     private TorrentHandle handle;
     private StreamServer server;
@@ -107,6 +109,7 @@ public class Torrent implements Source.Extractor {
         if ("magnet".equals(UriUtil.scheme(url))) {
             List<String> trackers = TrackerSubs.trackers();
             Log.i(TAG, "torrent fetchMagnet start subTrackers=" + trackers.size() + " magnet=" + url);
+            awaitSessionReady();
             byte[] metadata = session().fetchMagnet(withTrackers(url, trackers), 60, dir);
             Log.i(TAG, "torrent fetchMagnet done metadataBytes=" + (metadata == null ? 0 : metadata.length));
             if (metadata == null || metadata.length == 0) throw new ExtractException(ResUtil.getString(R.string.error_play_timeout));
@@ -152,22 +155,44 @@ public class Torrent implements Source.Extractor {
 
     private synchronized SessionManager session() {
         if (session == null) {
-            session = new SessionManager();
-            session.start();
-            // DHT/LSD/UPnP/NAT-PMP 显式开启（libtorrent 默认开，防 SessionManager 默认设置改掉）
+            // 设置先组好再 start(SessionParams)：start 后再 applySettings 稀疏包
+            // 会让监听/DHT 在默认设置下先起一遍，真机出现 listen=[] dhtRunning=false
             SettingsPack pack = new SettingsPack();
             pack.setEnableDht(true);
             pack.setEnableLsd(true);
             pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), true);
             pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), true);
-            session.applySettings(pack);
+            pack.listenInterfaces("0.0.0.0:6881,[::]:6881");
+            session = new SessionManager();
+            session.start(new SessionParams(pack));
             SettingsPack applied = session.settings();
             Log.i(TAG, "torrent session start dht=" + applied.isEnableDht() + " lsd=" + applied.isEnableLsd()
                     + " upnp=" + applied.getBoolean(settings_pack.bool_types.enable_upnp.swigValue())
                     + " natpmp=" + applied.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue())
+                    + " listenInterfaces=" + applied.listenInterfaces()
                     + " dhtRunning=" + session.isDhtRunning() + " listen=" + session.listenEndpoints());
         }
         return session;
+    }
+
+    /** 等监听端口与 DHT 就绪再解析/下载；15 秒超时也继续（tracker 还能工作），只等第一次。 */
+    private void awaitSessionReady() throws Exception {
+        if (sessionReady) return;
+        SessionManager current = session();
+        long start = System.currentTimeMillis();
+        boolean ready = false;
+        while (System.currentTimeMillis() - start < 15000) {
+            if (Thread.currentThread().isInterrupted()) throw new CancellationException();
+            if (!current.listenEndpoints().isEmpty() && current.isDhtRunning()) {
+                ready = true;
+                break;
+            }
+            Thread.sleep(200);
+        }
+        sessionReady = true;
+        Log.i(TAG, "torrent session ready=" + ready + " waitedMs=" + (System.currentTimeMillis() - start)
+                + " listen=" + current.listenEndpoints() + " dhtRunning=" + current.isDhtRunning()
+                + " dhtNodes=" + current.dhtNodes());
     }
 
     private String download(String url, TorrentInfo info, int index) throws Exception {
@@ -176,6 +201,7 @@ public class Torrent implements Source.Extractor {
         FileStorage files = info.files();
         Priority[] priorities = Priority.array(Priority.IGNORE, files.numFiles());
         priorities[index] = Priority.TOP_PRIORITY;
+        awaitSessionReady();
         session().download(info, dir, null, priorities, null, null);
         handle = session().find(info.infoHash());
         if (handle == null) throw new ExtractException(ResUtil.getString(R.string.error_play_url));
@@ -293,6 +319,7 @@ public class Torrent implements Source.Extractor {
         stop();
         if (session != null) session.stop();
         session = null;
+        sessionReady = false;
     }
 
     /** 本地 HTTP 流：Range 请求，未下载到的分片阻塞等待并提升截止优先级。 */
