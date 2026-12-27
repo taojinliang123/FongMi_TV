@@ -175,13 +175,13 @@ public class Torrent implements Source.Extractor {
         return session;
     }
 
-    /** 等监听端口与 DHT 就绪再解析/下载；15 秒超时也继续（tracker 还能工作），只等第一次。 */
+    /** 等监听端口与 DHT 就绪再解析/下载；60 秒超时也继续（tracker 还能工作），只等第一次。 */
     private void awaitSessionReady() throws Exception {
         if (sessionReady) return;
         SessionManager current = session();
         long start = System.currentTimeMillis();
         boolean ready = false;
-        while (System.currentTimeMillis() - start < 15000) {
+        while (System.currentTimeMillis() - start < 60000) {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException();
             if (!current.listenEndpoints().isEmpty() && current.isDhtRunning()) {
                 ready = true;
@@ -284,9 +284,9 @@ public class Torrent implements Source.Extractor {
     }
 
     private void waitProgress(TorrentHandle handle) throws Exception {
-        // 有下载速度/进度增长就不超时；连续 10 秒无进展才放弃（与迅雷一致）
+        // 有下载速度/进度增长就不超时；连续 60 秒无进展才放弃（与迅雷一致）
         long lastDone = -1;
-        for (int idle = 0; idle < 100; ) {
+        for (int idle = 0; idle < 600; ) {
             if (Thread.currentThread().isInterrupted() || this.handle != handle) throw new CancellationException();
             TorrentStatus status = handle.status();
             if (status.errorCode() != null && status.errorCode().isError()) throw new ExtractException(status.errorCode().getMessage());
