@@ -161,9 +161,9 @@ public class Thunder implements Source.Extractor {
     }
 
     private String waitTorrentTask(ThunderRuntime.Task task, Selection selection) throws Exception {
-        // 有下载速度/进度增长就不超时；连续 10 秒无进展才放弃
+        // 有下载速度/进度增长就不超时；连续 60 秒无进展才放弃
         long lastSize = -1;
-        for (int idle = 0; idle < 100; ) {
+        for (int idle = 0; idle < 600; ) {
             synchronized (this) {
                 if (taskId != task || Thread.currentThread().isInterrupted()) throw new CancellationException();
                 ThunderRuntime.Status info = runtime().getTaskInfo(task);
@@ -324,9 +324,9 @@ public class Thunder implements Source.Extractor {
         }
 
         private void waitDone(ThunderRuntime runtime, ThunderRuntime.Task taskId) throws Exception {
-            // 有下载速度/进度增长就不超时；连续 10 秒无进展才放弃
+            // 有下载速度/进度增长就不超时；连续 60 秒无进展才放弃
             long lastSize = -1;
-            for (int idle = 0; idle < 100; ) {
+            for (int idle = 0; idle < 600; ) {
                 ThunderRuntime.Status info = runtime.getTaskInfo(taskId);
                 if (info.taskStatus() == 3) throw new ExtractException(info.errorMessage());
                 if (info.taskStatus() == 2) return;
