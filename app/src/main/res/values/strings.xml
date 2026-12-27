@@ -383,6 +383,14 @@
     <string name="player_adblock">Remove ads</string>
     <string name="player_adblock_enhance">Enhanced ad removal</string>
     <string name="player_auto_switch_source">Auto switch source</string>
+    <string name="player_magnet_engine">Magnet engine</string>
+    <string name="player_magnet_thunder">Thunder</string>
+    <string name="player_magnet_torrent">Torrent</string>
+    <string name="player_magnet_both">Thunder + Torrent</string>
+    <string name="player_magnet_tracker_subs">Tracker subscriptions</string>
+    <string name="player_magnet_tracker_subs_hint">One subscription URL per line</string>
+    <string name="player_magnet_proxy">Tracker proxy prefix</string>
+    <string name="player_magnet_proxy_hint">Prepended to subscription URLs, e.g. https://v6.gh-proxy.org/</string>
     <string name="player_tunnel">Tunnel mode</string>
     <string name="player_buffer">Buffer time</string>
     <string name="player_output_setting">Output settings</string>

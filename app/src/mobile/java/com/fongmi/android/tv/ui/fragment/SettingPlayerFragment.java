@@ -14,11 +14,13 @@ import com.fongmi.android.tv.databinding.FragmentSettingPlayerBinding;
 import com.fongmi.android.tv.impl.BufferListener;
 import com.fongmi.android.tv.impl.UaListener;
 import com.fongmi.android.tv.player.DecodeMode;
+import com.fongmi.android.tv.setting.MagnetSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.fongmi.android.tv.ui.base.BaseFragment;
 import com.fongmi.android.tv.ui.dialog.BufferDialog;
+import com.fongmi.android.tv.ui.dialog.MagnetSettingDialogs;
 import com.fongmi.android.tv.ui.dialog.UaDialog;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -51,6 +53,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.adblockEnhanceText.setText(Setting.getSwitch(Setting.isAdblockEnhance()));
         mBinding.adblockEnhance.setVisibility(Setting.isAdblock() ? View.VISIBLE : View.GONE);
         mBinding.autoSwitchText.setText(Setting.getSwitch(Setting.isAutoSwitchSource()));
+        updateMagnet();
         mBinding.bufferText.setText(String.valueOf(PlayerSetting.getBuffer()));
         mBinding.backgroundText.setText((background = ResUtil.getStringArray(R.array.select_background))[PlayerSetting.getBackground()]);
     }
@@ -64,6 +67,9 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.adblock.setOnClickListener(this::setAdblock);
         mBinding.adblockEnhance.setOnClickListener(this::setAdblockEnhance);
         mBinding.autoSwitch.setOnClickListener(this::setAutoSwitch);
+        mBinding.magnetEngine.setOnClickListener(view -> MagnetSettingDialogs.showEngine(requireActivity(), this::updateMagnet));
+        mBinding.magnetTrackerSubs.setOnClickListener(view -> MagnetSettingDialogs.showTrackerSubs(requireActivity()));
+        mBinding.magnetProxy.setOnClickListener(view -> MagnetSettingDialogs.showProxy(requireActivity()));
         mBinding.background.setOnClickListener(this::onBackground);
         mBinding.buffer.setOnClickListener(this::onBuffer);
         mBinding.preload.setOnClickListener(this::onPreload);
@@ -172,6 +178,15 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     private void setAutoSwitch(View view) {
         Setting.putAutoSwitchSource(!Setting.isAutoSwitchSource());
         mBinding.autoSwitchText.setText(Setting.getSwitch(Setting.isAutoSwitchSource()));
+        updateMagnet();
+    }
+
+    // 选迅雷时收起 Tracker 订阅/代理，选 torrent 或迅雷+torrent 时展开
+    private void updateMagnet() {
+        mBinding.magnetEngineText.setText(MagnetSettingDialogs.engineLabels(requireActivity())[MagnetSetting.getEngine()]);
+        int visibility = MagnetSetting.useTorrent() ? View.VISIBLE : View.GONE;
+        mBinding.magnetTrackerSubs.setVisibility(visibility);
+        mBinding.magnetProxy.setVisibility(visibility);
     }
 
     private void onPreload(View view) {

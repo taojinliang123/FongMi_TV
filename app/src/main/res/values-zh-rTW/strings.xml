@@ -381,6 +381,14 @@
     <string name="player_adblock">智慧去廣</string>
     <string name="player_adblock_enhance">去廣告增強</string>
     <string name="player_auto_switch_source">自動換源</string>
+    <string name="player_magnet_engine">磁力種子引擎</string>
+    <string name="player_magnet_thunder">迅雷</string>
+    <string name="player_magnet_torrent">torrent</string>
+    <string name="player_magnet_both">迅雷+torrent</string>
+    <string name="player_magnet_tracker_subs">Tracker 訂閱地址</string>
+    <string name="player_magnet_tracker_subs_hint">每行一個訂閱地址</string>
+    <string name="player_magnet_proxy">代理前綴</string>
+    <string name="player_magnet_proxy_hint">更新 Tracker 時拼在訂閱地址前面，如 https://v6.gh-proxy.org/</string>
     <string name="player_tunnel">隧道模式</string>
     <string name="player_buffer">緩衝時間</string>
     <string name="player_output_setting">輸出設定</string>

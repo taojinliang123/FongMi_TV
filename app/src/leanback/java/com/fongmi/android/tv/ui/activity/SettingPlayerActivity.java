@@ -13,10 +13,12 @@ import com.fongmi.android.tv.databinding.ActivitySettingPlayerBinding;
 import com.fongmi.android.tv.impl.BufferListener;
 import com.fongmi.android.tv.impl.UaListener;
 import com.fongmi.android.tv.player.DecodeMode;
+import com.fongmi.android.tv.setting.MagnetSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.dialog.BufferDialog;
+import com.fongmi.android.tv.ui.dialog.MagnetSettingDialogs;
 import com.fongmi.android.tv.ui.dialog.UaDialog;
 import com.fongmi.android.tv.utils.ResUtil;
 
@@ -47,6 +49,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.adblockText.setText(Setting.getSwitch(Setting.isAdblock()));
         mBinding.adblockEnhanceText.setText(Setting.getSwitch(Setting.isAdblockEnhance()));
         mBinding.autoSwitchText.setText(Setting.getSwitch(Setting.isAutoSwitchSource()));
+        updateMagnet();
         mBinding.bufferText.setText(String.valueOf(PlayerSetting.getBuffer()));
         mBinding.backgroundText.setText(Setting.getSwitch(PlayerSetting.isBackgroundOn()));
     }
@@ -60,6 +63,9 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.adblock.setOnClickListener(this::setAdblock);
         mBinding.adblockEnhance.setOnClickListener(this::setAdblockEnhance);
         mBinding.autoSwitch.setOnClickListener(this::setAutoSwitch);
+        mBinding.magnetEngine.setOnClickListener(view -> MagnetSettingDialogs.showEngine(this, this::updateMagnet));
+        mBinding.magnetTrackerSubs.setOnClickListener(view -> MagnetSettingDialogs.showTrackerSubs(this));
+        mBinding.magnetProxy.setOnClickListener(view -> MagnetSettingDialogs.showProxy(this));
         mBinding.background.setOnClickListener(this::onBackground);
         mBinding.buffer.setOnClickListener(this::onBuffer);
         mBinding.preload.setOnClickListener(this::onPreloadSetting);
@@ -82,8 +88,26 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.adblockEnhance.setNextFocusUpId(R.id.adblock);
         mBinding.adblockEnhance.setNextFocusDownId(R.id.autoSwitch);
         mBinding.autoSwitch.setNextFocusUpId(adblock ? R.id.adblockEnhance : R.id.adblock);
-        mBinding.autoSwitch.setNextFocusDownId(nextFocusDownId);
+        mBinding.autoSwitch.setNextFocusDownId(R.id.magnetEngine);
+        mBinding.magnetEngine.setNextFocusUpId(R.id.autoSwitch);
         mBinding.ua.setNextFocusUpId(exo ? R.id.buffer : View.NO_ID);
+    }
+
+    // 选迅雷时收起 Tracker 订阅/代理，选 torrent 或迅雷+torrent 时展开，焦点链随之切换
+    private void updateMagnet() {
+        mBinding.magnetEngineText.setText(MagnetSettingDialogs.engineLabels(this)[MagnetSetting.getEngine()]);
+        boolean torrent = MagnetSetting.useTorrent();
+        int visibility = torrent ? View.VISIBLE : View.GONE;
+        mBinding.magnetTrackerSubs.setVisibility(visibility);
+        mBinding.magnetProxy.setVisibility(visibility);
+        int below = PlayerSetting.isExo() ? R.id.buffer : R.id.ua;
+        mBinding.magnetEngine.setNextFocusDownId(torrent ? R.id.magnetTrackerSubs : below);
+        mBinding.magnetTrackerSubs.setNextFocusUpId(R.id.magnetEngine);
+        mBinding.magnetTrackerSubs.setNextFocusDownId(R.id.magnetProxy);
+        mBinding.magnetProxy.setNextFocusUpId(R.id.magnetTrackerSubs);
+        mBinding.magnetProxy.setNextFocusDownId(below);
+        mBinding.buffer.setNextFocusUpId(torrent ? R.id.magnetProxy : R.id.magnetEngine);
+        mBinding.ua.setNextFocusUpId(torrent ? R.id.magnetProxy : R.id.magnetEngine);
     }
 
     private void setEngine(View view) {
@@ -172,6 +196,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
     private void setAutoSwitch(View view) {
         Setting.putAutoSwitchSource(!Setting.isAutoSwitchSource());
         mBinding.autoSwitchText.setText(Setting.getSwitch(Setting.isAutoSwitchSource()));
+        updateMagnet();
     }
 
     private void onPreloadSetting(View view) {
