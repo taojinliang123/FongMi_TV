@@ -63,3 +63,7 @@
 -keep class dev.jdtech.mpv.** { *; }
 -keepclassmembers class dev.jdtech.mpv.** { *; }
 -dontwarn dev.jdtech.mpv.**
+
+# libtorrent4j JNI
+-keep class org.libtorrent4j.** { *; }
+-dontwarn org.libtorrent4j.**

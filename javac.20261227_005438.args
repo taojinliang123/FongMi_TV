@@ -1,0 +1,9 @@
+-proc:none
+-d
+/tmp/ltcheck
+-cp
+/home/hatch/workspace/aar-fix/android-sdk/platforms/android-37.0/android.jar:/tmp/lt4j/libtorrent4j.jar:/tmp/lt4j/nanohttpd.jar:/tmp/lt4j/okhttp.jar:/tmp/lt4j/okio.jar:/tmp/lt4j/kotlin-stdlib.jar
+-sourcepath
+app/src/main/java:catvod/src/main/java
+app/src/main/java/com/fongmi/android/tv/player/extractor/Torrent.java
+app/src/main/java/com/fongmi/android/tv/player/extractor/Magnet.java

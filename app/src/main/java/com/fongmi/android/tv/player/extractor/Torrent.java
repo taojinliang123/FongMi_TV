@@ -1,0 +1,301 @@
+package com.fongmi.android.tv.player.extractor;
+
+import android.net.Uri;
+
+import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.bean.Episode;
+import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.exception.ExtractException;
+import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.utils.TorrentUrl;
+import com.github.catvod.utils.Crypto;
+import com.github.catvod.utils.Path;
+import com.github.catvod.utils.UriUtil;
+
+import org.libtorrent4j.AnnounceEntry;
+import org.libtorrent4j.FileStorage;
+import org.libtorrent4j.Priority;
+import org.libtorrent4j.SessionManager;
+import org.libtorrent4j.TorrentHandle;
+import org.libtorrent4j.TorrentInfo;
+import org.libtorrent4j.TorrentStatus;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.RandomAccessFile;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CancellationException;
+
+import fi.iki.elonen.NanoHTTPD;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+
+/**
+ * torrent 引擎（libtorrent4j）：磁力/.torrent 解析出文件列表（复用 Thunder 的
+ * TorrentUrl 选文件机制），选中文件顺序下载并经本地 HTTP 服务 Range 流式播放。
+ */
+public class Torrent implements Source.Extractor {
+
+    private SessionManager session;
+    private TorrentHandle handle;
+    private StreamServer server;
+    private File mediaFile;
+    private long mediaOffset;
+    private long mediaSize;
+    private int pieceLength;
+
+    @Override
+    public boolean match(Uri uri) {
+        return "magnet".equals(UriUtil.scheme(uri)) || Thunder.Parser.isTorrent(uri.toString());
+    }
+
+    @Override
+    public String fetch(Result result) throws Exception {
+        return fetch(result, result.getUrl().v());
+    }
+
+    @Override
+    public String fetch(Result result, String id) throws Exception {
+        if (Thread.currentThread().isInterrupted()) throw new CancellationException();
+        result.setDirect();
+        String url = TorrentUrl.original(result.getUrl().v());
+        TorrentUrl selected = TorrentUrl.match(id) ? TorrentUrl.from(id) : null;
+        File cached = result.getTorrentFile();
+        TorrentInfo info = readInfo(url, cached);
+        List<Episode> episodes = episodes(url, info);
+        if (episodes.isEmpty()) throw new ExtractException(ResUtil.getString(R.string.error_play_url));
+        int position = findSelected(episodes, selected);
+        episodes.get(position).setSelected(true);
+        if (cached == null || !cached.isFile()) {
+            result.setTorrentFile(torrentFile(url));
+            result.setResolvedEpisodes(episodes);
+            return url;
+        }
+        result.setResolvedEpisodes(List.of());
+        return download(url, info, position);
+    }
+
+    @Override
+    public String fetch(String url) throws Exception {
+        throw new ExtractException(ResUtil.getString(R.string.error_play_url));
+    }
+
+    private File dir(String url) {
+        return Path.cache("torrent/" + Crypto.md5(url));
+    }
+
+    private File torrentFile(String url) {
+        return new File(dir(url), "source.torrent");
+    }
+
+    private TorrentInfo readInfo(String url, File cached) throws Exception {
+        if (cached != null && cached.isFile()) return new TorrentInfo(cached);
+        File dir = dir(url);
+        dir.mkdirs();
+        File torrent = torrentFile(url);
+        if ("magnet".equals(UriUtil.scheme(url))) {
+            byte[] metadata = session().fetchMagnet(url, 60, dir);
+            if (metadata == null || metadata.length == 0) throw new ExtractException(ResUtil.getString(R.string.error_play_timeout));
+            Files.write(torrent.toPath(), metadata);
+        } else if (url.startsWith("http")) {
+            try (Response response = new OkHttpClient().newCall(new Request.Builder().url(url).build()).execute()) {
+                if (!response.isSuccessful() || response.body() == null) throw new ExtractException(ResUtil.getString(R.string.error_play_url));
+                Files.write(torrent.toPath(), response.body().bytes());
+            }
+        } else {
+            try (InputStream input = Path.open(UriUtil.uri(url), "Unable to open torrent file")) {
+                Files.copy(input, torrent.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+        return new TorrentInfo(torrent);
+    }
+
+    private List<Episode> episodes(String url, TorrentInfo info) {
+        FileStorage files = info.files();
+        List<Episode> episodes = new ArrayList<>();
+        for (int i = 0; i < files.numFiles(); i++) {
+            if (files.padFileAt(i)) continue;
+            String name = files.fileName(i);
+            episodes.add(Episode.create(name, formatSize(files.fileSize(i)), new TorrentUrl(url, name, i).url()));
+        }
+        return episodes;
+    }
+
+    private int findSelected(List<Episode> episodes, TorrentUrl selected) {
+        if (selected == null) return 0;
+        for (int i = 0; i < episodes.size(); i++) {
+            TorrentUrl item = TorrentUrl.from(episodes.get(i).getUrl());
+            if (item.index() == selected.index() && item.name().equals(selected.name())) return i;
+        }
+        throw new IllegalArgumentException("Torrent file is no longer available");
+    }
+
+    private String formatSize(long size) {
+        if (size >= 1L << 30) return String.format(Locale.ROOT, "%.2f GB", size / (double) (1L << 30));
+        if (size >= 1L << 20) return String.format(Locale.ROOT, "%.1f MB", size / (double) (1L << 20));
+        return String.format(Locale.ROOT, "%.1f KB", size / 1024.0);
+    }
+
+    private synchronized SessionManager session() {
+        if (session == null) {
+            session = new SessionManager();
+            session.start();
+        }
+        return session;
+    }
+
+    private String download(String url, TorrentInfo info, int index) throws Exception {
+        stop();
+        File dir = dir(url);
+        FileStorage files = info.files();
+        Priority[] priorities = Priority.array(Priority.IGNORE, files.numFiles());
+        priorities[index] = Priority.TOP_PRIORITY;
+        session().download(info, dir, null, priorities, null, null);
+        handle = session().find(info.infoHash());
+        if (handle == null) throw new ExtractException(ResUtil.getString(R.string.error_play_url));
+        addTrackers(handle);
+        int firstPiece = files.pieceIndexAtFile(index);
+        int lastPiece = files.lastPieceIndexAtFile(index);
+        handle.setSequentialRange(firstPiece, lastPiece);
+        handle.setPieceDeadline(firstPiece, 0);
+        mediaFile = new File(dir, files.filePath(index));
+        mediaOffset = files.fileOffset(index);
+        mediaSize = files.fileSize(index);
+        pieceLength = info.pieceLength();
+        waitProgress(handle);
+        server = new StreamServer();
+        server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false);
+        return "http://127.0.0.1:" + server.getListeningPort() + "/stream";
+    }
+
+    /** Tracker 订阅加入（见 TrackerSubs）；无订阅时只靠磁力自带 tracker + DHT。 */
+    private void addTrackers(TorrentHandle handle) {
+        for (String tracker : TrackerSubs.trackers()) {
+            try {
+                handle.addTracker(new AnnounceEntry(tracker));
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
+    private void waitProgress(TorrentHandle handle) throws Exception {
+        // 有下载速度/进度增长就不超时；连续 10 秒无进展才放弃（与迅雷一致）
+        long lastDone = -1;
+        for (int idle = 0; idle < 100; ) {
+            if (Thread.currentThread().isInterrupted() || this.handle != handle) throw new CancellationException();
+            TorrentStatus status = handle.status();
+            if (status.errorCode() != null && status.errorCode().isError()) throw new ExtractException(status.errorCode().getMessage());
+            if (status.totalDone() > 0) return;
+            if (status.downloadRate() > 0 || status.totalDone() > lastDone) idle = 0;
+            else idle++;
+            lastDone = Math.max(lastDone, status.totalDone());
+            Thread.sleep(100);
+        }
+        throw new ExtractException(ResUtil.getString(R.string.error_play_timeout));
+    }
+
+    @Override
+    public synchronized void stop() {
+        if (server != null) server.stop();
+        server = null;
+        if (handle != null && session != null) session.remove(handle);
+        handle = null;
+    }
+
+    @Override
+    public synchronized void exit() {
+        stop();
+        if (session != null) session.stop();
+        session = null;
+    }
+
+    /** 本地 HTTP 流：Range 请求，未下载到的分片阻塞等待并提升截止优先级。 */
+    private class StreamServer extends NanoHTTPD {
+
+        StreamServer() {
+            super(0);
+        }
+
+        @Override
+        public Response serve(IHTTPSession session) {
+            try {
+                long size = mediaSize;
+                long start = 0;
+                long end = size - 1;
+                String range = session.getHeaders().get("range");
+                if (range != null && range.startsWith("bytes=")) {
+                    String[] parts = range.substring(6).split("-", 2);
+                    if (!parts[0].isEmpty()) start = Long.parseLong(parts[0]);
+                    if (parts.length > 1 && !parts[1].isEmpty()) end = Math.min(end, Long.parseLong(parts[1]));
+                }
+                if (start > end) return newFixedLengthResponse(Response.Status.RANGE_NOT_SATISFIABLE, "text/plain", "");
+                InputStream stream = new PieceInputStream(start, end - start + 1);
+                Response response = newFixedLengthResponse(range == null ? Response.Status.OK : Response.Status.PARTIAL_CONTENT, "video/mp4", stream, end - start + 1);
+                response.addHeader("Accept-Ranges", "bytes");
+                if (range != null) response.addHeader("Content-Range", "bytes " + start + "-" + end + "/" + size);
+                return response;
+            } catch (Exception e) {
+                return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", String.valueOf(e.getMessage()));
+            }
+        }
+
+    }
+
+    private class PieceInputStream extends InputStream {
+
+        private final RandomAccessFile file;
+        private long position;
+        private long remaining;
+
+        PieceInputStream(long start, long length) throws IOException {
+            this.file = new RandomAccessFile(mediaFile, "r");
+            this.position = start;
+            this.remaining = length;
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] one = new byte[1];
+            int read = read(one, 0, 1);
+            return read < 0 ? -1 : one[0] & 0xff;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            if (remaining <= 0) return -1;
+            awaitPiece(position);
+            file.seek(position);
+            int read = file.read(buffer, offset, (int) Math.min(length, remaining));
+            if (read < 0) return -1;
+            position += read;
+            remaining -= read;
+            return read;
+        }
+
+        private void awaitPiece(long pos) throws IOException {
+            TorrentHandle current = handle;
+            if (current == null || pieceLength <= 0) return;
+            int piece = (int) ((mediaOffset + pos) / pieceLength);
+            current.setPieceDeadline(piece, 0);
+            for (int i = 0; i < 600 && !current.havePiece(piece); i++) {
+                if (handle != current) throw new IOException("Torrent stopped");
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(e);
+                }
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            file.close();
+        }
+    }
+}

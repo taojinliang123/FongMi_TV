@@ -1,0 +1,59 @@
+package com.fongmi.android.tv.player.extractor;
+
+import android.net.Uri;
+
+import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.setting.MagnetSetting;
+
+import java.util.concurrent.CancellationException;
+
+/** 磁力种子引擎路由：迅雷 / torrent / 迅雷优先失败切 torrent。 */
+public class Magnet implements Source.Extractor {
+
+    private final Thunder thunder = new Thunder();
+    private final Torrent torrent = new Torrent();
+
+    @Override
+    public boolean match(Uri uri) {
+        return thunder.match(uri);
+    }
+
+    @Override
+    public String fetch(Result result) throws Exception {
+        return fetch(result, result.getUrl().v());
+    }
+
+    @Override
+    public String fetch(Result result, String id) throws Exception {
+        int engine = MagnetSetting.getEngine();
+        if (engine == MagnetSetting.ENGINE_TORRENT && torrent.match(result.getUrl().uri())) return torrent.fetch(result, id);
+        if (engine == MagnetSetting.ENGINE_BOTH && torrent.match(result.getUrl().uri())) {
+            try {
+                return thunder.fetch(result, id);
+            } catch (CancellationException e) {
+                throw e;
+            } catch (Exception e) {
+                if (Thread.currentThread().isInterrupted()) throw new CancellationException();
+                return torrent.fetch(result, id);
+            }
+        }
+        return thunder.fetch(result, id);
+    }
+
+    @Override
+    public String fetch(String url) throws Exception {
+        return thunder.fetch(url);
+    }
+
+    @Override
+    public void stop() {
+        thunder.stop();
+        torrent.stop();
+    }
+
+    @Override
+    public void exit() {
+        thunder.exit();
+        torrent.exit();
+    }
+}
