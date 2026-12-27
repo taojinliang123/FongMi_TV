@@ -41,7 +41,8 @@ public final class MagnetSettingDialogs {
 
     public static void showProxy(Context context) {
         EditText input = new EditText(context);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setMinLines(3);
         input.setHint(R.string.player_magnet_proxy_hint);
         input.setText(MagnetSetting.getProxy());
         new MaterialAlertDialogBuilder(context).setTitle(R.string.player_magnet_proxy).setView(input)

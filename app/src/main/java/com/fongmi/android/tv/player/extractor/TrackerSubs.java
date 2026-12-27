@@ -17,8 +17,9 @@ import okhttp3.Request;
 import okhttp3.Response;
 
 /**
- * Tracker 订阅：按订阅地址（每行一个）拉取 tracker 列表，更新时把代理前缀
- * 拼在订阅地址前面（如 https://v6.gh-proxy.org/ + https://raw.githubusercontent.com/...）。
+ * Tracker 订阅：按订阅地址（每行一个）拉取 tracker 列表。每个订阅先直连，
+ * 失败后按代理列表（每行一个前缀）顺序逐个拼在订阅地址前面重试
+ * （如 https://v6.gh-proxy.org/ + https://raw.githubusercontent.com/...），第一个成功即用。
  * 结果缓存 24 小时；拉取失败用旧缓存，无缓存返回空（只靠磁力自带 tracker + DHT）。
  */
 final class TrackerSubs {
@@ -50,18 +51,28 @@ final class TrackerSubs {
     }
 
     private static List<String> fetch(List<String> subs) {
-        String proxy = MagnetSetting.getProxy();
+        List<String> proxies = MagnetSetting.getProxies();
         Set<String> trackers = new LinkedHashSet<>();
         OkHttpClient client = new OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build();
         for (String sub : subs) {
-            String url = proxy.isEmpty() ? sub : proxy + sub;
-            try (Response response = client.newCall(new Request.Builder().url(url).build()).execute()) {
-                if (!response.isSuccessful() || response.body() == null) continue;
-                parse(response.body().string(), trackers);
-            } catch (Exception ignored) {
+            // 先直连，失败后按代理顺序逐个重试，第一个成功即用
+            if (fetchOne(client, sub, trackers)) continue;
+            for (String proxy : proxies) {
+                if (fetchOne(client, proxy + sub, trackers)) break;
             }
         }
         return new ArrayList<>(trackers);
+    }
+
+    private static boolean fetchOne(OkHttpClient client, String url, Set<String> trackers) {
+        try (Response response = client.newCall(new Request.Builder().url(url).build()).execute()) {
+            if (!response.isSuccessful() || response.body() == null) return false;
+            int before = trackers.size();
+            parse(response.body().string(), trackers);
+            return trackers.size() > before;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static List<String> read(File cache) throws Exception {

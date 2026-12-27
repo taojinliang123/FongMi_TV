@@ -42,12 +42,21 @@ public class MagnetSetting {
         return urls;
     }
 
-    /** 更新 Tracker 时拼在订阅地址前面的代理前缀，如 https://v6.gh-proxy.org/ */
+    /** 更新 Tracker 时拼在订阅地址前面的代理前缀原文（每行一个，旧单值即一行），如 https://v6.gh-proxy.org/ */
     public static String getProxy() {
         return Prefers.getString("magnet_tracker_proxy", "");
     }
 
     public static void putProxy(String proxy) {
         Prefers.put("magnet_tracker_proxy", proxy == null ? "" : proxy.trim());
+    }
+
+    public static List<String> getProxies() {
+        List<String> proxies = new ArrayList<>();
+        for (String line : getProxy().split("\\R")) {
+            String proxy = line.trim();
+            if (!proxy.isEmpty()) proxies.add(proxy);
+        }
+        return proxies;
     }
 }

@@ -390,7 +390,7 @@
     <string name="player_magnet_tracker_subs">Tracker subscriptions</string>
     <string name="player_magnet_tracker_subs_hint">One subscription URL per line</string>
     <string name="player_magnet_proxy">Tracker proxy prefix</string>
-    <string name="player_magnet_proxy_hint">Prepended to subscription URLs, e.g. https://v6.gh-proxy.org/</string>
+    <string name="player_magnet_proxy_hint">One proxy prefix per line, tried in order after direct fails, e.g. https://v6.gh-proxy.org/</string>
     <string name="player_tunnel">Tunnel mode</string>
     <string name="player_buffer">Buffer time</string>
     <string name="player_output_setting">Output settings</string>
