@@ -1,5 +1,7 @@
 package com.fongmi.android.tv.player.extractor;
 
+import android.util.Log;
+
 import com.fongmi.android.tv.setting.MagnetSetting;
 import com.github.catvod.utils.Path;
 
@@ -24,6 +26,7 @@ import okhttp3.Response;
  */
 final class TrackerSubs {
 
+    private static final String TAG = "TV-Playback";
     private static final long MAX_AGE_MS = TimeUnit.HOURS.toMillis(24);
 
     private TrackerSubs() {
@@ -31,21 +34,33 @@ final class TrackerSubs {
 
     static List<String> trackers() {
         List<String> subs = MagnetSetting.getTrackerSubUrls();
-        if (subs.isEmpty()) return List.of();
+        if (subs.isEmpty()) {
+            Log.i(TAG, "torrent trackers subs=0 result=0");
+            return List.of();
+        }
         File cache = Path.cache("torrent/trackers.txt");
         try {
-            if (cache.isFile() && System.currentTimeMillis() - cache.lastModified() < MAX_AGE_MS) return read(cache);
+            if (cache.isFile() && System.currentTimeMillis() - cache.lastModified() < MAX_AGE_MS) {
+                List<String> cached = read(cache);
+                Log.i(TAG, "torrent trackers subs=" + subs.size() + " cacheHit ageMin=" + (System.currentTimeMillis() - cache.lastModified()) / 60000 + " result=" + cached.size());
+                return cached;
+            }
             List<String> fetched = fetch(subs);
             if (!fetched.isEmpty()) {
                 cache.getParentFile().mkdirs();
                 Files.write(cache.toPath(), String.join("\n", fetched).getBytes(StandardCharsets.UTF_8));
+                Log.i(TAG, "torrent trackers subs=" + subs.size() + " fetched result=" + fetched.size());
                 return fetched;
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            Log.i(TAG, "torrent trackers error=" + e);
         }
         try {
-            return cache.isFile() ? read(cache) : List.of();
+            List<String> fallback = cache.isFile() ? read(cache) : List.of();
+            Log.i(TAG, "torrent trackers subs=" + subs.size() + " fetchFailed fallbackCache result=" + fallback.size());
+            return fallback;
         } catch (Exception e) {
+            Log.i(TAG, "torrent trackers fallbackError=" + e);
             return List.of();
         }
     }
@@ -56,10 +71,20 @@ final class TrackerSubs {
         OkHttpClient client = new OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build();
         for (String sub : subs) {
             // 先直连，失败后按代理顺序逐个重试，第一个成功即用
-            if (fetchOne(client, sub, trackers)) continue;
-            for (String proxy : proxies) {
-                if (fetchOne(client, proxy + sub, trackers)) break;
+            int before = trackers.size();
+            if (fetchOne(client, sub, trackers)) {
+                Log.i(TAG, "torrent trackerSub ok via=direct added=" + (trackers.size() - before) + " url=" + sub);
+                continue;
             }
+            boolean ok = false;
+            for (int i = 0; i < proxies.size(); i++) {
+                if (fetchOne(client, proxies.get(i) + sub, trackers)) {
+                    Log.i(TAG, "torrent trackerSub ok via=proxy" + i + " added=" + (trackers.size() - before) + " url=" + sub);
+                    ok = true;
+                    break;
+                }
+            }
+            if (!ok) Log.i(TAG, "torrent trackerSub fail proxies=" + proxies.size() + " url=" + sub);
         }
         return new ArrayList<>(trackers);
     }

@@ -1,6 +1,7 @@
 package com.fongmi.android.tv.player.extractor;
 
 import android.net.Uri;
+import android.util.Log;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Episode;
@@ -16,6 +17,8 @@ import org.libtorrent4j.AnnounceEntry;
 import org.libtorrent4j.FileStorage;
 import org.libtorrent4j.Priority;
 import org.libtorrent4j.SessionManager;
+import org.libtorrent4j.SettingsPack;
+import org.libtorrent4j.swig.settings_pack;
 import org.libtorrent4j.TorrentHandle;
 import org.libtorrent4j.TorrentInfo;
 import org.libtorrent4j.TorrentStatus;
@@ -41,7 +44,10 @@ import okhttp3.Response;
  */
 public class Torrent implements Source.Extractor {
 
+    private static final String TAG = "TV-Playback";
+
     private SessionManager session;
+    private volatile int diagGeneration;
     private TorrentHandle handle;
     private StreamServer server;
     private File mediaFile;
@@ -99,7 +105,10 @@ public class Torrent implements Source.Extractor {
         dir.mkdirs();
         File torrent = torrentFile(url);
         if ("magnet".equals(UriUtil.scheme(url))) {
-            byte[] metadata = session().fetchMagnet(withTrackers(url), 60, dir);
+            List<String> trackers = TrackerSubs.trackers();
+            Log.i(TAG, "torrent fetchMagnet start subTrackers=" + trackers.size() + " magnet=" + url);
+            byte[] metadata = session().fetchMagnet(withTrackers(url, trackers), 60, dir);
+            Log.i(TAG, "torrent fetchMagnet done metadataBytes=" + (metadata == null ? 0 : metadata.length));
             if (metadata == null || metadata.length == 0) throw new ExtractException(ResUtil.getString(R.string.error_play_timeout));
             Files.write(torrent.toPath(), metadata);
         } else if (url.startsWith("http")) {
@@ -145,6 +154,18 @@ public class Torrent implements Source.Extractor {
         if (session == null) {
             session = new SessionManager();
             session.start();
+            // DHT/LSD/UPnP/NAT-PMP 显式开启（libtorrent 默认开，防 SessionManager 默认设置改掉）
+            SettingsPack pack = new SettingsPack();
+            pack.setEnableDht(true);
+            pack.setEnableLsd(true);
+            pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), true);
+            pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), true);
+            session.applySettings(pack);
+            SettingsPack applied = session.settings();
+            Log.i(TAG, "torrent session start dht=" + applied.isEnableDht() + " lsd=" + applied.isEnableLsd()
+                    + " upnp=" + applied.getBoolean(settings_pack.bool_types.enable_upnp.swigValue())
+                    + " natpmp=" + applied.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue())
+                    + " dhtRunning=" + session.isDhtRunning() + " listen=" + session.listenEndpoints());
         }
         return session;
     }
@@ -158,7 +179,11 @@ public class Torrent implements Source.Extractor {
         session().download(info, dir, null, priorities, null, null);
         handle = session().find(info.infoHash());
         if (handle == null) throw new ExtractException(ResUtil.getString(R.string.error_play_url));
-        addTrackers(handle);
+        int subTrackers = addTrackers(handle);
+        Log.i(TAG, "torrent download start infohash=" + info.infoHash().toHex() + " name=" + info.name()
+                + " file=" + index + "/" + files.numFiles() + " size=" + files.fileSize(index)
+                + " trackers=" + handle.trackers().size() + " subTrackers=" + subTrackers);
+        startDiagnostics(handle);
         int firstPiece = files.pieceIndexAtFile(index);
         int lastPiece = files.lastPieceIndexAtFile(index);
         handle.setSequentialRange(firstPiece, lastPiece);
@@ -173,20 +198,63 @@ public class Torrent implements Source.Extractor {
         return "http://127.0.0.1:" + server.getListeningPort() + "/stream";
     }
 
-    private String withTrackers(String magnet) {
+    private String withTrackers(String magnet, List<String> trackers) {
         StringBuilder builder = new StringBuilder(magnet);
-        for (String tracker : TrackerSubs.trackers()) builder.append("&tr=").append(Uri.encode(tracker));
+        for (String tracker : trackers) builder.append("&tr=").append(Uri.encode(tracker));
         return builder.toString();
     }
 
-    /** Tracker 订阅加入（见 TrackerSubs）；无订阅时只靠磁力自带 tracker + DHT。 */
-    private void addTrackers(TorrentHandle handle) {
-        for (String tracker : TrackerSubs.trackers()) {
+    /** Tracker 订阅加入（见 TrackerSubs）；无订阅时只靠磁力自带 tracker + DHT。返回订阅 tracker 条数。 */
+    private int addTrackers(TorrentHandle handle) {
+        List<String> trackers = TrackerSubs.trackers();
+        for (String tracker : trackers) {
             try {
                 handle.addTracker(new AnnounceEntry(tracker));
             } catch (RuntimeException ignored) {
             }
         }
+        return trackers.size();
+    }
+
+    /** 下载诊断：每 5 秒一行 peer/速度/tracker/DHT 状态，stop/exit 或换 handle 时停。 */
+    private void startDiagnostics(TorrentHandle target) {
+        int generation = ++diagGeneration;
+        Thread thread = new Thread(() -> {
+            while (generation == diagGeneration && handle == target) {
+                try {
+                    TorrentStatus status = target.status();
+                    int working = 0, fails = 0, updating = 0;
+                    for (AnnounceEntry entry : target.trackers()) {
+                        try {
+                            org.libtorrent4j.AnnounceInfohash v1 = entry.endpoints().isEmpty() ? null : entry.endpoints().get(0).infohashV1();
+                            if (v1 == null) continue;
+                            if (v1.isWorking()) working++;
+                            if (v1.fails() > 0) fails++;
+                            if (v1.updating()) updating++;
+                        } catch (RuntimeException ignored) {
+                        }
+                    }
+                    SessionManager current = session;
+                    Log.i(TAG, "torrent diag state=" + status.state() + " peers=" + status.numPeers() + " seeds=" + status.numSeeds()
+                            + " listPeers=" + status.listPeers() + " connectCandidates=" + status.connectCandidates()
+                            + " rate=" + status.downloadRate() + " done=" + status.totalDone()
+                            + " trackers working=" + working + " fails=" + fails + " updating=" + updating + "/" + target.trackers().size()
+                            + " currentTracker=" + status.currentTracker()
+                            + " dhtNodes=" + (current == null ? -1 : current.dhtNodes())
+                            + " dhtRunning=" + (current != null && current.isDhtRunning()));
+                } catch (RuntimeException e) {
+                    Log.i(TAG, "torrent diag error=" + e);
+                    return;
+                }
+                try {
+                    Thread.sleep(5000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }, "torrent-diag");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     private void waitProgress(TorrentHandle handle) throws Exception {
@@ -196,17 +264,24 @@ public class Torrent implements Source.Extractor {
             if (Thread.currentThread().isInterrupted() || this.handle != handle) throw new CancellationException();
             TorrentStatus status = handle.status();
             if (status.errorCode() != null && status.errorCode().isError()) throw new ExtractException(status.errorCode().getMessage());
-            if (status.totalDone() > 0) return;
+            if (status.totalDone() > 0) {
+                Log.i(TAG, "torrent firstProgress done=" + status.totalDone() + " rate=" + status.downloadRate() + " peers=" + status.numPeers());
+                return;
+            }
             if (status.downloadRate() > 0 || status.totalDone() > lastDone) idle = 0;
             else idle++;
             lastDone = Math.max(lastDone, status.totalDone());
             Thread.sleep(100);
         }
+        TorrentStatus status = handle.status();
+        Log.i(TAG, "torrent waitProgress timeout peers=" + status.numPeers() + " listPeers=" + status.listPeers()
+                + " rate=" + status.downloadRate() + " state=" + status.state() + " currentTracker=" + status.currentTracker());
         throw new ExtractException(ResUtil.getString(R.string.error_play_timeout));
     }
 
     @Override
     public synchronized void stop() {
+        diagGeneration++;
         if (server != null) server.stop();
         server = null;
         if (handle != null && session != null) session.remove(handle);
