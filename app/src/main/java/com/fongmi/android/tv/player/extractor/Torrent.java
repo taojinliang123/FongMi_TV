@@ -99,7 +99,7 @@ public class Torrent implements Source.Extractor {
         dir.mkdirs();
         File torrent = torrentFile(url);
         if ("magnet".equals(UriUtil.scheme(url))) {
-            byte[] metadata = session().fetchMagnet(url, 60, dir);
+            byte[] metadata = session().fetchMagnet(withTrackers(url), 60, dir);
             if (metadata == null || metadata.length == 0) throw new ExtractException(ResUtil.getString(R.string.error_play_timeout));
             Files.write(torrent.toPath(), metadata);
         } else if (url.startsWith("http")) {
@@ -171,6 +171,12 @@ public class Torrent implements Source.Extractor {
         server = new StreamServer();
         server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false);
         return "http://127.0.0.1:" + server.getListeningPort() + "/stream";
+    }
+
+    private String withTrackers(String magnet) {
+        StringBuilder builder = new StringBuilder(magnet);
+        for (String tracker : TrackerSubs.trackers()) builder.append("&tr=").append(Uri.encode(tracker));
+        return builder.toString();
     }
 
     /** Tracker 订阅加入（见 TrackerSubs）；无订阅时只靠磁力自带 tracker + DHT。 */
