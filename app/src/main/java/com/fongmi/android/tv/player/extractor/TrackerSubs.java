@@ -30,10 +30,19 @@ final class TrackerSubs {
 
     private static final String TAG = "TV-Playback";
     private static final long MAX_AGE_MS = TimeUnit.HOURS.toMillis(24);
-    /** 内置默认订阅（用户未填时用，填了以用户为准）：主流每日维护的 best 列表。 */
+    /** 内置默认订阅（用户未填时用，填了以用户为准）：与 Gopeed 内置的 11 条一致。 */
     private static final List<String> DEFAULT_SUBS = List.of(
+            "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all.txt",
+            "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all_http.txt",
+            "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all_https.txt",
+            "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all_ip.txt",
+            "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all_udp.txt",
+            "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all_ws.txt",
+            "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt",
+            "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best_ip.txt",
+            "https://raw.githubusercontent.com/XIU2/TrackersListCollection/master/all.txt",
             "https://raw.githubusercontent.com/XIU2/TrackersListCollection/master/best.txt",
-            "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt");
+            "https://raw.githubusercontent.com/XIU2/TrackersListCollection/master/http.txt");
 
     private TrackerSubs() {
     }
