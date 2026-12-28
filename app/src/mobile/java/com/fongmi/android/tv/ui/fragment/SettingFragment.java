@@ -1,6 +1,7 @@
 package com.fongmi.android.tv.ui.fragment;
 
 import android.content.Intent;
+import android.net.Uri;
 import android.view.LayoutInflater;
 import android.view.MenuItem;
 import android.view.View;
@@ -27,6 +28,7 @@ import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.impl.ConfigListener;
 import com.fongmi.android.tv.impl.LiveListener;
 import com.fongmi.android.tv.impl.SiteListener;
+import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.activity.DownloadActivity;
@@ -123,6 +125,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         mBinding.wall.setOnClickListener(this::onWall);
         mBinding.size.setOnClickListener(this::setSize);
         mBinding.cache.setOnClickListener(this::onCache);
+        mBinding.debug.setOnClickListener(this::onDebug);
         mBinding.backup.setOnClickListener(this::onBackup);
         mBinding.player.setOnClickListener(this::onPlayer);
         mBinding.module.setVisibility(android.view.View.GONE); // 模块管理入口隐藏
@@ -326,6 +329,18 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
                 setCacheText();
             }
         });
+    }
+
+    private void onDebug(View view) {
+        if (!Server.get().start()) {
+            Notify.show(R.string.server_start_failed);
+            return;
+        }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Server.get().getAddress("/logs.html"))));
+        } catch (Exception e) {
+            Notify.show(R.string.server_start_failed);
+        }
     }
 
     private void onBackup(View view) {
