@@ -30,28 +30,30 @@ final class TrackerSubs {
 
     private static final String TAG = "TV-Playback";
     private static final long MAX_AGE_MS = TimeUnit.HOURS.toMillis(24);
+    /** 内置默认订阅（用户未填时用，填了以用户为准）：主流每日维护的 best 列表。 */
+    private static final List<String> DEFAULT_SUBS = List.of(
+            "https://raw.githubusercontent.com/XIU2/TrackersListCollection/master/best.txt",
+            "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt");
 
     private TrackerSubs() {
     }
 
     static List<String> trackers() {
         List<String> subs = MagnetSetting.getTrackerSubUrls();
-        if (subs.isEmpty()) {
-            Log.i(TAG, "torrent trackers subs=0 result=0");
-            return List.of();
-        }
+        boolean builtin = subs.isEmpty();
+        if (builtin) subs = DEFAULT_SUBS;
         File cache = Path.cache("torrent/trackers.txt");
         try {
             if (cache.isFile() && System.currentTimeMillis() - cache.lastModified() < MAX_AGE_MS) {
                 List<String> cached = read(cache);
-                Log.i(TAG, "torrent trackers subs=" + subs.size() + " cacheHit ageMin=" + (System.currentTimeMillis() - cache.lastModified()) / 60000 + " total=" + cached.size());
+                Log.i(TAG, "torrent trackers subs=" + subs.size() + " builtin=" + builtin + " cacheHit ageMin=" + (System.currentTimeMillis() - cache.lastModified()) / 60000 + " total=" + cached.size());
                 return cached;
             }
             List<String> fetched = fetch(subs);
             if (!fetched.isEmpty()) {
                 cache.getParentFile().mkdirs();
                 Files.write(cache.toPath(), String.join("\n", fetched).getBytes(StandardCharsets.UTF_8));
-                Log.i(TAG, "torrent trackers subs=" + subs.size() + " fetched total=" + fetched.size());
+                Log.i(TAG, "torrent trackers subs=" + subs.size() + " builtin=" + builtin + " fetched total=" + fetched.size());
                 return fetched;
             }
         } catch (Exception e) {
@@ -59,7 +61,7 @@ final class TrackerSubs {
         }
         try {
             List<String> fallback = cache.isFile() ? read(cache) : List.of();
-            Log.i(TAG, "torrent trackers subs=" + subs.size() + " fetchFailed fallbackCache total=" + fallback.size());
+            Log.i(TAG, "torrent trackers subs=" + subs.size() + " builtin=" + builtin + " fetchFailed fallbackCache total=" + fallback.size());
             return fallback;
         } catch (Exception e) {
             Log.i(TAG, "torrent trackers fallbackError=" + e);

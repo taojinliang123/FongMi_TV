@@ -54,6 +54,7 @@ public class Torrent implements Source.Extractor {
     private volatile boolean sessionReady;
     private volatile int diagGeneration;
     private volatile int trackerGeneration;
+    private volatile int fetchGeneration;
     private TorrentHandle handle;
     private StreamServer server;
     private File mediaFile;
@@ -73,12 +74,14 @@ public class Torrent implements Source.Extractor {
 
     @Override
     public String fetch(Result result, String id) throws Exception {
+        // 同一时刻只允许一个磁力解析：新解析取消旧的（重试/自动换源不再并发轮询）
+        int generation = ++fetchGeneration;
         if (Thread.currentThread().isInterrupted()) throw new CancellationException();
         result.setDirect();
         String url = TorrentUrl.original(result.getUrl().v());
         TorrentUrl selected = TorrentUrl.match(id) ? TorrentUrl.from(id) : null;
         File cached = result.getTorrentFile();
-        TorrentInfo info = readInfo(url, cached);
+        TorrentInfo info = readInfo(url, cached, generation);
         List<Episode> episodes = episodes(url, info);
         if (episodes.isEmpty()) throw new ExtractException(ResUtil.getString(R.string.error_play_url));
         int position = findSelected(episodes, selected);
@@ -105,7 +108,7 @@ public class Torrent implements Source.Extractor {
         return new File(dir(url), "source.torrent");
     }
 
-    private TorrentInfo readInfo(String url, File cached) throws Exception {
+    private TorrentInfo readInfo(String url, File cached, int generation) throws Exception {
         if (cached != null && cached.isFile()) return new TorrentInfo(cached);
         File dir = dir(url);
         dir.mkdirs();
@@ -113,8 +116,8 @@ public class Torrent implements Source.Extractor {
         if ("magnet".equals(UriUtil.scheme(url))) {
             List<String> trackers = TrackerSubs.trackers();
             Log.i(TAG, "torrent fetchMagnet start subTrackers=" + trackers.size() + " magnet=" + url);
-            awaitSessionReady();
-            byte[] metadata = fetchMagnetBatched(url, trackers, dir);
+            awaitSessionReady(generation);
+            byte[] metadata = fetchMagnetBatched(url, trackers, dir, generation);
             Log.i(TAG, "torrent fetchMagnet done metadataBytes=" + (metadata == null ? 0 : metadata.length));
             if (metadata == null || metadata.length == 0) throw new ExtractException(ResUtil.getString(R.string.error_play_timeout));
             Files.write(torrent.toPath(), metadata);
@@ -181,12 +184,16 @@ public class Torrent implements Source.Extractor {
 
     /** 等监听端口与 DHT 就绪再解析/下载；60 秒超时也继续（tracker 还能工作），只等第一次。 */
     private void awaitSessionReady() throws Exception {
+        awaitSessionReady(fetchGeneration);
+    }
+
+    private void awaitSessionReady(int generation) throws Exception {
         if (sessionReady) return;
         SessionManager current = session();
         long start = System.currentTimeMillis();
         boolean ready = false;
         while (System.currentTimeMillis() - start < 60000) {
-            if (Thread.currentThread().isInterrupted()) throw new CancellationException();
+            if (Thread.currentThread().isInterrupted() || generation != fetchGeneration) throw new CancellationException();
             if (!current.listenEndpoints().isEmpty() && current.isDhtRunning()) {
                 ready = true;
                 break;
@@ -233,15 +240,22 @@ public class Torrent implements Source.Extractor {
      * 故分批重试——每批累积 300 条等 10 秒（第一批同样 10 秒），无元数据再累积
      * 下一批重试，直到拿到元数据或全部批次试完。
      */
-    private byte[] fetchMagnetBatched(String url, List<String> trackers, File dir) throws Exception {
+    private byte[] fetchMagnetBatched(String url, List<String> trackers, File dir, int generation) throws Exception {
         int batches = Math.max(1, (trackers.size() + TRACKER_BATCH - 1) / TRACKER_BATCH);
         for (int batch = 1; batch <= batches; batch++) {
-            if (Thread.currentThread().isInterrupted()) throw new CancellationException();
+            if (Thread.currentThread().isInterrupted() || generation != fetchGeneration) {
+                Log.i(TAG, "torrent trackerBatch stop phase=fetchMagnet reason=cancelled batch=" + batch);
+                throw new CancellationException();
+            }
             int added = Math.min(trackers.size(), batch * TRACKER_BATCH);
             int timeoutSec = 10;
             Log.i(TAG, "torrent trackerBatch phase=fetchMagnet batch=" + batch + "/" + batches
                     + " added=" + added + " total=" + trackers.size() + " timeoutSec=" + timeoutSec);
             byte[] metadata = session().fetchMagnet(withTrackers(url, trackers.subList(0, added)), timeoutSec, dir);
+            if (generation != fetchGeneration) {
+                Log.i(TAG, "torrent trackerBatch stop phase=fetchMagnet reason=cancelled batch=" + batch);
+                throw new CancellationException();
+            }
             if (metadata != null && metadata.length > 0) {
                 Log.i(TAG, "torrent trackerBatch stop phase=fetchMagnet reason=metadata batch=" + batch);
                 return metadata;
@@ -384,6 +398,8 @@ public class Torrent implements Source.Extractor {
 
     @Override
     public synchronized void stop() {
+        // 退出/切集停解析；download 内部调用时当前线程就是解析线程，不打断自己
+        fetchGeneration++;
         diagGeneration++;
         trackerGeneration++;
         if (server != null) server.stop();
