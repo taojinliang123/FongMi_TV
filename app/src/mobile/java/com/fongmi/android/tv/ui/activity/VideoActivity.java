@@ -83,6 +83,7 @@ import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.download.DownloadManager;
 import com.fongmi.android.tv.download.DownloadTask;
 import com.fongmi.android.tv.download.OneDmDownloader;
+import com.fongmi.android.tv.player.extractor.Torrent;
 import com.fongmi.android.tv.setting.DownloadSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.ui.adapter.EpisodeAdapter;
@@ -1030,6 +1031,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         String vodName = mBinding.name.getText().toString();
         Task.execute(() -> {
             List<OneDmDownloader.Item> items = new ArrayList<>();
+            List<String> externalMagnets = new ArrayList<>();
             int added = 0;
             int skipped = 0;
             for (Episode episode : selected) {
@@ -1037,7 +1039,14 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
                 if (isMagnetUrl(episode.getUrl())) {
                     String fileName = downloadFileName(vodName, episode.getName(), episode.getUrl(), "torrent");
                     if (oneDm) {
-                        items.add(new OneDmDownloader.Item(episode.getUrl(), fileName, null));
+                        // 1DM 是 HTTP 下载器：先解析磁力拿到本地流地址再交，不交磁力链接本身
+                        try {
+                            Torrent.ExternalStream stream = Torrent.openExternalStream(episode.getUrl());
+                            externalMagnets.add(episode.getUrl());
+                            items.add(new OneDmDownloader.Item(stream.url, downloadFileName(vodName, episode.getName(), stream.fileName, null), null));
+                        } catch (Exception e) {
+                            skipped++;
+                        }
                     } else if (DownloadManager.get().enqueue(DownloadTask.create(vodName, episode.getName(), episode.getUrl(), null, "torrent", fileName))) {
                         added++;
                     } else {
@@ -1056,7 +1065,13 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
                 if (result != null && !result.needParse() && isMagnetUrl(url)) {
                     String fileName = downloadFileName(vodName, episode.getName(), url, "torrent");
                     if (oneDm) {
-                        items.add(new OneDmDownloader.Item(url, fileName, result.getHeader()));
+                        try {
+                            Torrent.ExternalStream stream = Torrent.openExternalStream(url);
+                            externalMagnets.add(url);
+                            items.add(new OneDmDownloader.Item(stream.url, downloadFileName(vodName, episode.getName(), stream.fileName, null), null));
+                        } catch (Exception e) {
+                            skipped++;
+                        }
                     } else if (DownloadManager.get().enqueue(DownloadTask.create(vodName, episode.getName(), url, result.getHeader(), "torrent", fileName))) {
                         added++;
                     } else {
@@ -1089,6 +1104,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
                     } else if (OneDmDownloader.send(this, items)) {
                         Notify.show(getString(R.string.download_sent_onedm, addedCount));
                     } else {
+                        for (String magnet : externalMagnets) Torrent.closeExternalStream(magnet);
                         Notify.show(getString(R.string.download_onedm_missing));
                     }
                 } else {

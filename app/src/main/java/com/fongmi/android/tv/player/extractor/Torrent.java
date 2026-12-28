@@ -77,6 +77,7 @@ public class Torrent implements Source.Extractor {
     private int firstPiece;
     private int lastPiece;
     private int deadlineWindowStart = -1;
+    private volatile long lastServeAt;
 
     // 分片 deadline 窗口（像迅雷/Gopeed 的流式优先）：播放位置起 16 片设阶梯
     // 截止时间，当前片最紧、后续每片 +500ms，引擎集中带宽先下窗口内分片；
@@ -606,6 +607,68 @@ public class Torrent implements Source.Extractor {
         }
     }
 
+    /** 外置下载（1DM）用的本地流：解析后交 127.0.0.1 HTTP 地址，不交磁力链接本身。 */
+    public static final class ExternalStream {
+        public final String url;
+        public final String fileName;
+
+        ExternalStream(String url, String fileName) {
+            this.url = url;
+            this.fileName = fileName;
+        }
+    }
+
+    // 外置下载期间保活：实例（含 handle 与流服务）静态持有，1DM 下完/长时间无请求后清理
+    private static final java.util.Map<String, Torrent> EXTERNAL_STREAMS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static ExternalStream openExternalStream(String url) throws Exception {
+        Torrent torrent = new Torrent();
+        int generation = torrent.fetchGeneration.incrementAndGet();
+        TorrentInfo info = torrent.readInfo(url, null, generation);
+        FileStorage files = info.files();
+        int index = 0;
+        for (int i = 0; i < files.numFiles(); i++) {
+            if (!files.padFileAt(i) && files.fileSize(i) > files.fileSize(index)) index = i;
+        }
+        String stream = torrent.download(url, info, index);
+        torrent.lastServeAt = System.currentTimeMillis();
+        Torrent old = EXTERNAL_STREAMS.put(url, torrent);
+        if (old != null && old != torrent) old.stop();
+        torrent.watchExternalStream(url);
+        Log.i(TAG, "torrent externalStream open url=" + stream + " file=" + files.fileName(index));
+        return new ExternalStream(stream, files.fileName(index));
+    }
+
+    public static void closeExternalStream(String url) {
+        Torrent torrent = EXTERNAL_STREAMS.remove(url);
+        if (torrent != null) torrent.stop();
+    }
+
+    // 清理时机：文件全部分片到齐且流服务 60 秒无请求（1DM 已下完），或 30 分钟无请求（1DM 取消/未开始）
+    private void watchExternalStream(String url) {
+        Thread thread = new Thread(() -> {
+            while (EXTERNAL_STREAMS.get(url) == this) {
+                try {
+                    Thread.sleep(10000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                long idle = System.currentTimeMillis() - lastServeAt;
+                boolean done = handle != null;
+                if (done) {
+                    for (int piece = firstPiece; piece <= lastPiece && done; piece++) done = handle.havePiece(piece);
+                }
+                if ((done && idle > 60000) || idle > 1800000) {
+                    Log.i(TAG, "torrent externalStream close done=" + done + " idleMs=" + idle);
+                    closeExternalStream(url);
+                    return;
+                }
+            }
+        }, "torrent-external-stream");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
     @Override
     public synchronized void stop() {
         // 退出/切集停解析；download 内部调用时当前线程就是解析线程，不打断自己
@@ -633,6 +696,7 @@ public class Torrent implements Source.Extractor {
 
         @Override
         public Response serve(IHTTPSession session) {
+            lastServeAt = System.currentTimeMillis();
             try {
                 long size = mediaSize;
                 long start = 0;
