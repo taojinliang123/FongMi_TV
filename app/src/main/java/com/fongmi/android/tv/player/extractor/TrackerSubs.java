@@ -33,7 +33,7 @@ public final class TrackerSubs {
     private static final String TAG = "TV-Playback";
     private static final AtomicBoolean REFRESHING = new AtomicBoolean();
     private static final long MAX_AGE_MS = TimeUnit.HOURS.toMillis(24);
-    /** 内置默认订阅（用户未填时用，填了以用户为准）：与 Gopeed 内置的 11 条一致。 */
+    /** 内置默认订阅：与 Gopeed 内置的 11 条一致，与自定义订阅合并使用，自定义排前面。 */
     private static final List<String> DEFAULT_SUBS = List.of(
             "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all.txt",
             "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all_http.txt",
@@ -55,17 +55,16 @@ public final class TrackerSubs {
         if (!REFRESHING.compareAndSet(false, true)) return;
         Thread thread = new Thread(() -> {
             try {
-                List<String> subs = MagnetSetting.getTrackerSubUrls();
-                boolean builtin = subs.isEmpty();
-                if (builtin) subs = DEFAULT_SUBS;
+                List<String> custom = MagnetSetting.getTrackerSubUrls();
+                List<String> subs = mergedSubs(custom);
                 List<String> fetched = fetch(subs);
                 if (!fetched.isEmpty()) {
                     File cache = Path.cache("torrent/trackers.txt");
                     cache.getParentFile().mkdirs();
                     Files.write(cache.toPath(), String.join("\n", fetched).getBytes(StandardCharsets.UTF_8));
-                    Log.i(TAG, "torrent trackers startupRefresh subs=" + subs.size() + " builtin=" + builtin + " fetched total=" + fetched.size());
+                    Log.i(TAG, "torrent trackers startupRefresh subs=" + subs.size() + " custom=" + custom.size() + " fetched total=" + fetched.size());
                 } else {
-                    Log.i(TAG, "torrent trackers startupRefresh subs=" + subs.size() + " builtin=" + builtin + " failed keepCache");
+                    Log.i(TAG, "torrent trackers startupRefresh subs=" + subs.size() + " custom=" + custom.size() + " failed keepCache");
                 }
             } catch (Exception e) {
                 Log.i(TAG, "torrent trackers startupRefresh error=" + e);
@@ -78,21 +77,20 @@ public final class TrackerSubs {
     }
 
     static List<String> trackers() {
-        List<String> subs = MagnetSetting.getTrackerSubUrls();
-        boolean builtin = subs.isEmpty();
-        if (builtin) subs = DEFAULT_SUBS;
+        List<String> custom = MagnetSetting.getTrackerSubUrls();
+        List<String> subs = mergedSubs(custom);
         File cache = Path.cache("torrent/trackers.txt");
         try {
             if (cache.isFile() && System.currentTimeMillis() - cache.lastModified() < MAX_AGE_MS) {
                 List<String> cached = read(cache);
-                Log.i(TAG, "torrent trackers subs=" + subs.size() + " builtin=" + builtin + " cacheHit ageMin=" + (System.currentTimeMillis() - cache.lastModified()) / 60000 + " total=" + cached.size());
+                Log.i(TAG, "torrent trackers subs=" + subs.size() + " custom=" + custom.size() + " cacheHit ageMin=" + (System.currentTimeMillis() - cache.lastModified()) / 60000 + " total=" + cached.size());
                 return cached;
             }
             List<String> fetched = fetch(subs);
             if (!fetched.isEmpty()) {
                 cache.getParentFile().mkdirs();
                 Files.write(cache.toPath(), String.join("\n", fetched).getBytes(StandardCharsets.UTF_8));
-                Log.i(TAG, "torrent trackers subs=" + subs.size() + " builtin=" + builtin + " fetched total=" + fetched.size());
+                Log.i(TAG, "torrent trackers subs=" + subs.size() + " custom=" + custom.size() + " fetched total=" + fetched.size());
                 return fetched;
             }
         } catch (Exception e) {
@@ -100,12 +98,19 @@ public final class TrackerSubs {
         }
         try {
             List<String> fallback = cache.isFile() ? read(cache) : List.of();
-            Log.i(TAG, "torrent trackers subs=" + subs.size() + " builtin=" + builtin + " fetchFailed fallbackCache total=" + fallback.size());
+            Log.i(TAG, "torrent trackers subs=" + subs.size() + " custom=" + custom.size() + " fetchFailed fallbackCache total=" + fallback.size());
             return fallback;
         } catch (Exception e) {
             Log.i(TAG, "torrent trackers fallbackError=" + e);
             return List.of();
         }
+    }
+
+    /** 自定义订阅在前、内置在后合并去重，拉取与轮询都先自定义。 */
+    private static List<String> mergedSubs(List<String> custom) {
+        Set<String> subs = new LinkedHashSet<>(custom);
+        subs.addAll(DEFAULT_SUBS);
+        return new ArrayList<>(subs);
     }
 
     private static List<String> fetch(List<String> subs) {
