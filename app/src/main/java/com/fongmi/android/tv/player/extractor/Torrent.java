@@ -284,7 +284,7 @@ public class Torrent implements Source.Extractor {
     /**
      * 磁力解析（非阻塞，像 Gopeed/anacrolix）：磁力直接 add 进常驻 session 拿 handle，
      * tracker 一次全加并发 announce，DHT/PEX 同时找 peer；轮询 status 等元数据。
-     * 有进展（peer/listPeers 增长、速度、已下载增长）不超时，连续 120 秒无进展放弃
+     * 有进展（peer/listPeers 增长、速度、已下载增长）不超时，连续 300 秒无进展放弃
      * （解析比下载放宽：冷门种子 peer 出现慢）。拿到元数据后文件先全 IGNORE，
      * handle 保留给选文件后的下载复用。
      */
@@ -327,7 +327,7 @@ public class Torrent implements Source.Extractor {
                     + " listPeers=" + status.listPeers() + " rate=" + status.downloadRate()
                     + " state=" + status.state() + " idleSec=" + idle / 2
                     + " dhtNodes=" + session().dhtNodes());
-            if (idle >= 240) {
+            if (idle >= 600) {
                 Log.i(TAG, "torrent fetchMagnet stop reason=noProgress peers=" + status.numPeers()
                         + " listPeers=" + status.listPeers() + " state=" + status.state());
                 if (session != null) session.remove(target);
