@@ -27,6 +27,7 @@ import org.libtorrent4j.SessionManager;
 import org.libtorrent4j.SessionParams;
 import org.libtorrent4j.SettingsPack;
 import org.libtorrent4j.swig.settings_pack;
+import org.libtorrent4j.swig.torrent_flags_t;
 import org.libtorrent4j.TorrentHandle;
 import org.libtorrent4j.TorrentInfo;
 import org.libtorrent4j.TorrentStatus;
@@ -258,7 +259,7 @@ public class Torrent implements Source.Extractor {
         } else {
             stop();
             awaitSessionReady();
-            session().download(info, dir, null, priorities, null, null);
+            session().download(info, dir, null, priorities, null, new torrent_flags_t());
             handle = session().find(info.infoHash());
             if (handle == null) throw new ExtractException(ResUtil.getString(R.string.error_play_url));
             subTrackers = addTrackers(handle, "download");
@@ -294,7 +295,7 @@ public class Torrent implements Source.Extractor {
         if (target == null) {
             if (handle != null && session != null) session.remove(handle);
             handle = null;
-            session().download(url, dir, null);
+            session().download(url, dir, new torrent_flags_t());
             for (int i = 0; i < 50 && target == null; i++) {
                 if (Thread.currentThread().isInterrupted() || generation != fetchGeneration) throw new CancellationException();
                 target = session().find(hash);
