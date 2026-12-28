@@ -54,16 +54,12 @@ import okhttp3.Response;
 public class Torrent implements Source.Extractor {
 
     private static final String TAG = "TV-Playback";
-    /** 订阅 tracker 分批轮询：每批 300 条，间隔 10 秒，轮询不停直到全部加完。 */
-    private static final int TRACKER_BATCH = 300;
-    private static final long TRACKER_BATCH_INTERVAL_MS = 10000;
 
     // session 常驻复用：退出播放只停任务不停 session，DHT 持续热着（内存/电量代价：
     // 一个监听端口 + DHT 周期维护，选 torrent/迅雷+torrent 时才启动）
     private static SessionManager session;
     private static volatile boolean sessionReady;
     private volatile int diagGeneration;
-    private volatile int trackerGeneration;
     private volatile int fetchGeneration;
     private TorrentHandle handle;
     private StreamServer server;
@@ -287,7 +283,7 @@ public class Torrent implements Source.Extractor {
 
     /**
      * 磁力解析（非阻塞，像 Gopeed/anacrolix）：磁力直接 add 进常驻 session 拿 handle，
-     * tracker 按批轮询加入并发 announce，DHT/PEX 同时找 peer；轮询 status 等元数据。
+     * tracker 一次全加并发 announce，DHT/PEX 同时找 peer；轮询 status 等元数据。
      * 有进展（peer/listPeers 增长、速度、已下载增长）不超时，连续 120 秒无进展放弃
      * （解析比下载放宽：冷门种子 peer 出现慢）。拿到元数据后文件先全 IGNORE，
      * handle 保留给选文件后的下载复用。
@@ -359,54 +355,19 @@ public class Torrent implements Source.Extractor {
     }
 
     /**
-     * Tracker 订阅分批轮询加入（见 TrackerSubs）：先加第一批 300 条，之后每 10 秒
-     * 加下一批 300 条，有 peer/速度也不停，直到全部加完；已加的 tracker 保留不撤。
-     * stop/exit/换 handle 时轮询线程停。返回订阅 tracker 总条数。
+     * Tracker 订阅一次全加（见 TrackerSubs）：自定义优先顺序保留，全部 addTracker
+     * 后并发 announce，不分批轮询。返回订阅 tracker 总条数。
      */
     private int addTrackers(TorrentHandle target, String phase) {
         List<String> trackers = TrackerSubs.trackers();
-        int generation = ++trackerGeneration;
-        int first = Math.min(trackers.size(), TRACKER_BATCH);
-        addTrackerBatch(target, trackers, 0, first);
-        int batches = Math.max(1, (trackers.size() + TRACKER_BATCH - 1) / TRACKER_BATCH);
-        Log.i(TAG, "torrent trackerBatch phase=" + phase + " batch=1/" + batches
-                + " added=" + first + " total=" + trackers.size());
-        if (first < trackers.size()) {
-            Thread thread = new Thread(() -> pollTrackerBatches(target, trackers, generation, phase), "torrent-trackers");
-            thread.setDaemon(true);
-            thread.start();
-        }
-        return trackers.size();
-    }
-
-    private void pollTrackerBatches(TorrentHandle target, List<String> trackers, int generation, String phase) {
-        int batches = (trackers.size() + TRACKER_BATCH - 1) / TRACKER_BATCH;
-        for (int batch = 2; batch <= batches; batch++) {
+        for (String tracker : trackers) {
             try {
-                Thread.sleep(TRACKER_BATCH_INTERVAL_MS);
-            } catch (InterruptedException e) {
-                return;
-            }
-            if (generation != trackerGeneration || handle != target) {
-                Log.i(TAG, "torrent trackerBatch stop phase=" + phase + " reason=stopped batch=" + batch);
-                return;
-            }
-            int from = (batch - 1) * TRACKER_BATCH;
-            int to = Math.min(trackers.size(), batch * TRACKER_BATCH);
-            addTrackerBatch(target, trackers, from, to);
-            Log.i(TAG, "torrent trackerBatch phase=" + phase + " batch=" + batch + "/" + batches
-                    + " added=" + to + " total=" + trackers.size());
-        }
-        Log.i(TAG, "torrent trackerBatch stop phase=" + phase + " reason=allBatches batches=" + batches);
-    }
-
-    private void addTrackerBatch(TorrentHandle target, List<String> trackers, int from, int to) {
-        for (int i = from; i < to; i++) {
-            try {
-                target.addTracker(new AnnounceEntry(trackers.get(i)));
+                target.addTracker(new AnnounceEntry(tracker));
             } catch (RuntimeException ignored) {
             }
         }
+        Log.i(TAG, "torrent trackers phase=" + phase + " added=" + trackers.size() + " total=" + trackers.size());
+        return trackers.size();
     }
 
     /** 下载诊断：每 5 秒一行 peer/速度/tracker/DHT 状态，stop/exit 或换 handle 时停。 */
@@ -477,7 +438,6 @@ public class Torrent implements Source.Extractor {
         // 退出/切集停解析；download 内部调用时当前线程就是解析线程，不打断自己
         fetchGeneration++;
         diagGeneration++;
-        trackerGeneration++;
         if (server != null) server.stop();
         server = null;
         if (handle != null && session != null) session.remove(handle);
