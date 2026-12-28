@@ -7,7 +7,10 @@ import com.github.catvod.utils.Path;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -25,8 +28,8 @@ import okhttp3.Response;
  * （如 https://v6.gh-proxy.org/ + https://raw.githubusercontent.com/...），第一个成功即用。
  * 每次打开软件后台自动更新并覆盖缓存；播磁力时直接用缓存（24 小时内不重拉），
  * 拉取失败用旧缓存，无缓存返回空（只靠磁力自带 tracker + DHT）。
- * 返回全量去重 tracker；由 Torrent 分批轮询加入（每批 300 条），
- * 避免几千条 tracker 一次全部 announce 拖慢启动，又不丢覆盖。
+ * 返回全量去重 tracker；由 Torrent 一次全加并发 announce（自定义优先顺序保留）。
+ * 缓存带订阅指纹：改了自定义订阅/代理后旧缓存不顶用；拉取成功率过低不覆盖旧缓存。
  */
 public final class TrackerSubs {
 
@@ -57,14 +60,13 @@ public final class TrackerSubs {
             try {
                 List<String> custom = MagnetSetting.getTrackerSubUrls();
                 List<String> subs = mergedSubs(custom);
-                List<String> fetched = fetch(subs);
-                if (!fetched.isEmpty()) {
-                    File cache = Path.cache("torrent/trackers.txt");
-                    cache.getParentFile().mkdirs();
-                    Files.write(cache.toPath(), String.join("\n", fetched).getBytes(StandardCharsets.UTF_8));
-                    Log.i(TAG, "torrent trackers startupRefresh subs=" + subs.size() + " custom=" + custom.size() + " fetched total=" + fetched.size());
+                FetchResult result = fetch(subs);
+                File cache = Path.cache("torrent/trackers.txt");
+                if (!result.trackers.isEmpty() && (result.reliable() || !cache.isFile())) {
+                    writeCache(cache, subs, result.trackers);
+                    Log.i(TAG, "torrent trackers startupRefresh subs=" + subs.size() + " custom=" + custom.size() + " ok=" + result.ok + "/" + result.total + " fetched total=" + result.trackers.size());
                 } else {
-                    Log.i(TAG, "torrent trackers startupRefresh subs=" + subs.size() + " custom=" + custom.size() + " failed keepCache");
+                    Log.i(TAG, "torrent trackers startupRefresh subs=" + subs.size() + " custom=" + custom.size() + " ok=" + result.ok + "/" + result.total + " keepCache total=" + result.trackers.size());
                 }
             } catch (Exception e) {
                 Log.i(TAG, "torrent trackers startupRefresh error=" + e);
@@ -81,28 +83,76 @@ public final class TrackerSubs {
         List<String> subs = mergedSubs(custom);
         File cache = Path.cache("torrent/trackers.txt");
         try {
+            // 缓存须与当前订阅+代理指纹一致，否则改了自定义订阅仍被旧缓存顶 24 小时
             if (cache.isFile() && System.currentTimeMillis() - cache.lastModified() < MAX_AGE_MS) {
-                List<String> cached = read(cache);
-                Log.i(TAG, "torrent trackers subs=" + subs.size() + " custom=" + custom.size() + " cacheHit ageMin=" + (System.currentTimeMillis() - cache.lastModified()) / 60000 + " total=" + cached.size());
-                return cached;
+                List<String> cached = read(cache, fingerprint(subs));
+                if (cached != null) {
+                    Log.i(TAG, "torrent trackers subs=" + subs.size() + " custom=" + custom.size() + " cacheHit ageMin=" + (System.currentTimeMillis() - cache.lastModified()) / 60000 + " total=" + cached.size());
+                    return cached;
+                }
+                Log.i(TAG, "torrent trackers cache fingerprint mismatch, refetch");
             }
-            List<String> fetched = fetch(subs);
-            if (!fetched.isEmpty()) {
-                cache.getParentFile().mkdirs();
-                Files.write(cache.toPath(), String.join("\n", fetched).getBytes(StandardCharsets.UTF_8));
-                Log.i(TAG, "torrent trackers subs=" + subs.size() + " custom=" + custom.size() + " fetched total=" + fetched.size());
-                return fetched;
+            FetchResult result = fetch(subs);
+            if (!result.trackers.isEmpty() && (result.reliable() || !cache.isFile())) {
+                writeCache(cache, subs, result.trackers);
+                Log.i(TAG, "torrent trackers subs=" + subs.size() + " custom=" + custom.size() + " ok=" + result.ok + "/" + result.total + " fetched total=" + result.trackers.size());
+                return result.trackers;
             }
+            if (!result.trackers.isEmpty()) Log.i(TAG, "torrent trackers low success ok=" + result.ok + "/" + result.total + " keepCache");
         } catch (Exception e) {
             Log.i(TAG, "torrent trackers error=" + e);
         }
         try {
-            List<String> fallback = cache.isFile() ? read(cache) : List.of();
+            // 拉取失败/成功率过低：旧缓存兜底（不看指纹，有总比没有强）
+            List<String> fallback = cache.isFile() ? read(cache, null) : List.of();
+            if (fallback == null) fallback = List.of();
             Log.i(TAG, "torrent trackers subs=" + subs.size() + " custom=" + custom.size() + " fetchFailed fallbackCache total=" + fallback.size());
             return fallback;
         } catch (Exception e) {
             Log.i(TAG, "torrent trackers fallbackError=" + e);
             return List.of();
+        }
+    }
+
+    private static final class FetchResult {
+        final List<String> trackers;
+        final int ok;
+        final int total;
+
+        FetchResult(List<String> trackers, int ok, int total) {
+            this.trackers = trackers;
+            this.ok = ok;
+            this.total = total;
+        }
+
+        /** 成功订阅过半才可信，避免网络抖动时缩水缓存覆盖全量。 */
+        boolean reliable() {
+            return total == 0 || ok * 2 >= total;
+        }
+    }
+
+    private static String fingerprint(List<String> subs) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("MD5");
+            for (String sub : subs) digest.update((sub + "\n").getBytes(StandardCharsets.UTF_8));
+            for (String proxy : MagnetSetting.getProxies()) digest.update(("proxy:" + proxy + "\n").getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest.digest()) hex.append(String.format("%02x", b));
+            return hex.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 原子写缓存：先写临时文件再 rename，启动刷新与播磁力并发写不读到半截。 */
+    private static void writeCache(File cache, List<String> subs, List<String> trackers) throws Exception {
+        cache.getParentFile().mkdirs();
+        File tmp = new File(cache.getParentFile(), cache.getName() + ".tmp");
+        Files.write(tmp.toPath(), ("#subs=" + fingerprint(subs) + "\n" + String.join("\n", trackers)).getBytes(StandardCharsets.UTF_8));
+        try {
+            Files.move(tmp.toPath(), cache.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(tmp.toPath(), cache.toPath(), StandardCopyOption.REPLACE_EXISTING);
         }
     }
 
@@ -113,14 +163,16 @@ public final class TrackerSubs {
         return new ArrayList<>(subs);
     }
 
-    private static List<String> fetch(List<String> subs) {
+    private static FetchResult fetch(List<String> subs) {
         List<String> proxies = MagnetSetting.getProxies();
         Set<String> trackers = new LinkedHashSet<>();
+        int okCount = 0;
         OkHttpClient client = new OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build();
         for (String sub : subs) {
             // 先直连，失败后按代理顺序逐个重试，第一个成功即用
             int before = trackers.size();
             if (fetchOne(client, sub, trackers)) {
+                okCount++;
                 Log.i(TAG, "torrent trackerSub ok via=direct added=" + (trackers.size() - before) + " url=" + sub);
                 continue;
             }
@@ -132,9 +184,10 @@ public final class TrackerSubs {
                     break;
                 }
             }
-            if (!ok) Log.i(TAG, "torrent trackerSub fail proxies=" + proxies.size() + " url=" + sub);
+            if (ok) okCount++;
+            else Log.i(TAG, "torrent trackerSub fail proxies=" + proxies.size() + " url=" + sub);
         }
-        return new ArrayList<>(trackers);
+        return new FetchResult(new ArrayList<>(trackers), okCount, subs.size());
     }
 
     private static boolean fetchOne(OkHttpClient client, String url, Set<String> trackers) {
@@ -148,9 +201,12 @@ public final class TrackerSubs {
         }
     }
 
-    private static List<String> read(File cache) throws Exception {
+    /** expectedFingerprint 非空时校验首行指纹，不一致返回 null（旧格式无指纹也算不一致）。 */
+    private static List<String> read(File cache, String expectedFingerprint) throws Exception {
+        String text = new String(Files.readAllBytes(cache.toPath()), StandardCharsets.UTF_8);
+        if (expectedFingerprint != null && !text.startsWith("#subs=" + expectedFingerprint + "\n")) return null;
         Set<String> trackers = new LinkedHashSet<>();
-        parse(new String(Files.readAllBytes(cache.toPath()), StandardCharsets.UTF_8), trackers);
+        parse(text, trackers);
         return new ArrayList<>(trackers);
     }
 

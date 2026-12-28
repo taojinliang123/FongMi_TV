@@ -99,8 +99,11 @@ public class App extends Application implements Application.ActivityLifecycleCal
         super.onCreate();
         initRuntime();
         if (isMainProcess()) {
-            TrackerSubs.refreshAsync();
-            if (MagnetSetting.useTorrent()) Torrent.warmUp();
+            // 选迅雷不用 tracker 订阅，不刷新省流量
+            if (MagnetSetting.useTorrent()) {
+                TrackerSubs.refreshAsync();
+                Torrent.warmUp();
+            }
         }
         Notify.createChannel();
         registerActivityLifecycleCallbacks(this);
