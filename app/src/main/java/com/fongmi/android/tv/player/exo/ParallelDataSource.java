@@ -87,11 +87,14 @@ public final class ParallelDataSource implements DataSource {
     @Override
     public void addTransferListener(TransferListener transferListener) {
         listeners.add(transferListener);
-        if (single != null) single.addTransferListener(transferListener);
+        // 后加的 listener 也走 guard，否则空 DataSpec 崩溃路径还在
+        if (single != null) single.addTransferListener(guard(transferListener));
     }
 
     @Override
     public long open(DataSpec spec) throws IOException {
+        // 复用实例时先重置上一轮状态，避免 parallel/blocks/executor 残留串扰
+        resetState();
         dataSpec = spec;
         closed = false;
         readBlock = 0;
@@ -222,6 +225,26 @@ public final class ParallelDataSource implements DataSource {
         }
         parallel = false;
         blocks = null;
+    }
+
+    private void resetState() {
+        if (executor != null) {
+            executor.shutdownNow();
+            executor = null;
+        }
+        synchronized (activeSources) {
+            for (DataSource source : new ArrayList<>(activeSources)) closeQuietly(source);
+            activeSources.clear();
+        }
+        if (single != null) {
+            closeQuietly(single);
+            single = null;
+        }
+        parallel = false;
+        blocks = null;
+        claim = null;
+        rangeLength = 0;
+        responseHeaders = new HashMap<>();
     }
 
     private long openSingle(DataSpec spec) throws IOException {

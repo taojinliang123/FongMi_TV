@@ -188,6 +188,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         VodConfig.load(getConfig(), new Callback() {
             @Override
             public void start() {
+                // Fragment 已分离时 requireActivity 会崩，回调里一律先判
+                if (!isAdded()) return;
                 Notify.progress(requireActivity());
                 showProgress();
                 hideContent();
@@ -197,6 +199,7 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
             public void success() {
                 refreshing = false;
                 Notify.dismiss();
+                if (!isAdded()) return;
                 Notify.show(R.string.config_refreshed);
                 setTitle();
                 setLogo();
@@ -206,6 +209,7 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
             public void error(String msg) {
                 refreshing = false;
                 Notify.dismiss();
+                if (!isAdded()) return;
                 Notify.show(msg);
                 showContent();
             }
