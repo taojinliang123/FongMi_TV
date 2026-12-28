@@ -46,9 +46,9 @@ import okhttp3.Response;
 public class Torrent implements Source.Extractor {
 
     private static final String TAG = "TV-Playback";
-    /** 订阅 tracker 分批轮询：每批 300 条，间隔 30 秒，有 peer/速度即停加。 */
+    /** 订阅 tracker 分批轮询：每批 300 条，间隔 10 秒，有 peer/速度即停加。 */
     private static final int TRACKER_BATCH = 300;
-    private static final long TRACKER_BATCH_INTERVAL_MS = 30000;
+    private static final long TRACKER_BATCH_INTERVAL_MS = 10000;
 
     private SessionManager session;
     private volatile boolean sessionReady;
@@ -231,14 +231,14 @@ public class Torrent implements Source.Extractor {
     /**
      * 磁力解析阶段 tracker 轮询：fetchMagnet 是阻塞调用、拿不到 handle 动态加 tracker，
      * 故分批重试——第一批 300 条等 60 秒（与原行为一致），无元数据再累积下一批
-     * 300 条重试 30 秒，直到拿到元数据或全部批次试完。
+     * 300 条重试 10 秒，直到拿到元数据或全部批次试完。
      */
     private byte[] fetchMagnetBatched(String url, List<String> trackers, File dir) throws Exception {
         int batches = Math.max(1, (trackers.size() + TRACKER_BATCH - 1) / TRACKER_BATCH);
         for (int batch = 1; batch <= batches; batch++) {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException();
             int added = Math.min(trackers.size(), batch * TRACKER_BATCH);
-            int timeoutSec = batch == 1 ? 60 : 30;
+            int timeoutSec = batch == 1 ? 60 : 10;
             Log.i(TAG, "torrent trackerBatch phase=fetchMagnet batch=" + batch + "/" + batches
                     + " added=" + added + " total=" + trackers.size() + " timeoutSec=" + timeoutSec);
             byte[] metadata = session().fetchMagnet(withTrackers(url, trackers.subList(0, added)), timeoutSec, dir);
@@ -258,7 +258,7 @@ public class Torrent implements Source.Extractor {
     }
 
     /**
-     * Tracker 订阅分批轮询加入（见 TrackerSubs）：先加第一批 300 条，之后每 30 秒
+     * Tracker 订阅分批轮询加入（见 TrackerSubs）：先加第一批 300 条，之后每 10 秒
      * 若仍无 peer/速度再加下一批 300 条，直到全部加完或已有 peer/速度则停加。
      * stop/exit/换 handle 时轮询线程停。返回订阅 tracker 总条数。
      */
