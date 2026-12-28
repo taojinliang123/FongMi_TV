@@ -273,7 +273,7 @@ public class Torrent implements Source.Extractor {
 
     /**
      * Tracker 订阅分批轮询加入（见 TrackerSubs）：先加第一批 300 条，之后每 10 秒
-     * 若仍无 peer/速度再加下一批 300 条，直到全部加完或已有 peer/速度则停加。
+     * 加下一批 300 条，有 peer/速度也不停，直到全部加完；已加的 tracker 保留不撤。
      * stop/exit/换 handle 时轮询线程停。返回订阅 tracker 总条数。
      */
     private int addTrackers(TorrentHandle target) {
@@ -302,17 +302,6 @@ public class Torrent implements Source.Extractor {
             }
             if (generation != trackerGeneration || handle != target) {
                 Log.i(TAG, "torrent trackerBatch stop phase=download reason=stopped batch=" + batch);
-                return;
-            }
-            try {
-                TorrentStatus status = target.status();
-                if (status.numPeers() > 0 || status.downloadRate() > 0 || status.totalDone() > 0) {
-                    Log.i(TAG, "torrent trackerBatch stop phase=download reason=peer peers=" + status.numPeers()
-                            + " rate=" + status.downloadRate() + " done=" + status.totalDone() + " batch=" + batch);
-                    return;
-                }
-            } catch (RuntimeException e) {
-                Log.i(TAG, "torrent trackerBatch stop phase=download reason=error error=" + e);
                 return;
             }
             int from = (batch - 1) * TRACKER_BATCH;
