@@ -1307,7 +1307,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         int threads = options[parallelIndex()];
         String value = threads == 0 ? ResUtil.getString(R.string.player_parallel_off) : String.valueOf(threads);
         mBinding.control.action.parallel.setText(ResUtil.getString(R.string.player_parallel) + "：" + value);
-        boolean exo = PlaybackAction.getEngine(getPlaybackPlayer()) == PlayerSetting.ENGINE_EXO;
+        boolean exo = PlaybackAction.getEngine(getPlaybackPlayer()) == PlayerSetting.ENGINE_EXO && !PlaybackAction.isLocalStream(getPlaybackPlayer());
         mBinding.control.action.parallel.setVisibility(exo ? View.VISIBLE : View.GONE);
     }
 

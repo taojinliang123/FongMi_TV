@@ -72,7 +72,7 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
         binding.timer.setSelected(Timer.get().isRunning());
         SpeedSetting.setup(binding.speed);
         updateParallel();
-        boolean exo = PlaybackAction.getEngine(player) == PlayerSetting.ENGINE_EXO;
+        boolean exo = PlaybackAction.getEngine(player) == PlayerSetting.ENGINE_EXO && !PlaybackAction.isLocalStream(player);
         binding.parallelTitle.setVisibility(exo ? View.VISIBLE : View.GONE);
         binding.parallel.setVisibility(exo ? View.VISIBLE : View.GONE);
         setMediaOptionVisible();

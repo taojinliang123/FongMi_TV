@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.playback;
 
+import android.net.Uri;
 import android.view.View;
 import android.widget.TextView;
 
@@ -81,6 +82,15 @@ public final class PlaybackAction {
 
     public static void setWebPlaybackMode(boolean active, View... nativeOnlyViews) {
         for (View view : nativeOnlyViews) setVisible(view, !active);
+    }
+
+    // 磁力/torrent 解析出的是 127.0.0.1 本地流，多线程不生效，入口隐藏
+    public static boolean isLocalStream(PlayerManager player) {
+        if (player == null) return false;
+        String url = player.getUrl();
+        if (url == null) return false;
+        String host = Uri.parse(url).getHost();
+        return "127.0.0.1".equals(host) || "localhost".equals(host) || "::1".equals(host);
     }
 
     public static int getEngine(PlayerManager player) {
