@@ -47,6 +47,10 @@ public class DownloadTask {
         return task;
     }
 
+    public boolean isTorrent() {
+        return "torrent".equals(format) || (url != null && url.startsWith("magnet:"));
+    }
+
     public boolean isHls() {
         if (format != null && format.toLowerCase().contains("mpegurl")) return true;
         return url != null && url.toLowerCase().contains(".m3u8");

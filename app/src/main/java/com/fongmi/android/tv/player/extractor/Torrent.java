@@ -499,6 +499,113 @@ public class Torrent implements Source.Extractor {
         throw new ExtractException(ResUtil.getString(R.string.error_play_timeout));
     }
 
+
+    public interface DownloadCallback {
+        void onProgress(long totalBytes, long doneBytes, long speed);
+
+        boolean isCanceled();
+    }
+
+    /**
+     * 内置整片下载（下载管理）：复用常驻 session 与 tracker 订阅，解析元数据后
+     * 下种子内最大文件整片到 workDir，进度/速度回调，取消（暂停/删除）时停 handle
+     * 保留已下文件供续传。返回下完的文件。
+     */
+    public static File downloadWhole(String url, File workDir, DownloadCallback callback) throws Exception {
+        Torrent torrent = new Torrent();
+        workDir.mkdirs();
+        torrent.awaitSessionReady(torrent.fetchGeneration.get());
+        Sha1Hash hash = null;
+        TorrentInfo info = null;
+        TorrentHandle target = null;
+        if ("magnet".equals(UriUtil.scheme(url))) {
+            hash = AddTorrentParams.parseMagnetUri(url).getInfoHashes().getBest();
+            target = session == null ? null : session.find(hash);
+            if (target == null) {
+                torrent.session().download(url, workDir, new torrent_flags_t());
+                for (int i = 0; i < 50 && target == null; i++) {
+                    if (callback.isCanceled()) throw new CancellationException();
+                    target = torrent.session().find(hash);
+                    if (target == null) Thread.sleep(100);
+                }
+                if (target == null) throw new ExtractException(ResUtil.getString(R.string.error_play_url));
+            }
+        } else {
+            File torrentFile = new File(workDir, "source.torrent");
+            if (url.startsWith("http")) {
+                try (Response response = new OkHttpClient().newCall(new Request.Builder().url(url).build()).execute()) {
+                    if (!response.isSuccessful() || response.body() == null) throw new ExtractException(ResUtil.getString(R.string.error_play_url));
+                    Files.write(torrentFile.toPath(), response.body().bytes());
+                }
+            } else {
+                try (InputStream input = Path.open(UriUtil.uri(url), "Unable to open torrent file")) {
+                    Files.copy(input, torrentFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+            info = new TorrentInfo(torrentFile);
+            hash = info.infoHash();
+            target = torrent.session().find(hash);
+            if (target == null) {
+                torrent.session().download(info, workDir, null, null, null, new torrent_flags_t());
+                target = torrent.session().find(hash);
+                if (target == null) throw new ExtractException(ResUtil.getString(R.string.error_play_url));
+            }
+        }
+        torrent.addTrackers(target, "downloadWhole");
+        try {
+            // 等元数据：有进展不超时，连续 300 秒无进展放弃（与解析一致）
+            int idle = 0, lastPeers = -1, lastListPeers = -1;
+            long lastDone = -1;
+            while (!target.status().hasMetadata()) {
+                if (callback.isCanceled()) throw new CancellationException();
+                TorrentStatus status = target.status();
+                if (status.errorCode() != null && status.errorCode().isError()) throw new ExtractException(status.errorCode().getMessage());
+                boolean progress = status.numPeers() > lastPeers || status.listPeers() > lastListPeers || status.totalDone() > lastDone;
+                idle = progress ? 0 : idle + 1;
+                lastPeers = status.numPeers();
+                lastListPeers = status.listPeers();
+                lastDone = status.totalDone();
+                callback.onProgress(0, status.totalDone(), status.downloadRate());
+                if (idle >= 600) throw new ExtractException(ResUtil.getString(R.string.error_play_timeout));
+                Thread.sleep(500);
+            }
+            info = target.torrentFile();
+            FileStorage files = info.files();
+            int index = 0;
+            for (int i = 0; i < files.numFiles(); i++) {
+                if (!files.padFileAt(i) && files.fileSize(i) > files.fileSize(index)) index = i;
+            }
+            Priority[] priorities = Priority.array(Priority.IGNORE, files.numFiles());
+            priorities[index] = Priority.TOP_PRIORITY;
+            target.prioritizeFiles(priorities);
+            target.clearPieceDeadlines();
+            target.resume();
+            long total = files.fileSize(index);
+            int first = files.pieceIndexAtFile(index);
+            int last = files.lastPieceIndexAtFile(index);
+            Log.i(TAG, "torrent downloadWhole start name=" + files.fileName(index) + " size=" + total + " file=" + index + "/" + files.numFiles());
+            while (true) {
+                if (callback.isCanceled()) throw new CancellationException();
+                TorrentStatus status = target.status();
+                if (status.errorCode() != null && status.errorCode().isError()) throw new ExtractException(status.errorCode().getMessage());
+                callback.onProgress(total, Math.min(total, status.totalDone()), status.downloadRate());
+                boolean done = true;
+                for (int piece = first; piece <= last; piece++) if (!target.havePiece(piece)) { done = false; break; }
+                if (done) break;
+                Thread.sleep(500);
+            }
+            File output = new File(workDir, files.filePath(index));
+            Log.i(TAG, "torrent downloadWhole done file=" + output.getName());
+            return output;
+        } finally {
+            // 停 handle 保留文件：暂停后继续时重新 add 同目录续传；下完后文件已落盘
+            if (session != null) {
+                TRACKERS_ADDED.remove(target);
+                session.remove(target);
+            }
+        }
+    }
+
     @Override
     public synchronized void stop() {
         // 退出/切集停解析；download 内部调用时当前线程就是解析线程，不打断自己
