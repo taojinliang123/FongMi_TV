@@ -28,6 +28,7 @@ import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.impl.ConfigListener;
 import com.fongmi.android.tv.impl.LiveListener;
 import com.fongmi.android.tv.impl.SiteListener;
+import com.fongmi.android.tv.server.LogSession;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
@@ -105,6 +106,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         mBinding.themeColorText.setText(getThemeText());
         mBinding.dohText.setText(getDohList()[getDohIndex()]);
         mBinding.incognitoText.setText(Setting.getSwitch(Setting.isIncognito()));
+        mBinding.debugText.setText(Setting.getSwitch(LogSession.get().isRunning()));
         mBinding.sizeText.setText((size = ResUtil.getStringArray(R.array.select_size))[PlayerSetting.getSize()]);
     }
 
@@ -332,10 +334,17 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
     }
 
     private void onDebug(View view) {
+        if (LogSession.get().isRunning()) {
+            LogSession.get().stop();
+            mBinding.debugText.setText(Setting.getSwitch(false));
+            return;
+        }
         if (!Server.get().start()) {
             Notify.show(R.string.server_start_failed);
             return;
         }
+        LogSession.get().start();
+        mBinding.debugText.setText(Setting.getSwitch(LogSession.get().isRunning()));
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Server.get().getAddress("/logs.html"))));
         } catch (Exception e) {
@@ -391,6 +400,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
     public void onHiddenChanged(boolean hidden) {
         if (hidden) return;
         setCacheText();
+        mBinding.debugText.setText(Setting.getSwitch(LogSession.get().isRunning()));
     }
 
     @Override
