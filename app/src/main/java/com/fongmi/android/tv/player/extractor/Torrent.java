@@ -74,6 +74,15 @@ public class Torrent implements Source.Extractor {
     private long mediaOffset;
     private long mediaSize;
     private int pieceLength;
+    private int firstPiece;
+    private int lastPiece;
+    private int deadlineWindowStart = -1;
+
+    // 分片 deadline 窗口（像迅雷/Gopeed 的流式优先）：播放位置起 16 片设阶梯
+    // 截止时间，当前片最紧、后续每片 +500ms，引擎集中带宽先下窗口内分片；
+    // seek 到窗口外时 clearPieceDeadlines 重设窗口
+    private static final int DEADLINE_WINDOW = 16;
+    private static final int DEADLINE_STEP_MS = 500;
 
     @Override
     public boolean match(Uri uri) {
@@ -282,10 +291,11 @@ public class Torrent implements Source.Extractor {
                 + " file=" + index + "/" + files.numFiles() + " size=" + files.fileSize(index)
                 + " trackers=" + handle.trackers().size() + " subTrackers=" + subTrackers);
         startDiagnostics(handle);
-        int firstPiece = files.pieceIndexAtFile(index);
-        int lastPiece = files.lastPieceIndexAtFile(index);
+        firstPiece = files.pieceIndexAtFile(index);
+        lastPiece = files.lastPieceIndexAtFile(index);
         handle.setSequentialRange(firstPiece, lastPiece);
-        handle.setPieceDeadline(firstPiece, 0);
+        deadlineWindowStart = -1;
+        applyDeadlineWindow(handle, firstPiece);
         mediaFile = new File(dir, files.filePath(index));
         mediaOffset = files.fileOffset(index);
         mediaSize = files.fileSize(index);
@@ -451,6 +461,21 @@ public class Torrent implements Source.Extractor {
         thread.start();
     }
 
+    /** 给 startPiece 起的窗口分片设阶梯 deadline；已下载的分片跳过。 */
+    private synchronized void applyDeadlineWindow(TorrentHandle target, int startPiece) {
+        if (target == null) return;
+        int start = Math.max(firstPiece, Math.min(startPiece, lastPiece));
+        try {
+            target.clearPieceDeadlines();
+            for (int i = 0; i < DEADLINE_WINDOW && start + i <= lastPiece; i++) {
+                if (!target.havePiece(start + i)) target.setPieceDeadline(start + i, i * DEADLINE_STEP_MS);
+            }
+            deadlineWindowStart = start;
+            Log.i(TAG, "torrent deadlineWindow start=" + start + " pieces=" + Math.min(DEADLINE_WINDOW, lastPiece - start + 1));
+        } catch (RuntimeException ignored) {
+        }
+    }
+
     private void waitProgress(TorrentHandle handle, int firstPiece) throws Exception {
         // 等选中文件首片到齐才起播（totalDone>0 不保证首片到了，会读到零填充）；
         // 有下载速度/进度增长就不超时，连续 60 秒无进展才放弃（与迅雷一致）
@@ -559,7 +584,10 @@ public class Torrent implements Source.Extractor {
             TorrentHandle current = handle;
             if (current == null || pieceLength <= 0) return;
             int piece = (int) ((mediaOffset + pos) / pieceLength);
-            current.setPieceDeadline(piece, 0);
+            // seek 到窗口外、或播放推进过窗口一半：clear 后以当前片为首重设窗口
+            if (piece < deadlineWindowStart || piece >= deadlineWindowStart + DEADLINE_WINDOW / 2) {
+                applyDeadlineWindow(current, piece);
+            }
             for (int i = 0; i < 600 && !current.havePiece(piece); i++) {
                 if (handle != current) throw new IOException("Torrent stopped");
                 try {
