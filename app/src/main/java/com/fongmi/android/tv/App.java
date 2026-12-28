@@ -17,6 +17,8 @@ import androidx.annotation.Nullable;
 import androidx.core.os.HandlerCompat;
 
 import com.fongmi.android.tv.player.extractor.TrackerSubs;
+import com.fongmi.android.tv.player.extractor.Torrent;
+import com.fongmi.android.tv.setting.MagnetSetting;
 import com.fongmi.android.tv.receiver.RuntimeReceiver;
 import com.fongmi.android.tv.ui.dialog.SpiderDialog;
 import com.fongmi.android.tv.utils.Notify;
@@ -96,7 +98,10 @@ public class App extends Application implements Application.ActivityLifecycleCal
     public void onCreate() {
         super.onCreate();
         initRuntime();
-        if (isMainProcess()) TrackerSubs.refreshAsync();
+        if (isMainProcess()) {
+            TrackerSubs.refreshAsync();
+            if (MagnetSetting.useTorrent()) Torrent.warmUp();
+        }
         Notify.createChannel();
         registerActivityLifecycleCallbacks(this);
     }

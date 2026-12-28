@@ -13,7 +13,12 @@ import com.github.catvod.utils.Crypto;
 import com.github.catvod.utils.Path;
 import com.github.catvod.utils.UriUtil;
 
+import org.libtorrent4j.AlertListener;
 import org.libtorrent4j.AnnounceEntry;
+import org.libtorrent4j.alerts.Alert;
+import org.libtorrent4j.alerts.AlertType;
+import org.libtorrent4j.alerts.ListenFailedAlert;
+import org.libtorrent4j.alerts.ListenSucceededAlert;
 import org.libtorrent4j.FileStorage;
 import org.libtorrent4j.Priority;
 import org.libtorrent4j.SessionManager;
@@ -50,8 +55,10 @@ public class Torrent implements Source.Extractor {
     private static final int TRACKER_BATCH = 300;
     private static final long TRACKER_BATCH_INTERVAL_MS = 10000;
 
-    private SessionManager session;
-    private volatile boolean sessionReady;
+    // session 常驻复用：退出播放只停任务不停 session，DHT 持续热着（内存/电量代价：
+    // 一个监听端口 + DHT 周期维护，选 torrent/迅雷+torrent 时才启动）
+    private static SessionManager session;
+    private static volatile boolean sessionReady;
     private volatile int diagGeneration;
     private volatile int trackerGeneration;
     private volatile int fetchGeneration;
@@ -160,6 +167,20 @@ public class Torrent implements Source.Extractor {
         return String.format(Locale.ROOT, "%.1f KB", size / 1024.0);
     }
 
+    /** 应用启动预热（仅选 torrent/迅雷+torrent 时由 App 调用），DHT 提前热起来。 */
+    public static void warmUp() {
+        Thread thread = new Thread(() -> {
+            try {
+                new Torrent().session();
+                Log.i(TAG, "torrent session warmUp done dhtNodes=" + session.dhtNodes() + " listen=" + session.listenEndpoints());
+            } catch (RuntimeException e) {
+                Log.i(TAG, "torrent session warmUp failed " + e);
+            }
+        }, "torrent-warmup");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
     private synchronized SessionManager session() {
         if (session == null) {
             // 设置先组好再 start(SessionParams)：start 后再 applySettings 稀疏包
@@ -170,7 +191,26 @@ public class Torrent implements Source.Extractor {
             pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), true);
             pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), true);
             pack.listenInterfaces("0.0.0.0:6881,[::]:6881");
+            pack.setDhtBootstrapNodes("router.bittorrent.com:6881,router.utorrent.com:6881,dht.transmissionbt.com:6881,dht.aelitis.com:6881,router.bitcomet.com:6881");
             session = new SessionManager();
+            session.addListener(new AlertListener() {
+                @Override
+                public int[] types() {
+                    return new int[]{AlertType.LISTEN_FAILED.swig(), AlertType.LISTEN_SUCCEEDED.swig()};
+                }
+
+                @Override
+                public void alert(Alert<?> alert) {
+                    if (alert instanceof ListenFailedAlert failed) {
+                        Log.i(TAG, "torrent listen failed interface=" + failed.listenInterface() + " address=" + failed.address()
+                                + " port=" + failed.port() + " socket=" + failed.socketType() + " op=" + failed.operation()
+                                + " error=" + failed.error());
+                    } else if (alert instanceof ListenSucceededAlert succeeded) {
+                        Log.i(TAG, "torrent listen succeeded address=" + succeeded.address() + " port=" + succeeded.port()
+                                + " socket=" + succeeded.socketType());
+                    }
+                }
+            });
             session.start(new SessionParams(pack));
             SettingsPack applied = session.settings();
             Log.i(TAG, "torrent session start dht=" + applied.isEnableDht() + " lsd=" + applied.isEnableLsd()
@@ -182,7 +222,7 @@ public class Torrent implements Source.Extractor {
         return session;
     }
 
-    /** 等监听端口与 DHT 就绪再解析/下载；60 秒超时也继续（tracker 还能工作），只等第一次。 */
+    /** 等监听或 DHT 节点任一就绪再解析/下载；30 秒超时也继续（tracker 还能工作），只等第一次。 */
     private void awaitSessionReady() throws Exception {
         awaitSessionReady(fetchGeneration);
     }
@@ -192,9 +232,9 @@ public class Torrent implements Source.Extractor {
         SessionManager current = session();
         long start = System.currentTimeMillis();
         boolean ready = false;
-        while (System.currentTimeMillis() - start < 60000) {
+        while (System.currentTimeMillis() - start < 30000) {
             if (Thread.currentThread().isInterrupted() || generation != fetchGeneration) throw new CancellationException();
-            if (!current.listenEndpoints().isEmpty() && current.isDhtRunning()) {
+            if (!current.listenEndpoints().isEmpty() || current.dhtNodes() > 0) {
                 ready = true;
                 break;
             }
@@ -399,10 +439,8 @@ public class Torrent implements Source.Extractor {
 
     @Override
     public synchronized void exit() {
+        // 只停任务，session 常驻保 DHT 热度；进程退出随之销毁
         stop();
-        if (session != null) session.stop();
-        session = null;
-        sessionReady = false;
     }
 
     /** 本地 HTTP 流：Range 请求，未下载到的分片阻塞等待并提升截止优先级。 */
