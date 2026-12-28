@@ -15,6 +15,7 @@ import androidx.viewbinding.ViewBinding;
 import androidx.viewpager.widget.ViewPager;
 
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Class;
 import com.fongmi.android.tv.bean.Config;
@@ -60,6 +61,7 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     private SiteViewModel mViewModel;
     private TypeAdapter mAdapter;
     private Result mResult;
+    private boolean refreshing;
 
     public static VodFragment newInstance() {
         return new VodFragment();
@@ -97,6 +99,7 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     protected void initEvent() {
         mBinding.top.setOnClickListener(this::onTop);
         mBinding.logo.setOnClickListener(this::onLogo);
+        mBinding.logo.setOnLongClickListener(this::onLogoLong);
         mBinding.link.setOnClickListener(this::onLink);
         mBinding.title.setOnClickListener(this::onSite);
         mBinding.filter.setOnClickListener(this::onFilter);
@@ -176,6 +179,38 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
 
     private void onLogo(View view) {
         HistoryDialog.create().vod().readOnly().show(this);
+    }
+
+    private boolean onLogoLong(View view) {
+        if (refreshing) return true;
+        refreshing = true;
+        LiveConfig.get().load();
+        VodConfig.load(getConfig(), new Callback() {
+            @Override
+            public void start() {
+                Notify.progress(requireActivity());
+                showProgress();
+                hideContent();
+            }
+
+            @Override
+            public void success() {
+                refreshing = false;
+                Notify.dismiss();
+                Notify.show(R.string.config_refreshed);
+                setTitle();
+                setLogo();
+            }
+
+            @Override
+            public void error(String msg) {
+                refreshing = false;
+                Notify.dismiss();
+                Notify.show(msg);
+                showContent();
+            }
+        });
+        return true;
     }
 
     private void onSite(View view) {

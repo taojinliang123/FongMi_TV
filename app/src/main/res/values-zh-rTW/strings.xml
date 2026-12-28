@@ -442,6 +442,7 @@
 
     <!-- Error -->
     <string name="file_export_success">檔案已導出</string>
+    <string name="config_refreshed">介面已重新整理</string>
     <string name="error_config_get">配置取得失敗</string>
     <string name="error_spider_load">爬蟲載入失敗</string>
     <string name="error_file_open">無法開啟檔案</string>

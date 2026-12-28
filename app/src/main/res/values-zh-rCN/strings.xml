@@ -442,6 +442,7 @@
 
     <!-- Error -->
     <string name="file_export_success">文件已导出</string>
+    <string name="config_refreshed">接口已刷新</string>
     <string name="error_config_get">配置取得失败</string>
     <string name="error_spider_load">爬虫加载失败</string>
     <string name="error_file_open">无法打开文件</string>

@@ -98,6 +98,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     private SiteViewModel mViewModel;
     private Intent pendingAction;
     private boolean actionReady;
+    private boolean refreshing;
     private Result mResult;
     private Clock mClock;
 
@@ -153,6 +154,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     @Override
     protected void initEvent() {
         mBinding.title.setListener(this);
+        mBinding.title.setOnLongClickListener(this::onTitleLong);
         mBinding.recycler.addOnChildViewHolderSelectedListener(new OnChildViewHolderSelectedListener() {
             @Override
             public void onChildViewHolderSelected(@NonNull RecyclerView parent, @Nullable RecyclerView.ViewHolder child, int position, int subposition) {
@@ -253,6 +255,38 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         actionReady = true;
         showContent();
         consumeAction();
+    }
+
+    private boolean onTitleLong(View view) {
+        if (refreshing) return true;
+        refreshing = true;
+        LiveConfig.get().load();
+        VodConfig.load(getConfig(), new Callback() {
+            @Override
+            public void start() {
+                Notify.progress(HomeActivity.this);
+                mBinding.progressLayout.showProgress();
+            }
+
+            @Override
+            public void success() {
+                refreshing = false;
+                Notify.dismiss();
+                Notify.show(R.string.config_refreshed);
+                setTitle();
+                setLogo();
+                showContent();
+            }
+
+            @Override
+            public void error(String msg) {
+                refreshing = false;
+                Notify.dismiss();
+                Notify.show(msg);
+                showContent();
+            }
+        });
+        return true;
     }
 
     private void showContent() {

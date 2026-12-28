@@ -444,6 +444,7 @@
 
     <!-- Error -->
     <string name="file_export_success">File exported</string>
+    <string name="config_refreshed">Config refreshed</string>
     <string name="error_config_get">Configuration get failed</string>
     <string name="error_spider_load">Unable to load crawler</string>
     <string name="error_file_open">Unable to open file</string>
