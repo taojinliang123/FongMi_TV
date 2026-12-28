@@ -102,7 +102,10 @@ public final class ParallelDataSource implements DataSource {
         Uri uri = spec.uri;
         String scheme = uri.getScheme();
         String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase();
-        if (scheme == null || !(scheme.equals("http") || scheme.equals("https")) || path.endsWith(".m3u8") || path.endsWith(".mpd")) {
+        // 磁力/torrent 解析出的是 127.0.0.1 本地流，多线程分块拉同一本地地址没意义还抢分片窗口，自动单线程
+        String host = uri.getHost();
+        boolean localStream = "127.0.0.1".equals(host) || "localhost".equals(host) || "::1".equals(host);
+        if (localStream || scheme == null || !(scheme.equals("http") || scheme.equals("https")) || path.endsWith(".m3u8") || path.endsWith(".mpd")) {
             return openSingle(spec);
         }
         DataSource head = newUpstream();
@@ -296,7 +299,8 @@ public final class ParallelDataSource implements DataSource {
 
     private void runWorker() {
         Block[] blocks = this.blocks;
-        if (blocks == null) return;
+        AtomicInteger claim = this.claim;
+        if (blocks == null || claim == null) return;
         while (!closed) {
             int index;
             synchronized (lock) {
