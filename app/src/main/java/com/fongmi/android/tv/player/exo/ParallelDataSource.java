@@ -151,7 +151,13 @@ public final class ParallelDataSource implements DataSource {
     @Override
     public int read(byte[] buffer, int offset, int length) throws IOException {
         if (length == 0) return 0;
-        if (!parallel) return single.read(buffer, offset, length);
+        if (!parallel) {
+            DataSource source = single;
+            if (source == null) throw new IOException("ParallelDataSource closed");
+            return source.read(buffer, offset, length);
+        }
+        Block[] blocks = this.blocks;
+        if (blocks == null) throw new IOException("ParallelDataSource closed");
         Block block;
         synchronized (lock) {
             while (true) {
@@ -225,8 +231,44 @@ public final class ParallelDataSource implements DataSource {
 
     private DataSource newUpstream() {
         DataSource source = upstreamFactory.createDataSource();
-        for (TransferListener listener : listeners) source.addTransferListener(listener);
+        for (TransferListener listener : listeners) source.addTransferListener(guard(listener));
         return source;
+    }
+
+    private TransferListener guard(TransferListener listener) {
+        return new TransferListener() {
+            @Override
+            public void onTransferInitializing(DataSource source, DataSpec dataSpec, boolean isNetwork) {
+                if (dataSpec == null) return;
+                synchronized (listener) {
+                    listener.onTransferInitializing(source, dataSpec, isNetwork);
+                }
+            }
+
+            @Override
+            public void onTransferStart(DataSource source, DataSpec dataSpec, boolean isNetwork) {
+                if (dataSpec == null) return;
+                synchronized (listener) {
+                    listener.onTransferStart(source, dataSpec, isNetwork);
+                }
+            }
+
+            @Override
+            public void onBytesTransferred(DataSource source, DataSpec dataSpec, boolean isNetwork, int bytesTransferred) {
+                if (dataSpec == null) return;
+                synchronized (listener) {
+                    listener.onBytesTransferred(source, dataSpec, isNetwork, bytesTransferred);
+                }
+            }
+
+            @Override
+            public void onTransferEnd(DataSource source, DataSpec dataSpec, boolean isNetwork) {
+                if (dataSpec == null) return;
+                synchronized (listener) {
+                    listener.onTransferEnd(source, dataSpec, isNetwork);
+                }
+            }
+        };
     }
 
     private void runWorker() {
@@ -280,9 +322,9 @@ public final class ParallelDataSource implements DataSource {
                     block.done = true;
                 }
                 return;
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException e) {
                 synchronized (lock) {
-                    block.error = e;
+                    block.error = e instanceof IOException ? (IOException) e : new IOException(e);
                 }
             } finally {
                 closeQuietly(source);
