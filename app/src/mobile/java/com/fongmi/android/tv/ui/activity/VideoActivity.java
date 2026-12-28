@@ -1000,21 +1000,51 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         String[] names = new String[episodes.size()];
         boolean[] checked = new boolean[episodes.size()];
         for (int i = 0; i < episodes.size(); i++) names[i] = episodes.get(i).getName();
-        new MaterialAlertDialogBuilder(this).setTitle(R.string.download_select_episode).setMultiChoiceItems(names, checked, (dialog, which, isChecked) -> checked[which] = isChecked).setNegativeButton(R.string.dialog_negative, null).setPositiveButton(R.string.download, (dialog, which) -> resolveDownloads(flag, episodes, checked)).show();
+        new MaterialAlertDialogBuilder(this).setTitle(R.string.download_select_episode).setMultiChoiceItems(names, checked, (dialog, which, isChecked) -> checked[which] = isChecked).setNegativeButton(R.string.dialog_negative, null).setPositiveButton(R.string.download, (dialog, which) -> chooseDownloadEngine(flag, episodes, checked)).show();
     }
 
-    private void resolveDownloads(Flag flag, List<Episode> episodes, boolean[] checked) {
+    // 磁力/种子集点下载先选引擎：内置整片下载或 1DM 外置；非磁力按下载设置走
+    private void chooseDownloadEngine(Flag flag, List<Episode> episodes, boolean[] checked) {
+        boolean magnet = false;
+        for (int i = 0; i < episodes.size(); i++) if (checked[i] && isMagnetUrl(episodes.get(i).getUrl())) magnet = true;
+        if (!magnet) {
+            resolveDownloads(flag, episodes, checked, DownloadSetting.isOneDm());
+            return;
+        }
+        new MaterialAlertDialogBuilder(this).setTitle(R.string.download_engine)
+                .setItems(new CharSequence[]{getString(R.string.download_engine_builtin), getString(R.string.download_engine_onedm)},
+                        (dialog, which) -> resolveDownloads(flag, episodes, checked, which == 1)).show();
+    }
+
+    private static boolean isMagnetUrl(String url) {
+        if (url == null) return false;
+        String lower = url.toLowerCase();
+        return lower.startsWith("magnet:") || lower.contains(".torrent");
+    }
+
+    private void resolveDownloads(Flag flag, List<Episode> episodes, boolean[] checked, boolean oneDm) {
         List<Episode> selected = new ArrayList<>();
         for (int i = 0; i < episodes.size(); i++) if (checked[i]) selected.add(episodes.get(i));
         if (selected.isEmpty()) return;
         String key = getKey();
         String vodName = mBinding.name.getText().toString();
-        boolean oneDm = DownloadSetting.isOneDm();
         Task.execute(() -> {
             List<OneDmDownloader.Item> items = new ArrayList<>();
             int added = 0;
             int skipped = 0;
             for (Episode episode : selected) {
+                // 磁力/种子直链不走站点解析（解析会启动播放链），直接按所选引擎处理
+                if (isMagnetUrl(episode.getUrl())) {
+                    String fileName = downloadFileName(vodName, episode.getName(), episode.getUrl(), "torrent");
+                    if (oneDm) {
+                        items.add(new OneDmDownloader.Item(episode.getUrl(), fileName, null));
+                    } else if (DownloadManager.get().enqueue(DownloadTask.create(vodName, episode.getName(), episode.getUrl(), null, "torrent", fileName))) {
+                        added++;
+                    } else {
+                        skipped++;
+                    }
+                    continue;
+                }
                 Result result;
                 try {
                     result = SiteApi.playerContent(key, flag.getFlag(), episode.getUrl());
@@ -1023,6 +1053,17 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
                     continue;
                 }
                 String url = result == null ? "" : result.getRealUrl();
+                if (result != null && !result.needParse() && isMagnetUrl(url)) {
+                    String fileName = downloadFileName(vodName, episode.getName(), url, "torrent");
+                    if (oneDm) {
+                        items.add(new OneDmDownloader.Item(url, fileName, result.getHeader()));
+                    } else if (DownloadManager.get().enqueue(DownloadTask.create(vodName, episode.getName(), url, result.getHeader(), "torrent", fileName))) {
+                        added++;
+                    } else {
+                        skipped++;
+                    }
+                    continue;
+                }
                 if (result == null || result.needParse() || url == null || url.isEmpty() || !(url.startsWith("http://") || url.startsWith("https://"))) {
                     skipped++;
                     continue;
