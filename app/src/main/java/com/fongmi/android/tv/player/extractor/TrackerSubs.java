@@ -23,13 +23,13 @@ import okhttp3.Response;
  * 失败后按代理列表（每行一个前缀）顺序逐个拼在订阅地址前面重试
  * （如 https://v6.gh-proxy.org/ + https://raw.githubusercontent.com/...），第一个成功即用。
  * 结果缓存 24 小时；拉取失败用旧缓存，无缓存返回空（只靠磁力自带 tracker + DHT）。
- * 返回前去重后只取前 {@link #MAX_TRACKERS} 条，避免几千条 tracker 全部 announce 拖慢启动。
+ * 返回全量去重 tracker；由 Torrent 分批轮询加入（每批 300 条），
+ * 避免几千条 tracker 一次全部 announce 拖慢启动，又不丢覆盖。
  */
 final class TrackerSubs {
 
     private static final String TAG = "TV-Playback";
     private static final long MAX_AGE_MS = TimeUnit.HOURS.toMillis(24);
-    private static final int MAX_TRACKERS = 100;
 
     private TrackerSubs() {
     }
@@ -45,14 +45,14 @@ final class TrackerSubs {
             if (cache.isFile() && System.currentTimeMillis() - cache.lastModified() < MAX_AGE_MS) {
                 List<String> cached = read(cache);
                 Log.i(TAG, "torrent trackers subs=" + subs.size() + " cacheHit ageMin=" + (System.currentTimeMillis() - cache.lastModified()) / 60000 + " total=" + cached.size());
-                return truncate(cached);
+                return cached;
             }
             List<String> fetched = fetch(subs);
             if (!fetched.isEmpty()) {
                 cache.getParentFile().mkdirs();
                 Files.write(cache.toPath(), String.join("\n", fetched).getBytes(StandardCharsets.UTF_8));
                 Log.i(TAG, "torrent trackers subs=" + subs.size() + " fetched total=" + fetched.size());
-                return truncate(fetched);
+                return fetched;
             }
         } catch (Exception e) {
             Log.i(TAG, "torrent trackers error=" + e);
@@ -60,22 +60,11 @@ final class TrackerSubs {
         try {
             List<String> fallback = cache.isFile() ? read(cache) : List.of();
             Log.i(TAG, "torrent trackers subs=" + subs.size() + " fetchFailed fallbackCache total=" + fallback.size());
-            return truncate(fallback);
+            return fallback;
         } catch (Exception e) {
             Log.i(TAG, "torrent trackers fallbackError=" + e);
             return List.of();
         }
-    }
-
-    /** 入参已去重（LinkedHashSet 保序），只取前 MAX_TRACKERS 条。 */
-    private static List<String> truncate(List<String> trackers) {
-        if (trackers.size() <= MAX_TRACKERS) {
-            Log.i(TAG, "torrent trackers total=" + trackers.size() + " result=" + trackers.size());
-            return trackers;
-        }
-        List<String> result = new ArrayList<>(trackers.subList(0, MAX_TRACKERS));
-        Log.i(TAG, "torrent trackers total=" + trackers.size() + " truncated result=" + result.size());
-        return result;
     }
 
     private static List<String> fetch(List<String> subs) {

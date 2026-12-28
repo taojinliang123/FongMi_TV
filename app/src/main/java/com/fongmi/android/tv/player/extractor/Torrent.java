@@ -46,10 +46,14 @@ import okhttp3.Response;
 public class Torrent implements Source.Extractor {
 
     private static final String TAG = "TV-Playback";
+    /** 订阅 tracker 分批轮询：每批 300 条，间隔 30 秒，有 peer/速度即停加。 */
+    private static final int TRACKER_BATCH = 300;
+    private static final long TRACKER_BATCH_INTERVAL_MS = 30000;
 
     private SessionManager session;
     private volatile boolean sessionReady;
     private volatile int diagGeneration;
+    private volatile int trackerGeneration;
     private TorrentHandle handle;
     private StreamServer server;
     private File mediaFile;
@@ -110,7 +114,7 @@ public class Torrent implements Source.Extractor {
             List<String> trackers = TrackerSubs.trackers();
             Log.i(TAG, "torrent fetchMagnet start subTrackers=" + trackers.size() + " magnet=" + url);
             awaitSessionReady();
-            byte[] metadata = session().fetchMagnet(withTrackers(url, trackers), 60, dir);
+            byte[] metadata = fetchMagnetBatched(url, trackers, dir);
             Log.i(TAG, "torrent fetchMagnet done metadataBytes=" + (metadata == null ? 0 : metadata.length));
             if (metadata == null || metadata.length == 0) throw new ExtractException(ResUtil.getString(R.string.error_play_timeout));
             Files.write(torrent.toPath(), metadata);
@@ -224,22 +228,95 @@ public class Torrent implements Source.Extractor {
         return "http://127.0.0.1:" + server.getListeningPort() + "/stream";
     }
 
+    /**
+     * 磁力解析阶段 tracker 轮询：fetchMagnet 是阻塞调用、拿不到 handle 动态加 tracker，
+     * 故分批重试——第一批 300 条等 60 秒（与原行为一致），无元数据再累积下一批
+     * 300 条重试 30 秒，直到拿到元数据或全部批次试完。
+     */
+    private byte[] fetchMagnetBatched(String url, List<String> trackers, File dir) throws Exception {
+        int batches = Math.max(1, (trackers.size() + TRACKER_BATCH - 1) / TRACKER_BATCH);
+        for (int batch = 1; batch <= batches; batch++) {
+            if (Thread.currentThread().isInterrupted()) throw new CancellationException();
+            int added = Math.min(trackers.size(), batch * TRACKER_BATCH);
+            int timeoutSec = batch == 1 ? 60 : 30;
+            Log.i(TAG, "torrent trackerBatch phase=fetchMagnet batch=" + batch + "/" + batches
+                    + " added=" + added + " total=" + trackers.size() + " timeoutSec=" + timeoutSec);
+            byte[] metadata = session().fetchMagnet(withTrackers(url, trackers.subList(0, added)), timeoutSec, dir);
+            if (metadata != null && metadata.length > 0) {
+                Log.i(TAG, "torrent trackerBatch stop phase=fetchMagnet reason=metadata batch=" + batch);
+                return metadata;
+            }
+        }
+        Log.i(TAG, "torrent trackerBatch stop phase=fetchMagnet reason=allBatches batches=" + batches);
+        return null;
+    }
+
     private String withTrackers(String magnet, List<String> trackers) {
         StringBuilder builder = new StringBuilder(magnet);
         for (String tracker : trackers) builder.append("&tr=").append(Uri.encode(tracker));
         return builder.toString();
     }
 
-    /** Tracker 订阅加入（见 TrackerSubs）；无订阅时只靠磁力自带 tracker + DHT。返回订阅 tracker 条数。 */
-    private int addTrackers(TorrentHandle handle) {
+    /**
+     * Tracker 订阅分批轮询加入（见 TrackerSubs）：先加第一批 300 条，之后每 30 秒
+     * 若仍无 peer/速度再加下一批 300 条，直到全部加完或已有 peer/速度则停加。
+     * stop/exit/换 handle 时轮询线程停。返回订阅 tracker 总条数。
+     */
+    private int addTrackers(TorrentHandle target) {
         List<String> trackers = TrackerSubs.trackers();
-        for (String tracker : trackers) {
+        int generation = ++trackerGeneration;
+        int first = Math.min(trackers.size(), TRACKER_BATCH);
+        addTrackerBatch(target, trackers, 0, first);
+        int batches = Math.max(1, (trackers.size() + TRACKER_BATCH - 1) / TRACKER_BATCH);
+        Log.i(TAG, "torrent trackerBatch phase=download batch=1/" + batches
+                + " added=" + first + " total=" + trackers.size());
+        if (first < trackers.size()) {
+            Thread thread = new Thread(() -> pollTrackerBatches(target, trackers, generation), "torrent-trackers");
+            thread.setDaemon(true);
+            thread.start();
+        }
+        return trackers.size();
+    }
+
+    private void pollTrackerBatches(TorrentHandle target, List<String> trackers, int generation) {
+        int batches = (trackers.size() + TRACKER_BATCH - 1) / TRACKER_BATCH;
+        for (int batch = 2; batch <= batches; batch++) {
             try {
-                handle.addTracker(new AnnounceEntry(tracker));
+                Thread.sleep(TRACKER_BATCH_INTERVAL_MS);
+            } catch (InterruptedException e) {
+                return;
+            }
+            if (generation != trackerGeneration || handle != target) {
+                Log.i(TAG, "torrent trackerBatch stop phase=download reason=stopped batch=" + batch);
+                return;
+            }
+            try {
+                TorrentStatus status = target.status();
+                if (status.numPeers() > 0 || status.downloadRate() > 0 || status.totalDone() > 0) {
+                    Log.i(TAG, "torrent trackerBatch stop phase=download reason=peer peers=" + status.numPeers()
+                            + " rate=" + status.downloadRate() + " done=" + status.totalDone() + " batch=" + batch);
+                    return;
+                }
+            } catch (RuntimeException e) {
+                Log.i(TAG, "torrent trackerBatch stop phase=download reason=error error=" + e);
+                return;
+            }
+            int from = (batch - 1) * TRACKER_BATCH;
+            int to = Math.min(trackers.size(), batch * TRACKER_BATCH);
+            addTrackerBatch(target, trackers, from, to);
+            Log.i(TAG, "torrent trackerBatch phase=download batch=" + batch + "/" + batches
+                    + " added=" + to + " total=" + trackers.size());
+        }
+        Log.i(TAG, "torrent trackerBatch stop phase=download reason=allBatches batches=" + batches);
+    }
+
+    private void addTrackerBatch(TorrentHandle target, List<String> trackers, int from, int to) {
+        for (int i = from; i < to; i++) {
+            try {
+                target.addTracker(new AnnounceEntry(trackers.get(i)));
             } catch (RuntimeException ignored) {
             }
         }
-        return trackers.size();
     }
 
     /** 下载诊断：每 5 秒一行 peer/速度/tracker/DHT 状态，stop/exit 或换 handle 时停。 */
@@ -308,6 +385,7 @@ public class Torrent implements Source.Extractor {
     @Override
     public synchronized void stop() {
         diagGeneration++;
+        trackerGeneration++;
         if (server != null) server.stop();
         server = null;
         if (handle != null && session != null) session.remove(handle);
