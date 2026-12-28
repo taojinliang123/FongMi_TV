@@ -13,6 +13,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -22,13 +23,15 @@ import okhttp3.Response;
  * Tracker 订阅：按订阅地址（每行一个）拉取 tracker 列表。每个订阅先直连，
  * 失败后按代理列表（每行一个前缀）顺序逐个拼在订阅地址前面重试
  * （如 https://v6.gh-proxy.org/ + https://raw.githubusercontent.com/...），第一个成功即用。
- * 结果缓存 24 小时；拉取失败用旧缓存，无缓存返回空（只靠磁力自带 tracker + DHT）。
+ * 每次打开软件后台自动更新并覆盖缓存；播磁力时直接用缓存（24 小时内不重拉），
+ * 拉取失败用旧缓存，无缓存返回空（只靠磁力自带 tracker + DHT）。
  * 返回全量去重 tracker；由 Torrent 分批轮询加入（每批 300 条），
  * 避免几千条 tracker 一次全部 announce 拖慢启动，又不丢覆盖。
  */
-final class TrackerSubs {
+public final class TrackerSubs {
 
     private static final String TAG = "TV-Playback";
+    private static final AtomicBoolean REFRESHING = new AtomicBoolean();
     private static final long MAX_AGE_MS = TimeUnit.HOURS.toMillis(24);
     /** 内置默认订阅（用户未填时用，填了以用户为准）：与 Gopeed 内置的 11 条一致。 */
     private static final List<String> DEFAULT_SUBS = List.of(
@@ -45,6 +48,33 @@ final class TrackerSubs {
             "https://raw.githubusercontent.com/XIU2/TrackersListCollection/master/http.txt");
 
     private TrackerSubs() {
+    }
+
+    /** 每次打开软件后台更新一次订阅（不看缓存年龄）：成功覆盖缓存，失败保留旧缓存。不挡启动/起播。 */
+    public static void refreshAsync() {
+        if (!REFRESHING.compareAndSet(false, true)) return;
+        Thread thread = new Thread(() -> {
+            try {
+                List<String> subs = MagnetSetting.getTrackerSubUrls();
+                boolean builtin = subs.isEmpty();
+                if (builtin) subs = DEFAULT_SUBS;
+                List<String> fetched = fetch(subs);
+                if (!fetched.isEmpty()) {
+                    File cache = Path.cache("torrent/trackers.txt");
+                    cache.getParentFile().mkdirs();
+                    Files.write(cache.toPath(), String.join("\n", fetched).getBytes(StandardCharsets.UTF_8));
+                    Log.i(TAG, "torrent trackers startupRefresh subs=" + subs.size() + " builtin=" + builtin + " fetched total=" + fetched.size());
+                } else {
+                    Log.i(TAG, "torrent trackers startupRefresh subs=" + subs.size() + " builtin=" + builtin + " failed keepCache");
+                }
+            } catch (Exception e) {
+                Log.i(TAG, "torrent trackers startupRefresh error=" + e);
+            } finally {
+                REFRESHING.set(false);
+            }
+        }, "tracker-subs-refresh");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     static List<String> trackers() {
