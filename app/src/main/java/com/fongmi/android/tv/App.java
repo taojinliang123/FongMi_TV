@@ -16,6 +16,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.os.HandlerCompat;
 
+import com.fongmi.android.tv.player.extractor.Gopeed;
 import com.fongmi.android.tv.player.extractor.TrackerSubs;
 import com.fongmi.android.tv.player.extractor.Torrent;
 import com.fongmi.android.tv.setting.MagnetSetting;
@@ -103,6 +104,7 @@ public class App extends Application implements Application.ActivityLifecycleCal
             if (MagnetSetting.useTorrent()) {
                 TrackerSubs.refreshAsync();
                 Torrent.warmUp();
+                Gopeed.warmUp();
             }
         }
         Notify.createChannel();
