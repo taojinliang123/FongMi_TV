@@ -21,6 +21,13 @@ import org.libtorrent4j.alerts.Alert;
 import org.libtorrent4j.alerts.AlertType;
 import org.libtorrent4j.alerts.ListenFailedAlert;
 import org.libtorrent4j.alerts.ListenSucceededAlert;
+import org.libtorrent4j.alerts.PeerBanAlert;
+import org.libtorrent4j.alerts.PeerBlockedAlert;
+import org.libtorrent4j.alerts.PeerConnectAlert;
+import org.libtorrent4j.alerts.PeerDisconnectedAlert;
+import org.libtorrent4j.alerts.PeerErrorAlert;
+import org.libtorrent4j.alerts.PeerSnubbedAlert;
+import org.libtorrent4j.alerts.PeerUnsnubbedAlert;
 import org.libtorrent4j.FileStorage;
 import org.libtorrent4j.Priority;
 import org.libtorrent4j.Sha1Hash;
@@ -72,6 +79,9 @@ public class Torrent implements Source.Extractor {
     private static final java.util.Map<Sha1Hash, Torrent> PLAYBACK_HANDLES = new java.util.HashMap<>();
     private static final java.util.Map<Sha1Hash, Integer> WHOLE_DOWNLOADS = new java.util.HashMap<>();
     private static volatile boolean sessionReady;
+    // peer 连接计数（diag 打总量，断开原因逐条打日志定位连不上/掉线）
+    private static final AtomicInteger PEER_CONNECTS = new AtomicInteger();
+    private static final AtomicInteger PEER_DISCONNECTS = new AtomicInteger();
     private static volatile String appliedParams;
     private final AtomicInteger diagGeneration = new AtomicInteger();
     private final AtomicInteger fetchGeneration = new AtomicInteger();
@@ -227,6 +237,27 @@ public class Torrent implements Source.Extractor {
             pack.setInteger(settings_pack.int_types.max_concurrent_http_announces.swigValue(), MagnetSetting.getHttpAnnounces());
             pack.setInteger(settings_pack.int_types.connections_limit.swigValue(), MagnetSetting.getConnections());
             pack.setInteger(settings_pack.int_types.download_rate_limit.swigValue(), MagnetSetting.getDownloadLimitKb() * 1024);
+            // peer 连接显式对齐 qBittorrent/anacrolix 默认并放宽重试：真机元数据/
+            // tracker/DHT 都正常但 peers 掉 0、listPeers 有候选连不上。加密
+            // pe_enabled(1)=加密优先明文兜底、allowed_enc_level both(3)、
+            // prefer_rc4 防运营商识别限速；uTP+TCP 双开（默认本就开，写死防
+            // 稀疏包/版本差异）；同 IP 多连接允许（小 swarm 多 peer 同 NAT 出口
+            // 时默认拒绝会把候选全挡掉）；连接尝试 30->100/s、重连间隔
+            // 60->15s、连接超时 15->10s，死 peer 快速轮换不占候选位；
+            // unchoke 槽 8->16，上传互惠换下载 unchoke
+            pack.setBoolean(settings_pack.bool_types.enable_outgoing_utp.swigValue(), true);
+            pack.setBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue(), true);
+            pack.setBoolean(settings_pack.bool_types.enable_outgoing_tcp.swigValue(), true);
+            pack.setBoolean(settings_pack.bool_types.enable_incoming_tcp.swigValue(), true);
+            pack.setBoolean(settings_pack.bool_types.prefer_rc4.swigValue(), true);
+            pack.setBoolean(settings_pack.bool_types.allow_multiple_connections_per_ip.swigValue(), true);
+            pack.setInteger(settings_pack.int_types.out_enc_policy.swigValue(), 1);
+            pack.setInteger(settings_pack.int_types.in_enc_policy.swigValue(), 1);
+            pack.setInteger(settings_pack.int_types.allowed_enc_level.swigValue(), 3);
+            pack.setInteger(settings_pack.int_types.connection_speed.swigValue(), 100);
+            pack.setInteger(settings_pack.int_types.min_reconnect_time.swigValue(), 15);
+            pack.setInteger(settings_pack.int_types.peer_connect_timeout.swigValue(), 10);
+            pack.setInteger(settings_pack.int_types.unchoke_slots_limit.swigValue(), 16);
             // 随机端口、只 IPv4：固定 6881 可能被占，用户网络 IPv6 坏死时 [::]
             // 监听失败拖垮整个 listen/DHT（真机 listen=[] dhtNodes=0）
             pack.listenInterfaces("0.0.0.0:0");
@@ -235,7 +266,11 @@ public class Torrent implements Source.Extractor {
             created.addListener(new AlertListener() {
                 @Override
                 public int[] types() {
-                    return new int[]{AlertType.LISTEN_FAILED.swig(), AlertType.LISTEN_SUCCEEDED.swig()};
+                    return new int[]{AlertType.LISTEN_FAILED.swig(), AlertType.LISTEN_SUCCEEDED.swig(),
+                            AlertType.PEER_CONNECT.swig(), AlertType.PEER_DISCONNECTED.swig(),
+                            AlertType.PEER_ERROR.swig(), AlertType.PEER_SNUBBED.swig(),
+                            AlertType.PEER_UNSNUBBED.swig(), AlertType.PEER_BAN.swig(),
+                            AlertType.PEER_BLOCKED.swig()};
                 }
 
                 @Override
@@ -247,6 +282,24 @@ public class Torrent implements Source.Extractor {
                     } else if (alert instanceof ListenSucceededAlert succeeded) {
                         Log.i(TAG, "torrent listen succeeded address=" + succeeded.address() + " port=" + succeeded.port()
                                 + " socket=" + succeeded.socketType());
+                    } else if (alert instanceof PeerConnectAlert) {
+                        PEER_CONNECTS.incrementAndGet();
+                    } else if (alert instanceof PeerDisconnectedAlert disconnected) {
+                        PEER_DISCONNECTS.incrementAndGet();
+                        Log.i(TAG, "torrent peerDisconnected endpoint=" + disconnected.endpoint()
+                                + " socket=" + disconnected.socketType() + " reason=" + disconnected.reason()
+                                + " op=" + disconnected.operation() + " error=" + disconnected.error());
+                    } else if (alert instanceof PeerErrorAlert peerError) {
+                        Log.i(TAG, "torrent peerError endpoint=" + peerError.endpoint()
+                                + " op=" + peerError.operation() + " error=" + peerError.error());
+                    } else if (alert instanceof PeerSnubbedAlert snubbed) {
+                        Log.i(TAG, "torrent peerSnubbed endpoint=" + snubbed.endpoint());
+                    } else if (alert instanceof PeerUnsnubbedAlert unsnubbed) {
+                        Log.i(TAG, "torrent peerUnsnubbed endpoint=" + unsnubbed.endpoint());
+                    } else if (alert instanceof PeerBanAlert ban) {
+                        Log.i(TAG, "torrent peerBan endpoint=" + ban.endpoint());
+                    } else if (alert instanceof PeerBlockedAlert blocked) {
+                        Log.i(TAG, "torrent peerBlocked reason=" + blocked.reason());
                     }
                 }
             });
@@ -263,6 +316,14 @@ public class Torrent implements Source.Extractor {
                     + " maxConcurrentHttpAnnounces=" + applied.getInteger(settings_pack.int_types.max_concurrent_http_announces.swigValue())
                     + " connectionsLimit=" + applied.getInteger(settings_pack.int_types.connections_limit.swigValue())
                     + " downloadRateLimit=" + applied.getInteger(settings_pack.int_types.download_rate_limit.swigValue())
+                    + " outUtp=" + applied.getBoolean(settings_pack.bool_types.enable_outgoing_utp.swigValue())
+                    + " outTcp=" + applied.getBoolean(settings_pack.bool_types.enable_outgoing_tcp.swigValue())
+                    + " preferRc4=" + applied.getBoolean(settings_pack.bool_types.prefer_rc4.swigValue())
+                    + " outEnc=" + applied.getInteger(settings_pack.int_types.out_enc_policy.swigValue())
+                    + " inEnc=" + applied.getInteger(settings_pack.int_types.in_enc_policy.swigValue())
+                    + " connSpeed=" + applied.getInteger(settings_pack.int_types.connection_speed.swigValue())
+                    + " minReconnect=" + applied.getInteger(settings_pack.int_types.min_reconnect_time.swigValue())
+                    + " unchokeSlots=" + applied.getInteger(settings_pack.int_types.unchoke_slots_limit.swigValue())
                     + " listenInterfaces=" + applied.listenInterfaces()
                     + " dhtRunning=" + created.isDhtRunning() + " listen=" + created.listenEndpoints());
             return created;
@@ -531,7 +592,10 @@ public class Torrent implements Source.Extractor {
                     SessionManager current = session;
                     Log.i(TAG, "torrent diag state=" + status.state() + " peers=" + status.numPeers() + " seeds=" + status.numSeeds()
                             + " listPeers=" + status.listPeers() + " connectCandidates=" + status.connectCandidates()
-                            + " rate=" + status.downloadRate() + " done=" + status.totalDone()
+                            + " rate=" + status.downloadRate() + " upRate=" + status.uploadRate()
+                            + " connects=" + PEER_CONNECTS.get() + "/" + PEER_DISCONNECTS.get()
+                            + " wanted=" + status.totalWantedDone() + "/" + status.totalWanted()
+                            + " done=" + status.totalDone()
                             + " trackers working=" + working + " fails=" + fails + " updating=" + updating + "/" + target.trackers().size()
                             + " currentTracker=" + status.currentTracker()
                             + " dhtNodes=" + (current == null ? -1 : current.dhtNodes())
@@ -553,8 +617,12 @@ public class Torrent implements Source.Extractor {
     }
 
     /**
-     * 给 startPiece 起的窗口分片设阶梯 deadline 并只下窗口：窗口内 TOP_PRIORITY，
-     * 窗口外 IGNORE（暂停播放下完窗口就停，不整片下；seek 时窗口跟过去）。
+     * 给 startPiece 起的窗口分片设阶梯 deadline：窗口内 TOP_PRIORITY，窗口后
+     * 2 倍窗口片数 LOW 预读带，其余 IGNORE。预读带必须 wanted：窗口外全
+     * IGNORE 时 wanted 只剩窗口内未下几片，peer 没有这几片就 not-interested
+     * 断开、种子也因无需求被 close_redundant 关掉，真机 peers 掉 0 而
+     * Gopeed 整文件 wanted 能保持连接。预读带低优先级不抢 deadline 带宽，
+     * 暂停下完窗口+预读带就停，不整片下；seek 时窗口跟过去。
      * 整片下载共用同一 handle 时不 IGNORE 窗口外分片，下载照常整片下、播放靠
      * deadline 优先。已下载的分片跳过 deadline。
      */
@@ -564,9 +632,12 @@ public class Torrent implements Source.Extractor {
         try {
             target.clearPieceDeadlines();
             boolean sharing = isWholeDownloading(target.infoHash());
+            int window = MagnetSetting.getWindowPieces();
             for (int piece = firstPiece; piece <= lastPiece; piece++) {
-                boolean inWindow = piece >= start && piece < start + MagnetSetting.getWindowPieces();
+                boolean inWindow = piece >= start && piece < start + window;
+                boolean inReadahead = piece >= start + window && piece < start + window * 3;
                 if (inWindow) target.piecePriority(piece, Priority.TOP_PRIORITY);
+                else if (inReadahead) target.piecePriority(piece, Priority.LOW);
                 else if (!sharing) target.piecePriority(piece, Priority.IGNORE);
             }
             for (int i = 0; i < MagnetSetting.getWindowPieces() && start + i <= lastPiece; i++) {
@@ -574,7 +645,8 @@ public class Torrent implements Source.Extractor {
             }
             deadlineWindowStart = start;
             deadlineWindowAt = System.currentTimeMillis();
-            Log.i(TAG, "torrent deadlineWindow start=" + start + " pieces=" + Math.min(MagnetSetting.getWindowPieces(), lastPiece - start + 1) + " sharing=" + sharing);
+            Log.i(TAG, "torrent deadlineWindow start=" + start + " pieces=" + Math.min(window, lastPiece - start + 1)
+                    + " readahead=" + Math.max(0, Math.min(window * 2, lastPiece - start - window + 1)) + " sharing=" + sharing);
         } catch (RuntimeException ignored) {
         }
     }
