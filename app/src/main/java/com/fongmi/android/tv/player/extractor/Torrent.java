@@ -278,21 +278,28 @@ public class Torrent implements Source.Extractor {
         priorities[index] = Priority.TOP_PRIORITY;
         // 解析阶段的 handle 直接复用（peer/tracker 都热着），不销毁重加
         boolean reuse = handle != null && session != null && info.infoHash().equals(handle.infoHash());
+        // 整片下载共用同一 handle 时只抬选中文件，不 IGNORE 其它文件掐停下载
+        boolean sharing = isWholeDownloading(info.infoHash());
         int subTrackers;
         if (reuse) {
             diagGeneration.incrementAndGet();
             if (server != null) server.stop();
             server = null;
-            handle.prioritizeFiles(priorities);
+            if (sharing) handle.filePriority(index, Priority.TOP_PRIORITY);
+            else handle.prioritizeFiles(priorities);
             handle.resume();
             subTrackers = -1;
         } else {
             stop();
             awaitSessionReady();
-            session().download(info, dir, null, priorities, null, new torrent_flags_t());
+            session().download(info, dir, null, sharing ? null : priorities, null, new torrent_flags_t());
             handle = session().find(info.infoHash());
+            if (handle != null && sharing) handle.filePriority(index, Priority.TOP_PRIORITY);
             if (handle == null) throw new ExtractException(ResUtil.getString(R.string.error_play_url));
             subTrackers = addTrackers(handle, "download");
+        }
+        synchronized (HANDLE_LOCK) {
+            PLAYBACK_HANDLES.put(info.infoHash(), this);
         }
         Log.i(TAG, "torrent download start infohash=" + info.infoHash().toHex() + " name=" + info.name()
                 + " file=" + index + "/" + files.numFiles() + " size=" + files.fileSize(index)
@@ -325,7 +332,7 @@ public class Torrent implements Source.Extractor {
         boolean preExisting = target != null;
         try {
             if (target == null) {
-                if (handle != null && session != null) {
+                if (handle != null && session != null && !isWholeDownloading(handle.infoHash())) {
                     TRACKERS_ADDED.remove(handle);
                     session.remove(handle);
                 }
@@ -374,7 +381,7 @@ public class Torrent implements Source.Extractor {
             }
             TorrentInfo info = target.torrentFile();
             if (info == null || !info.isValid()) throw new ExtractException(ResUtil.getString(R.string.error_play_url));
-            target.prioritizeFiles(Priority.array(Priority.IGNORE, info.files().numFiles()));
+            if (!isWholeDownloading(hash)) target.prioritizeFiles(Priority.array(Priority.IGNORE, info.files().numFiles()));
             writeTorrentFile(info, torrent);
             Log.i(TAG, "torrent fetchMagnet done name=" + info.name() + " files=" + info.files().numFiles());
             return info;
@@ -382,7 +389,7 @@ public class Torrent implements Source.Extractor {
             // 取消/异常统一清理本次新建的 handle 与诊断线程；此前成功解析的复用 handle 保留
             if (!preExisting) {
                 TorrentHandle orphan = target != null ? target : (session == null ? null : session.find(hash));
-                if (orphan != null) {
+                if (orphan != null && !isWholeDownloading(hash)) {
                     TRACKERS_ADDED.remove(orphan);
                     if (session != null) session.remove(orphan);
                 }
@@ -577,6 +584,9 @@ public class Torrent implements Source.Extractor {
             }
         }
         torrent.addTrackers(target, "downloadWhole");
+        synchronized (HANDLE_LOCK) {
+            WHOLE_DOWNLOADS.merge(hash, 1, Integer::sum);
+        }
         try {
             // 等元数据：有进展不超时，连续 300 秒无进展放弃（与解析一致）
             int idle = 0, lastPeers = -1, lastListPeers = -1;
@@ -600,16 +610,40 @@ public class Torrent implements Source.Extractor {
             for (int i = 0; i < files.numFiles(); i++) {
                 if (!files.padFileAt(i) && files.fileSize(i) > files.fileSize(index)) index = i;
             }
-            Priority[] priorities = Priority.array(Priority.IGNORE, files.numFiles());
-            priorities[index] = Priority.TOP_PRIORITY;
-            target.prioritizeFiles(priorities);
-            target.clearPieceDeadlines();
-            target.resume();
             long total = files.fileSize(index);
             int first = files.pieceIndexAtFile(index);
             int last = files.lastPieceIndexAtFile(index);
+            Torrent playback;
+            synchronized (HANDLE_LOCK) {
+                playback = PLAYBACK_HANDLES.get(hash);
+            }
+            if (playback != null) {
+                // 与播放共用 handle：不 clear 播放 deadline 窗口、不 IGNORE 播放文件；
+                // 整片分片设 DEFAULT 全下，窗口分片由播放侧重设 TOP+deadline 优先
+                target.filePriority(index, Priority.TOP_PRIORITY);
+                for (int piece = first; piece <= last; piece++) target.piecePriority(piece, Priority.DEFAULT);
+                if (playback.deadlineWindowStart >= 0) playback.applyDeadlineWindow(target, playback.deadlineWindowStart);
+            } else {
+                Priority[] priorities = Priority.array(Priority.IGNORE, files.numFiles());
+                priorities[index] = Priority.TOP_PRIORITY;
+                target.prioritizeFiles(priorities);
+                target.clearPieceDeadlines();
+            }
+            target.resume();
             Log.i(TAG, "torrent downloadWhole start name=" + files.fileName(index) + " size=" + total + " file=" + index + "/" + files.numFiles());
+            int appliedLimit = -1;
             while (true) {
+                // 不同磁力播放中：整片下载限速 512KB/s 让播放；同磁力共用不限速
+                boolean playbackElsewhere;
+                synchronized (HANDLE_LOCK) {
+                    playbackElsewhere = PLAYBACK_HANDLES.keySet().stream().anyMatch(h -> !h.equals(hash));
+                }
+                int limit = playbackElsewhere ? 512 * 1024 : 0;
+                if (limit != appliedLimit) {
+                    target.setDownloadLimit(limit);
+                    appliedLimit = limit;
+                    Log.i(TAG, "torrent downloadWhole limit=" + limit);
+                }
                 if (callback.isCanceled()) throw new CancellationException();
                 TorrentStatus status = target.status();
                 if (status.errorCode() != null && status.errorCode().isError()) throw new ExtractException(status.errorCode().getMessage());
@@ -623,8 +657,23 @@ public class Torrent implements Source.Extractor {
             Log.i(TAG, "torrent downloadWhole done file=" + output.getName());
             return output;
         } finally {
-            // 停 handle 保留文件：暂停后继续时重新 add 同目录续传；下完后文件已落盘
-            if (session != null) {
+            synchronized (HANDLE_LOCK) {
+                WHOLE_DOWNLOADS.computeIfPresent(hash, (h, count) -> count > 1 ? count - 1 : null);
+            }
+            Torrent playback;
+            synchronized (HANDLE_LOCK) {
+                playback = PLAYBACK_HANDLES.get(hash);
+            }
+            try {
+                target.setDownloadLimit(0);
+            } catch (RuntimeException ignored) {
+            }
+            if (playback != null && playback.handle == target) {
+                // 播放还在用同一 handle：不 remove，恢复窗口外 IGNORE 只下窗口
+                if (playback.deadlineWindowStart >= 0) playback.applyDeadlineWindow(target, playback.deadlineWindowStart);
+                Log.i(TAG, "torrent downloadWhole end keep playback handle");
+            } else if (session != null) {
+                // 停 handle 保留文件：暂停后继续时重新 add 同目录续传；下完后文件已落盘
                 TRACKERS_ADDED.remove(target);
                 session.remove(target);
             }
@@ -700,8 +749,16 @@ public class Torrent implements Source.Extractor {
         diagGeneration.incrementAndGet();
         if (server != null) server.stop();
         server = null;
-        if (handle != null) TRACKERS_ADDED.remove(handle);
-        if (handle != null && session != null) session.remove(handle);
+        if (handle != null) {
+            synchronized (HANDLE_LOCK) {
+                if (PLAYBACK_HANDLES.get(handle.infoHash()) == this) PLAYBACK_HANDLES.remove(handle.infoHash());
+            }
+            // 整片下载还在用同一 handle 时不 remove，下载继续
+            if (!isWholeDownloading(handle.infoHash())) {
+                TRACKERS_ADDED.remove(handle);
+                if (session != null) session.remove(handle);
+            }
+        }
         handle = null;
     }
 
