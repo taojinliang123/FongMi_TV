@@ -390,6 +390,14 @@
     <string name="player_magnet_tracker_subs_hint">每行一個訂閱地址</string>
     <string name="player_magnet_proxy">代理前綴</string>
     <string name="player_magnet_proxy_hint">每行一個代理前綴，直連失敗後按順序逐個拼在訂閱地址前面重試，如 https://v6.gh-proxy.org/</string>
+    <string name="player_magnet_window">窗口片數</string>
+    <string name="player_magnet_http_announces">HTTP announce 並發</string>
+    <string name="player_magnet_connections">連線數上限</string>
+    <string name="player_magnet_download_limit">下載限速 (KB/s)</string>
+    <string name="player_magnet_parse_idle">解析無進展放棄 (分鐘)</string>
+    <string name="player_magnet_download_idle">下載無進展放棄 (秒)</string>
+    <string name="player_magnet_unlimited">不限</string>
+    <string name="player_magnet_param_hint">範圍 %1$d-%2$d</string>
     <string name="player_tunnel">隧道模式</string>
     <string name="player_buffer">緩衝時間</string>
     <string name="player_output_setting">輸出設定</string>

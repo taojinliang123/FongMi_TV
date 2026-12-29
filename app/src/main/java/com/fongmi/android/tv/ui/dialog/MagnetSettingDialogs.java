@@ -50,4 +50,46 @@ public final class MagnetSettingDialogs {
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> MagnetSetting.putProxy(input.getText().toString()))
                 .show();
     }
+
+    public static void showWindow(Context context, Runnable onChanged) {
+        showNumber(context, R.string.player_magnet_window, MagnetSetting.getWindowPieces(), 4, 64, MagnetSetting::putWindowPieces, onChanged);
+    }
+
+    public static void showHttpAnnounces(Context context, Runnable onChanged) {
+        showNumber(context, R.string.player_magnet_http_announces, MagnetSetting.getHttpAnnounces(), 10, 500, MagnetSetting::putHttpAnnounces, onChanged);
+    }
+
+    public static void showConnections(Context context, Runnable onChanged) {
+        showNumber(context, R.string.player_magnet_connections, MagnetSetting.getConnections(), 50, 1000, MagnetSetting::putConnections, onChanged);
+    }
+
+    public static void showDownloadLimit(Context context, Runnable onChanged) {
+        showNumber(context, R.string.player_magnet_download_limit, MagnetSetting.getDownloadLimitKb(), 0, 102400, MagnetSetting::putDownloadLimitKb, onChanged);
+    }
+
+    public static void showParseIdle(Context context, Runnable onChanged) {
+        showNumber(context, R.string.player_magnet_parse_idle, MagnetSetting.getParseIdleMinutes(), 1, 30, MagnetSetting::putParseIdleMinutes, onChanged);
+    }
+
+    public static void showDownloadIdle(Context context, Runnable onChanged) {
+        showNumber(context, R.string.player_magnet_download_idle, MagnetSetting.getDownloadIdleSeconds(), 10, 600, MagnetSetting::putDownloadIdleSeconds, onChanged);
+    }
+
+    private static void showNumber(Context context, int title, int current, int min, int max, java.util.function.IntConsumer put, Runnable onChanged) {
+        EditText input = new EditText(context);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setHint(context.getString(R.string.player_magnet_param_hint, min, max));
+        input.setText(String.valueOf(current));
+        input.setSelection(input.getText().length());
+        new MaterialAlertDialogBuilder(context).setTitle(title).setView(input)
+                .setNegativeButton(R.string.dialog_negative, null)
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                    try {
+                        put.accept(Integer.parseInt(input.getText().toString().trim()));
+                    } catch (NumberFormatException ignored) {
+                    }
+                    onChanged.run();
+                })
+                .show();
+    }
 }

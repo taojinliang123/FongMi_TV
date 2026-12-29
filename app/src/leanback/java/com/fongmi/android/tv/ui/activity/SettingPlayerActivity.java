@@ -66,6 +66,12 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.magnetEngine.setOnClickListener(view -> MagnetSettingDialogs.showEngine(this, this::updateMagnet));
         mBinding.magnetTrackerSubs.setOnClickListener(view -> MagnetSettingDialogs.showTrackerSubs(this));
         mBinding.magnetProxy.setOnClickListener(view -> MagnetSettingDialogs.showProxy(this));
+        mBinding.magnetWindow.setOnClickListener(view -> MagnetSettingDialogs.showWindow(this, this::updateMagnet));
+        mBinding.magnetHttpAnnounces.setOnClickListener(view -> MagnetSettingDialogs.showHttpAnnounces(this, this::updateMagnet));
+        mBinding.magnetConnections.setOnClickListener(view -> MagnetSettingDialogs.showConnections(this, this::updateMagnet));
+        mBinding.magnetDownloadLimit.setOnClickListener(view -> MagnetSettingDialogs.showDownloadLimit(this, this::updateMagnet));
+        mBinding.magnetParseIdle.setOnClickListener(view -> MagnetSettingDialogs.showParseIdle(this, this::updateMagnet));
+        mBinding.magnetDownloadIdle.setOnClickListener(view -> MagnetSettingDialogs.showDownloadIdle(this, this::updateMagnet));
         mBinding.background.setOnClickListener(this::onBackground);
         mBinding.buffer.setOnClickListener(this::onBuffer);
         mBinding.preload.setOnClickListener(this::onPreloadSetting);
@@ -100,14 +106,38 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         int visibility = torrent ? View.VISIBLE : View.GONE;
         mBinding.magnetTrackerSubs.setVisibility(visibility);
         mBinding.magnetProxy.setVisibility(visibility);
+        mBinding.magnetWindow.setVisibility(visibility);
+        mBinding.magnetHttpAnnounces.setVisibility(visibility);
+        mBinding.magnetConnections.setVisibility(visibility);
+        mBinding.magnetDownloadLimit.setVisibility(visibility);
+        mBinding.magnetParseIdle.setVisibility(visibility);
+        mBinding.magnetDownloadIdle.setVisibility(visibility);
+        mBinding.magnetWindowText.setText(String.valueOf(MagnetSetting.getWindowPieces()));
+        mBinding.magnetHttpAnnouncesText.setText(String.valueOf(MagnetSetting.getHttpAnnounces()));
+        mBinding.magnetConnectionsText.setText(String.valueOf(MagnetSetting.getConnections()));
+        mBinding.magnetDownloadLimitText.setText(MagnetSetting.getDownloadLimitKb() == 0 ? getString(R.string.player_magnet_unlimited) : String.valueOf(MagnetSetting.getDownloadLimitKb()));
+        mBinding.magnetParseIdleText.setText(String.valueOf(MagnetSetting.getParseIdleMinutes()));
+        mBinding.magnetDownloadIdleText.setText(String.valueOf(MagnetSetting.getDownloadIdleSeconds()));
         int below = PlayerSetting.isExo() ? R.id.buffer : R.id.ua;
         mBinding.magnetEngine.setNextFocusDownId(torrent ? R.id.magnetTrackerSubs : below);
         mBinding.magnetTrackerSubs.setNextFocusUpId(R.id.magnetEngine);
         mBinding.magnetTrackerSubs.setNextFocusDownId(R.id.magnetProxy);
         mBinding.magnetProxy.setNextFocusUpId(R.id.magnetTrackerSubs);
-        mBinding.magnetProxy.setNextFocusDownId(below);
-        mBinding.buffer.setNextFocusUpId(torrent ? R.id.magnetProxy : R.id.magnetEngine);
-        mBinding.ua.setNextFocusUpId(torrent ? R.id.magnetProxy : R.id.magnetEngine);
+        mBinding.magnetProxy.setNextFocusDownId(R.id.magnetWindow);
+        mBinding.magnetWindow.setNextFocusUpId(R.id.magnetProxy);
+        mBinding.magnetWindow.setNextFocusDownId(R.id.magnetHttpAnnounces);
+        mBinding.magnetHttpAnnounces.setNextFocusUpId(R.id.magnetWindow);
+        mBinding.magnetHttpAnnounces.setNextFocusDownId(R.id.magnetConnections);
+        mBinding.magnetConnections.setNextFocusUpId(R.id.magnetHttpAnnounces);
+        mBinding.magnetConnections.setNextFocusDownId(R.id.magnetDownloadLimit);
+        mBinding.magnetDownloadLimit.setNextFocusUpId(R.id.magnetConnections);
+        mBinding.magnetDownloadLimit.setNextFocusDownId(R.id.magnetParseIdle);
+        mBinding.magnetParseIdle.setNextFocusUpId(R.id.magnetDownloadLimit);
+        mBinding.magnetParseIdle.setNextFocusDownId(R.id.magnetDownloadIdle);
+        mBinding.magnetDownloadIdle.setNextFocusUpId(R.id.magnetParseIdle);
+        mBinding.magnetDownloadIdle.setNextFocusDownId(below);
+        mBinding.buffer.setNextFocusUpId(torrent ? R.id.magnetDownloadIdle : R.id.magnetEngine);
+        mBinding.ua.setNextFocusUpId(torrent ? R.id.magnetDownloadIdle : R.id.magnetEngine);
     }
 
     private void setEngine(View view) {

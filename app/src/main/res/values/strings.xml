@@ -392,6 +392,14 @@
     <string name="player_magnet_tracker_subs_hint">One subscription URL per line</string>
     <string name="player_magnet_proxy">Tracker proxy prefix</string>
     <string name="player_magnet_proxy_hint">One proxy prefix per line, tried in order after direct fails, e.g. https://v6.gh-proxy.org/</string>
+    <string name="player_magnet_window">Window pieces</string>
+    <string name="player_magnet_http_announces">HTTP announce concurrency</string>
+    <string name="player_magnet_connections">Connection limit</string>
+    <string name="player_magnet_download_limit">Download limit (KB/s)</string>
+    <string name="player_magnet_parse_idle">Parse idle timeout (min)</string>
+    <string name="player_magnet_download_idle">Download idle timeout (s)</string>
+    <string name="player_magnet_unlimited">Unlimited</string>
+    <string name="player_magnet_param_hint">Range %1$d-%2$d</string>
     <string name="player_tunnel">Tunnel mode</string>
     <string name="player_buffer">Buffer time</string>
     <string name="player_output_setting">Output settings</string>

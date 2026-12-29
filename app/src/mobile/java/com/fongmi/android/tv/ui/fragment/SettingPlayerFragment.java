@@ -70,6 +70,12 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.magnetEngine.setOnClickListener(view -> MagnetSettingDialogs.showEngine(requireActivity(), this::updateMagnet));
         mBinding.magnetTrackerSubs.setOnClickListener(view -> MagnetSettingDialogs.showTrackerSubs(requireActivity()));
         mBinding.magnetProxy.setOnClickListener(view -> MagnetSettingDialogs.showProxy(requireActivity()));
+        mBinding.magnetWindow.setOnClickListener(view -> MagnetSettingDialogs.showWindow(requireActivity(), this::updateMagnet));
+        mBinding.magnetHttpAnnounces.setOnClickListener(view -> MagnetSettingDialogs.showHttpAnnounces(requireActivity(), this::updateMagnet));
+        mBinding.magnetConnections.setOnClickListener(view -> MagnetSettingDialogs.showConnections(requireActivity(), this::updateMagnet));
+        mBinding.magnetDownloadLimit.setOnClickListener(view -> MagnetSettingDialogs.showDownloadLimit(requireActivity(), this::updateMagnet));
+        mBinding.magnetParseIdle.setOnClickListener(view -> MagnetSettingDialogs.showParseIdle(requireActivity(), this::updateMagnet));
+        mBinding.magnetDownloadIdle.setOnClickListener(view -> MagnetSettingDialogs.showDownloadIdle(requireActivity(), this::updateMagnet));
         mBinding.background.setOnClickListener(this::onBackground);
         mBinding.buffer.setOnClickListener(this::onBuffer);
         mBinding.preload.setOnClickListener(this::onPreload);
@@ -187,6 +193,18 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         int visibility = MagnetSetting.useTorrent() ? View.VISIBLE : View.GONE;
         mBinding.magnetTrackerSubs.setVisibility(visibility);
         mBinding.magnetProxy.setVisibility(visibility);
+        mBinding.magnetWindow.setVisibility(visibility);
+        mBinding.magnetHttpAnnounces.setVisibility(visibility);
+        mBinding.magnetConnections.setVisibility(visibility);
+        mBinding.magnetDownloadLimit.setVisibility(visibility);
+        mBinding.magnetParseIdle.setVisibility(visibility);
+        mBinding.magnetDownloadIdle.setVisibility(visibility);
+        mBinding.magnetWindowText.setText(String.valueOf(MagnetSetting.getWindowPieces()));
+        mBinding.magnetHttpAnnouncesText.setText(String.valueOf(MagnetSetting.getHttpAnnounces()));
+        mBinding.magnetConnectionsText.setText(String.valueOf(MagnetSetting.getConnections()));
+        mBinding.magnetDownloadLimitText.setText(MagnetSetting.getDownloadLimitKb() == 0 ? getString(R.string.player_magnet_unlimited) : String.valueOf(MagnetSetting.getDownloadLimitKb()));
+        mBinding.magnetParseIdleText.setText(String.valueOf(MagnetSetting.getParseIdleMinutes()));
+        mBinding.magnetDownloadIdleText.setText(String.valueOf(MagnetSetting.getDownloadIdleSeconds()));
     }
 
     private void onPreload(View view) {
