@@ -65,6 +65,11 @@ public class Torrent implements Source.Extractor {
     private static final Object SESSION_LOCK = new Object();
     private static final Set<TorrentHandle> TRACKERS_ADDED = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
     private static volatile SessionManager session;
+    // handle 互斥登记：播放（含外置流）与整片下载共用同一 handle 时互相让行，
+    // 下载不 clear 播放窗口、不 remove 播放中 handle，播放不掐停下载
+    private static final Object HANDLE_LOCK = new Object();
+    private static final java.util.Map<Sha1Hash, Torrent> PLAYBACK_HANDLES = new java.util.HashMap<>();
+    private static final java.util.Map<Sha1Hash, Integer> WHOLE_DOWNLOADS = new java.util.HashMap<>();
     private static volatile boolean sessionReady;
     private final AtomicInteger diagGeneration = new AtomicInteger();
     private final AtomicInteger fetchGeneration = new AtomicInteger();
@@ -77,6 +82,7 @@ public class Torrent implements Source.Extractor {
     private int firstPiece;
     private int lastPiece;
     private int deadlineWindowStart = -1;
+    private long deadlineWindowAt;
     private volatile long lastServeAt;
 
     // 分片 deadline 窗口（像迅雷/Gopeed 的流式优先）：播放位置起 16 片设阶梯
@@ -294,7 +300,6 @@ public class Torrent implements Source.Extractor {
         startDiagnostics(handle);
         firstPiece = files.pieceIndexAtFile(index);
         lastPiece = files.lastPieceIndexAtFile(index);
-        handle.setSequentialRange(firstPiece, lastPiece);
         deadlineWindowStart = -1;
         applyDeadlineWindow(handle, firstPiece);
         mediaFile = new File(dir, files.filePath(index));
@@ -462,18 +467,37 @@ public class Torrent implements Source.Extractor {
         thread.start();
     }
 
-    /** 给 startPiece 起的窗口分片设阶梯 deadline；已下载的分片跳过。 */
+    /**
+     * 给 startPiece 起的窗口分片设阶梯 deadline 并只下窗口：窗口内 TOP_PRIORITY，
+     * 窗口外 IGNORE（暂停播放下完窗口就停，不整片下；seek 时窗口跟过去）。
+     * 整片下载共用同一 handle 时不 IGNORE 窗口外分片，下载照常整片下、播放靠
+     * deadline 优先。已下载的分片跳过 deadline。
+     */
     private synchronized void applyDeadlineWindow(TorrentHandle target, int startPiece) {
         if (target == null) return;
         int start = Math.max(firstPiece, Math.min(startPiece, lastPiece));
         try {
             target.clearPieceDeadlines();
+            boolean sharing = isWholeDownloading(target.infoHash());
+            for (int piece = firstPiece; piece <= lastPiece; piece++) {
+                boolean inWindow = piece >= start && piece < start + DEADLINE_WINDOW;
+                if (inWindow) target.piecePriority(piece, Priority.TOP_PRIORITY);
+                else if (!sharing) target.piecePriority(piece, Priority.IGNORE);
+            }
             for (int i = 0; i < DEADLINE_WINDOW && start + i <= lastPiece; i++) {
                 if (!target.havePiece(start + i)) target.setPieceDeadline(start + i, i * DEADLINE_STEP_MS);
             }
             deadlineWindowStart = start;
-            Log.i(TAG, "torrent deadlineWindow start=" + start + " pieces=" + Math.min(DEADLINE_WINDOW, lastPiece - start + 1));
+            deadlineWindowAt = System.currentTimeMillis();
+            Log.i(TAG, "torrent deadlineWindow start=" + start + " pieces=" + Math.min(DEADLINE_WINDOW, lastPiece - start + 1) + " sharing=" + sharing);
         } catch (RuntimeException ignored) {
+        }
+    }
+
+    /** 整片下载是否在用同一 handle（downloadWhole 注册，见下方互斥登记）。 */
+    private static boolean isWholeDownloading(Sha1Hash hash) {
+        synchronized (HANDLE_LOCK) {
+            return WHOLE_DOWNLOADS.containsKey(hash);
         }
     }
 
@@ -755,12 +779,31 @@ public class Torrent implements Source.Extractor {
             TorrentHandle current = handle;
             if (current == null || pieceLength <= 0) return;
             int piece = (int) ((mediaOffset + pos) / pieceLength);
-            // seek 到窗口外、或播放推进过窗口一半：clear 后以当前片为首重设窗口
-            if (piece < deadlineWindowStart || piece >= deadlineWindowStart + DEADLINE_WINDOW / 2) {
-                applyDeadlineWindow(current, piece);
-            }
-            for (int i = 0; i < 600 && !current.havePiece(piece); i++) {
+            if (current.havePiece(piece)) return;
+            // 多路 Range 并发读（探测尾部 moov + 播放）不互相抢窗口：向前 seek 立即
+            // 重设窗口；向后/探测读在窗口刚重设 2 秒内只给本片单独 deadline+TOP，
+            // 不 clear 播放窗口，2 秒后仍缺片才认定是真 seek、重设窗口
+            long lastDone = -1;
+            long lastProgressAt = System.currentTimeMillis();
+            while (!current.havePiece(piece)) {
                 if (handle != current) throw new IOException("Torrent stopped");
+                boolean inWindow = piece >= deadlineWindowStart && piece < deadlineWindowStart + DEADLINE_WINDOW;
+                if (!inWindow) {
+                    if (piece > deadlineWindowStart || System.currentTimeMillis() - deadlineWindowAt > 2000) {
+                        applyDeadlineWindow(current, piece);
+                    } else {
+                        try {
+                            current.piecePriority(piece, Priority.TOP_PRIORITY);
+                            current.setPieceDeadline(piece, 0);
+                        } catch (RuntimeException ignored) {
+                        }
+                    }
+                }
+                // 有速度/进度增长不超时，连续 60 秒无进展才放弃（与起播一致）
+                TorrentStatus status = current.status();
+                if (status.downloadRate() > 0 || status.totalDone() > lastDone) lastProgressAt = System.currentTimeMillis();
+                lastDone = Math.max(lastDone, status.totalDone());
+                if (System.currentTimeMillis() - lastProgressAt > 60_000) throw new IOException("Torrent piece timeout: " + piece);
                 try {
                     Thread.sleep(100);
                 } catch (InterruptedException e) {
@@ -768,9 +811,7 @@ public class Torrent implements Source.Extractor {
                     throw new IOException(e);
                 }
             }
-            if (!current.havePiece(piece)) throw new IOException("Torrent piece timeout: " + piece);
         }
-
         @Override
         public void close() throws IOException {
             file.close();
