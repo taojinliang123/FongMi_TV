@@ -83,6 +83,8 @@ import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.download.DownloadManager;
 import com.fongmi.android.tv.download.DownloadTask;
 import com.fongmi.android.tv.download.OneDmDownloader;
+import com.fongmi.android.tv.player.extractor.Gopeed;
+import com.fongmi.android.tv.player.extractor.Magnet;
 import com.fongmi.android.tv.player.extractor.Torrent;
 import com.fongmi.android.tv.setting.DownloadSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
@@ -1004,10 +1006,10 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         new MaterialAlertDialogBuilder(this).setTitle(R.string.download_select_episode).setMultiChoiceItems(names, checked, (dialog, which, isChecked) -> checked[which] = isChecked).setNegativeButton(R.string.dialog_negative, null).setPositiveButton(R.string.download, (dialog, which) -> chooseDownloadEngine(flag, episodes, checked)).show();
     }
 
-    // 磁力/种子集点下载先选引擎：内置整片下载或 1DM 外置；非磁力按下载设置走
+    // 磁力/种子/ed2k/ftp/thunder 集点下载先选引擎：内置整片下载或 1DM 外置；其余按下载设置走
     private void chooseDownloadEngine(Flag flag, List<Episode> episodes, boolean[] checked) {
         boolean magnet = false;
-        for (int i = 0; i < episodes.size(); i++) if (checked[i] && isMagnetUrl(episodes.get(i).getUrl())) magnet = true;
+        for (int i = 0; i < episodes.size(); i++) if (checked[i] && isP2PUrl(episodes.get(i).getUrl())) magnet = true;
         if (!magnet) {
             resolveDownloads(flag, episodes, checked, DownloadSetting.isOneDm());
             return;
@@ -1023,6 +1025,56 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         return lower.startsWith("magnet:") || lower.contains(".torrent");
     }
 
+    private static boolean isP2PUrl(String url) {
+        if (url == null) return false;
+        String lower = url.toLowerCase();
+        return isMagnetUrl(url) || lower.startsWith("ed2k://") || lower.startsWith("ftp://") || lower.startsWith("thunder://");
+    }
+
+    private static boolean isGopeedUrl(String url) {
+        String lower = url.toLowerCase();
+        return lower.startsWith("ed2k://") || lower.startsWith("ftp://");
+    }
+
+    /**
+     * 处理一集 P2P 下载（磁力/种子/ed2k/ftp，thunder 先解包按内层类型）：
+     * 内置整片下进下载管理；1DM 交解析后的本地流地址，不交链接本身。
+     * 返回 1=已入队/已备好 1DM 条目，0=跳过，-1=thunder 内层是 http 直链（调用方按直链处理，地址放 directOut）。
+     */
+    private int handleP2PDownload(String vodName, Episode episode, String rawUrl, boolean oneDm,
+                                  List<OneDmDownloader.Item> items, List<String[]> externalStreams, String[] directOut) {
+        String url = rawUrl;
+        String unwrapped = Magnet.unwrap(url);
+        if (unwrapped != null) url = unwrapped;
+        boolean gopeed = isGopeedUrl(url);
+        if (!gopeed && !isMagnetUrl(url)) {
+            if (url.startsWith("http://") || url.startsWith("https://")) {
+                directOut[0] = url;
+                return -1;
+            }
+            return 0;
+        }
+        String format = gopeed ? "gopeed" : "torrent";
+        if (oneDm) {
+            try {
+                if (gopeed) {
+                    Gopeed.ExternalStream stream = Gopeed.openExternalStream(url);
+                    externalStreams.add(new String[]{"gopeed", url});
+                    items.add(new OneDmDownloader.Item(stream.url, downloadFileName(vodName, episode.getName(), stream.fileName, null), null));
+                } else {
+                    Torrent.ExternalStream stream = Torrent.openExternalStream(url);
+                    externalStreams.add(new String[]{"torrent", url});
+                    items.add(new OneDmDownloader.Item(stream.url, downloadFileName(vodName, episode.getName(), stream.fileName, null), null));
+                }
+                return 1;
+            } catch (Exception e) {
+                return 0;
+            }
+        }
+        String fileName = downloadFileName(vodName, episode.getName(), url, format);
+        return DownloadManager.get().enqueue(DownloadTask.create(vodName, episode.getName(), url, null, format, fileName)) ? 1 : 0;
+    }
+
     private void resolveDownloads(Flag flag, List<Episode> episodes, boolean[] checked, boolean oneDm) {
         List<Episode> selected = new ArrayList<>();
         for (int i = 0; i < episodes.size(); i++) if (checked[i]) selected.add(episodes.get(i));
@@ -1031,27 +1083,27 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         String vodName = mBinding.name.getText().toString();
         Task.execute(() -> {
             List<OneDmDownloader.Item> items = new ArrayList<>();
-            List<String> externalMagnets = new ArrayList<>();
+            List<String[]> externalStreams = new ArrayList<>();
             int added = 0;
             int skipped = 0;
             for (Episode episode : selected) {
-                // 磁力/种子直链不走站点解析（解析会启动播放链），直接按所选引擎处理
-                if (isMagnetUrl(episode.getUrl())) {
-                    String fileName = downloadFileName(vodName, episode.getName(), episode.getUrl(), "torrent");
-                    if (oneDm) {
-                        // 1DM 是 HTTP 下载器：先解析磁力拿到本地流地址再交，不交磁力链接本身
-                        try {
-                            Torrent.ExternalStream stream = Torrent.openExternalStream(episode.getUrl());
-                            externalMagnets.add(episode.getUrl());
-                            items.add(new OneDmDownloader.Item(stream.url, downloadFileName(vodName, episode.getName(), stream.fileName, null), null));
-                        } catch (Exception e) {
-                            skipped++;
-                        }
-                    } else if (DownloadManager.get().enqueue(DownloadTask.create(vodName, episode.getName(), episode.getUrl(), null, "torrent", fileName))) {
+                // P2P 直链（磁力/种子/ed2k/ftp/thunder）不走站点解析（解析会启动播放链），直接按所选引擎处理
+                if (isP2PUrl(episode.getUrl())) {
+                    String[] direct = new String[1];
+                    int handled = handleP2PDownload(vodName, episode, episode.getUrl(), oneDm, items, externalStreams, direct);
+                    if (handled > 0) {
                         added++;
-                    } else {
-                        skipped++;
+                        continue;
                     }
+                    if (handled == 0) {
+                        skipped++;
+                        continue;
+                    }
+                    // thunder 内层 http 直链：落到下面直链下载
+                    String fileName = downloadFileName(vodName, episode.getName(), direct[0], null);
+                    if (oneDm) items.add(new OneDmDownloader.Item(direct[0], fileName, null));
+                    else if (DownloadManager.get().enqueue(DownloadTask.create(vodName, episode.getName(), direct[0], null, null, fileName))) added++;
+                    else skipped++;
                     continue;
                 }
                 Result result;
@@ -1062,22 +1114,18 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
                     continue;
                 }
                 String url = result == null ? "" : result.getRealUrl();
-                if (result != null && !result.needParse() && isMagnetUrl(url)) {
-                    String fileName = downloadFileName(vodName, episode.getName(), url, "torrent");
-                    if (oneDm) {
-                        try {
-                            Torrent.ExternalStream stream = Torrent.openExternalStream(url);
-                            externalMagnets.add(url);
-                            items.add(new OneDmDownloader.Item(stream.url, downloadFileName(vodName, episode.getName(), stream.fileName, null), null));
-                        } catch (Exception e) {
-                            skipped++;
-                        }
-                    } else if (DownloadManager.get().enqueue(DownloadTask.create(vodName, episode.getName(), url, result.getHeader(), "torrent", fileName))) {
+                if (result != null && !result.needParse() && isP2PUrl(url)) {
+                    String[] direct = new String[1];
+                    int handled = handleP2PDownload(vodName, episode, url, oneDm, items, externalStreams, direct);
+                    if (handled > 0) {
                         added++;
-                    } else {
-                        skipped++;
+                        continue;
                     }
-                    continue;
+                    if (handled == 0) {
+                        skipped++;
+                        continue;
+                    }
+                    url = direct[0];
                 }
                 if (result == null || result.needParse() || url == null || url.isEmpty() || !(url.startsWith("http://") || url.startsWith("https://"))) {
                     skipped++;
@@ -1104,7 +1152,10 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
                     } else if (OneDmDownloader.send(this, items)) {
                         Notify.show(getString(R.string.download_sent_onedm, addedCount));
                     } else {
-                        for (String magnet : externalMagnets) Torrent.closeExternalStream(magnet);
+                        for (String[] external : externalStreams) {
+                            if ("gopeed".equals(external[0])) Gopeed.closeExternalStream(external[1]);
+                            else Torrent.closeExternalStream(external[1]);
+                        }
                         Notify.show(getString(R.string.download_onedm_missing));
                     }
                 } else {

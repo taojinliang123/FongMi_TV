@@ -3,6 +3,7 @@ package com.fongmi.android.tv.download;
 import android.os.CancellationSignal;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.player.extractor.Gopeed;
 import com.fongmi.android.tv.player.extractor.Torrent;
 import com.github.catvod.net.Download;
 
@@ -180,7 +181,24 @@ public final class DownloadManager {
         try {
             File workDir = DownloadStorage.workDir(task.id);
             File output;
-            if (task.isTorrent()) {
+            if (task.isGopeed()) {
+                output = Gopeed.downloadWhole(task.url, workDir, new Torrent.DownloadCallback() {
+                    @Override
+                    public void onProgress(long totalBytes, long doneBytes, long speed) {
+                        task.totalBytes = totalBytes;
+                        task.doneBytes = doneBytes;
+                        task.speed = speed;
+                        notifyProgress();
+                    }
+
+                    @Override
+                    public boolean isCanceled() {
+                        return control.pause || control.removed;
+                    }
+                });
+                // 整片下载的真实文件名以种子/资源内文件为准
+                task.fileName = output.getName();
+            } else if (task.isTorrent()) {
                 output = Torrent.downloadWhole(task.url, workDir, new Torrent.DownloadCallback() {
                     @Override
                     public void onProgress(long totalBytes, long doneBytes, long speed) {

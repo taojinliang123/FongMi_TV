@@ -51,6 +51,13 @@ public class DownloadTask {
         return "torrent".equals(format) || (url != null && url.startsWith("magnet:"));
     }
 
+    public boolean isGopeed() {
+        if ("gopeed".equals(format)) return true;
+        if (url == null) return false;
+        String lower = url.toLowerCase();
+        return lower.startsWith("ed2k://") || lower.startsWith("ftp://");
+    }
+
     public boolean isHls() {
         if (format != null && format.toLowerCase().contains("mpegurl")) return true;
         return url != null && url.toLowerCase().contains(".m3u8");

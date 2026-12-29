@@ -79,7 +79,7 @@ public class Magnet implements Source.Extractor {
     }
 
     /** thunder:// 是 base64("AA" + 真实地址 + "ZZ") 包裹；解不开或内层类型不认识返回 null，调用方回退原迅雷路径。 */
-    static String unwrap(String url) {
+    public static String unwrap(String url) {
         String current = url;
         for (int depth = 0; depth < 3; depth++) {
             if (current == null || !current.regionMatches(true, 0, "thunder://", 0, 10)) return depth == 0 ? null : current;
