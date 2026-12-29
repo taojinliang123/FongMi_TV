@@ -67,3 +67,9 @@
 # libtorrent4j JNI
 -keep class org.libtorrent4j.** { *; }
 -dontwarn org.libtorrent4j.**
+
+# Gopeed gomobile JNI（ed2k/ftp 内核）
+-keep class go.** { *; }
+-keep class com.gopeed.libgopeed.** { *; }
+-dontwarn go.**
+-dontwarn com.gopeed.libgopeed.**

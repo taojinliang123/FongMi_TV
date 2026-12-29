@@ -2,6 +2,7 @@ import com.android.build.api.artifact.SingleArtifact
 import com.fongmi.gradle.AbiApkPackaging
 import com.fongmi.gradle.FetchIjkPayloadTask
 import com.fongmi.gradle.FetchLibtorrentPayloadTask
+import com.fongmi.gradle.FetchGopeedPayloadTask
 
 plugins {
     alias libs.plugins.android.application
@@ -57,7 +58,7 @@ android {
 
     sourceSets {
         main {
-            jniLibs.srcDirs = ['src/main/jniLibs', layout.buildDirectory.dir('generated/ijkPayload/libs').get().asFile, layout.buildDirectory.dir('generated/quickjsPayload/libs').get().asFile, layout.buildDirectory.dir('generated/libtorrentPayload/libs').get().asFile]
+            jniLibs.srcDirs = ['src/main/jniLibs', layout.buildDirectory.dir('generated/ijkPayload/libs').get().asFile, layout.buildDirectory.dir('generated/quickjsPayload/libs').get().asFile, layout.buildDirectory.dir('generated/libtorrentPayload/libs').get().asFile, layout.buildDirectory.dir('generated/gopeedPayload/libs').get().asFile]
         }
         arm64 { 
             assets.srcDirs = ['src/arm64/assets']
@@ -125,6 +126,13 @@ def fetchLibtorrentPayload = tasks.register('fetchLibtorrentPayload', FetchLibto
 }
 tasks.configureEach { task ->
     if (task.name.startsWith('merge') && task.name.endsWith('JniLibFolders')) task.dependsOn(fetchLibtorrentPayload)
+}
+
+def fetchGopeedPayload = tasks.register('fetchGopeedPayload', FetchGopeedPayloadTask) { task ->
+    task.outputDirectory.set(layout.buildDirectory.dir('generated/gopeedPayload'))
+}
+tasks.configureEach { task ->
+    if (task.name.startsWith('merge') && task.name.endsWith('JniLibFolders')) task.dependsOn(fetchGopeedPayload)
 }
 
 dependencies {
