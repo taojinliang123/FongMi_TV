@@ -78,6 +78,13 @@ public class Torrent implements Source.Extractor {
     private static final Object HANDLE_LOCK = new Object();
     private static final java.util.Map<Sha1Hash, Torrent> PLAYBACK_HANDLES = new java.util.HashMap<>();
     private static final java.util.Map<Sha1Hash, Integer> WHOLE_DOWNLOADS = new java.util.HashMap<>();
+    // handle 引用计数：播放/外置流/整片下载/流线程各持一份，归零才 session.remove。
+    // 重试/自动换源的 stop() 删 handle 时流线程还在 awaitPiece 读它，真机
+    // invalid torrent handle + Torrent stopped 把重试也拖成 NETWORK_CONNECTION_FAILED
+    private static final java.util.Map<Sha1Hash, Integer> HANDLE_REFS = new java.util.HashMap<>();
+    private Sha1Hash playbackRefHash;
+    // 流线程正在等的分片：窗口重设（探尾 moov/多路 Range）不许把它们 IGNORE 掉
+    private final java.util.Map<Integer, Integer> activePieces = new java.util.HashMap<>();
     private static volatile boolean sessionReady;
     // peer 连接计数（diag 打总量，断开原因逐条打日志定位连不上/掉线）
     private static final AtomicInteger PEER_CONNECTS = new AtomicInteger();
@@ -85,7 +92,7 @@ public class Torrent implements Source.Extractor {
     private static volatile String appliedParams;
     private final AtomicInteger diagGeneration = new AtomicInteger();
     private final AtomicInteger fetchGeneration = new AtomicInteger();
-    private TorrentHandle handle;
+    private volatile TorrentHandle handle;
     private StreamServer server;
     private File mediaFile;
     private long mediaOffset;
@@ -410,6 +417,11 @@ public class Torrent implements Source.Extractor {
         synchronized (HANDLE_LOCK) {
             PLAYBACK_HANDLES.put(info.infoHash(), this);
         }
+        if (playbackRefHash == null || !playbackRefHash.equals(info.infoHash())) {
+            if (playbackRefHash != null) releaseHandle(playbackRefHash, null);
+            playbackRefHash = info.infoHash();
+            acquireHandle(playbackRefHash);
+        }
         Log.i(TAG, "torrent download start infohash=" + info.infoHash().toHex() + " name=" + info.name()
                 + " file=" + index + "/" + files.numFiles() + " size=" + files.fileSize(index)
                 + " trackers=" + handle.trackers().size() + " subTrackers=" + subTrackers);
@@ -442,8 +454,13 @@ public class Torrent implements Source.Extractor {
         try {
             if (target == null) {
                 if (handle != null && session != null && !isWholeDownloading(handle.infoHash())) {
-                    TRACKERS_ADDED.remove(handle);
-                    session.remove(handle);
+                    // 旧 handle 还有流线程/播放引用时不删，引用归零时 releaseHandle 删
+                    if (playbackRefHash != null && playbackRefHash.equals(handle.infoHash())) {
+                        releaseHandle(playbackRefHash, handle);
+                        playbackRefHash = null;
+                    } else {
+                        removeIfUnreferenced(handle.infoHash(), handle);
+                    }
                 }
                 handle = null;
                 session().download(url, dir, new torrent_flags_t());
@@ -500,8 +517,7 @@ public class Torrent implements Source.Extractor {
             if (!preExisting) {
                 TorrentHandle orphan = target != null ? target : (session == null ? null : session.find(hash));
                 if (orphan != null && !isWholeDownloading(hash)) {
-                    TRACKERS_ADDED.remove(orphan);
-                    if (session != null) session.remove(orphan);
+                    removeIfUnreferenced(hash, orphan);
                 }
                 if (handle == target || handle == orphan) {
                     diagGeneration.incrementAndGet();
@@ -636,7 +652,11 @@ public class Torrent implements Source.Extractor {
             for (int piece = firstPiece; piece <= lastPiece; piece++) {
                 boolean inWindow = piece >= start && piece < start + window;
                 boolean inReadahead = piece >= start + window && piece < start + window * 3;
-                if (inWindow) target.piecePriority(piece, Priority.TOP_PRIORITY);
+                boolean active;
+                synchronized (activePieces) {
+                    active = activePieces.containsKey(piece);
+                }
+                if (inWindow || active) target.piecePriority(piece, Priority.TOP_PRIORITY);
                 else if (inReadahead) target.piecePriority(piece, Priority.LOW);
                 else if (!sharing) target.piecePriority(piece, Priority.IGNORE);
             }
@@ -655,6 +675,51 @@ public class Torrent implements Source.Extractor {
     private static boolean isWholeDownloading(Sha1Hash hash) {
         synchronized (HANDLE_LOCK) {
             return WHOLE_DOWNLOADS.containsKey(hash);
+        }
+    }
+
+    private static void acquireHandle(Sha1Hash hash) {
+        if (hash == null) return;
+        synchronized (HANDLE_LOCK) {
+            HANDLE_REFS.merge(hash, 1, Integer::sum);
+        }
+    }
+
+    /** 释放一份引用；归零才真正 remove（整片下载在用时同样靠计数保住）。 */
+    private static void releaseHandle(Sha1Hash hash, TorrentHandle target) {
+        if (hash == null) return;
+        boolean remove;
+        synchronized (HANDLE_LOCK) {
+            Integer count = HANDLE_REFS.get(hash);
+            if (count == null) return;
+            if (count > 1) {
+                HANDLE_REFS.put(hash, count - 1);
+                remove = false;
+            } else {
+                HANDLE_REFS.remove(hash);
+                remove = true;
+            }
+        }
+        if (remove && target != null && session != null) {
+            TRACKERS_ADDED.remove(target);
+            try {
+                session.remove(target);
+            } catch (RuntimeException ignored) {
+            }
+            Log.i(TAG, "torrent handle removed hash=" + hash.toHex());
+        }
+    }
+
+    /** 无引用时才 remove（解析清理旧/孤儿 handle 用，不动别人的计数）。 */
+    private static void removeIfUnreferenced(Sha1Hash hash, TorrentHandle target) {
+        if (hash == null || target == null || session == null) return;
+        synchronized (HANDLE_LOCK) {
+            if (HANDLE_REFS.containsKey(hash)) return;
+        }
+        TRACKERS_ADDED.remove(target);
+        try {
+            session.remove(target);
+        } catch (RuntimeException ignored) {
         }
     }
 
@@ -737,6 +802,7 @@ public class Torrent implements Source.Extractor {
         synchronized (HANDLE_LOCK) {
             WHOLE_DOWNLOADS.merge(hash, 1, Integer::sum);
         }
+        acquireHandle(hash);
         try {
             // 等元数据：有进展不超时，连续 300 秒无进展放弃（与解析一致）
             int idle = 0, lastPeers = -1, lastListPeers = -1;
@@ -823,11 +889,9 @@ public class Torrent implements Source.Extractor {
                 // 播放还在用同一 handle：不 remove，恢复窗口外 IGNORE 只下窗口
                 if (playback.deadlineWindowStart >= 0) playback.applyDeadlineWindow(target, playback.deadlineWindowStart);
                 Log.i(TAG, "torrent downloadWhole end keep playback handle");
-            } else if (session != null) {
-                // 停 handle 保留文件：暂停后继续时重新 add 同目录续传；下完后文件已落盘
-                TRACKERS_ADDED.remove(target);
-                session.remove(target);
             }
+            // 引用归零才 remove 保留文件：暂停后继续时重新 add 同目录续传
+            releaseHandle(hash, target);
         }
     }
 
@@ -904,10 +968,11 @@ public class Torrent implements Source.Extractor {
             synchronized (HANDLE_LOCK) {
                 if (PLAYBACK_HANDLES.get(handle.infoHash()) == this) PLAYBACK_HANDLES.remove(handle.infoHash());
             }
-            // 整片下载还在用同一 handle 时不 remove，下载继续
-            if (!isWholeDownloading(handle.infoHash())) {
-                TRACKERS_ADDED.remove(handle);
-                if (session != null) session.remove(handle);
+            // 不直接 remove：流线程/整片下载还持引用时等归零再删，
+            // 否则 awaitPiece 读已删 handle 抛 invalid torrent handle
+            if (playbackRefHash != null) {
+                releaseHandle(playbackRefHash, handle);
+                playbackRefHash = null;
             }
         }
         handle = null;
@@ -940,6 +1005,7 @@ public class Torrent implements Source.Extractor {
                     if (parts.length > 1 && !parts[1].isEmpty()) end = Math.min(end, Long.parseLong(parts[1]));
                 }
                 if (start > end) return newFixedLengthResponse(Response.Status.RANGE_NOT_SATISFIABLE, "text/plain", "");
+                Log.i(TAG, "torrent stream serve range=" + range + " start=" + start + " end=" + end);
                 InputStream stream = new PieceInputStream(start, end - start + 1);
                 Response response = newFixedLengthResponse(range == null ? Response.Status.OK : Response.Status.PARTIAL_CONTENT, "video/mp4", stream, end - start + 1);
                 response.addHeader("Accept-Ranges", "bytes");
@@ -955,6 +1021,9 @@ public class Torrent implements Source.Extractor {
     private class PieceInputStream extends InputStream {
 
         private final RandomAccessFile file;
+        private final TorrentHandle streamHandle;
+        private final Sha1Hash streamHash;
+        private boolean closed;
         private long position;
         private long remaining;
 
@@ -962,6 +1031,10 @@ public class Torrent implements Source.Extractor {
             this.file = new RandomAccessFile(mediaFile, "r");
             this.position = start;
             this.remaining = length;
+            // 流线程持一份 handle 引用：stop/重试删不掉正在读的 handle
+            this.streamHandle = handle;
+            this.streamHash = streamHandle == null ? null : streamHandle.infoHash();
+            acquireHandle(streamHash);
         }
 
         @Override
@@ -974,27 +1047,72 @@ public class Torrent implements Source.Extractor {
         @Override
         public int read(byte[] buffer, int offset, int length) throws IOException {
             if (remaining <= 0) return -1;
-            awaitPiece(position);
-            file.seek(position);
-            int read = file.read(buffer, offset, (int) Math.min(length, remaining));
-            if (read < 0) return -1;
-            position += read;
-            remaining -= read;
-            return read;
+            // 不跨分片读：跨进未下分片会读到空洞零填充/文件尾 EOF，固定长度
+            // 响应被截断，EXO 报 IO_UNSPECIFIED（byteCount=-1）
+            while (true) {
+                awaitPiece(position);
+                long pieceEnd = pieceLength > 0
+                        ? ((mediaOffset + position) / pieceLength + 1) * (long) pieceLength - mediaOffset
+                        : position + length;
+                int want = (int) Math.min(Math.min(length, remaining), Math.max(1, pieceEnd - position));
+                file.seek(position);
+                int read = file.read(buffer, offset, want);
+                if (read > 0) {
+                    position += read;
+                    remaining -= read;
+                    return read;
+                }
+                // havePiece 已到但文件还没落盘到该位置：等一等重试，不当 EOF 截断响应
+                if (handle != streamHandle) throw new IOException("Torrent stopped");
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(e);
+                }
+            }
         }
 
         private void awaitPiece(long pos) throws IOException {
-            TorrentHandle current = handle;
+            TorrentHandle current = streamHandle;
             if (current == null || pieceLength <= 0) return;
             int piece = (int) ((mediaOffset + pos) / pieceLength);
-            if (current.havePiece(piece)) return;
+            try {
+                if (current.havePiece(piece)) return;
+            } catch (RuntimeException e) {
+                // handle 已被删（stop/重试竞态）：优雅结束，不抛 RuntimeException
+                throw new IOException("Torrent stopped");
+            }
+            synchronized (activePieces) {
+                activePieces.merge(piece, 1, Integer::sum);
+            }
+            try {
+                awaitPieceInner(current, piece);
+            } finally {
+                synchronized (activePieces) {
+                    activePieces.computeIfPresent(piece, (k, count) -> count > 1 ? count - 1 : null);
+                }
+            }
+        }
+
+        private void awaitPieceInner(TorrentHandle current, int piece) throws IOException {
             // 多路 Range 并发读（探测尾部 moov + 播放）不互相抢窗口：向前 seek 立即
             // 重设窗口；向后/探测读在窗口刚重设 2 秒内只给本片单独 deadline+TOP，
             // 不 clear 播放窗口，2 秒后仍缺片才认定是真 seek、重设窗口
             long lastDone = -1;
             long lastProgressAt = System.currentTimeMillis();
-            while (!current.havePiece(piece)) {
+            while (true) {
+                try {
+                    if (current.havePiece(piece)) return;
+                } catch (RuntimeException e) {
+                    throw new IOException("Torrent stopped");
+                }
                 if (handle != current) throw new IOException("Torrent stopped");
+                try {
+                    current.piecePriority(piece, Priority.TOP_PRIORITY);
+                    current.setPieceDeadline(piece, 0);
+                } catch (RuntimeException ignored) {
+                }
                 boolean inWindow = piece >= deadlineWindowStart && piece < deadlineWindowStart + MagnetSetting.getWindowPieces();
                 if (!inWindow) {
                     if (piece > deadlineWindowStart || System.currentTimeMillis() - deadlineWindowAt > 2000) {
@@ -1008,9 +1126,14 @@ public class Torrent implements Source.Extractor {
                     }
                 }
                 // 有速度/进度增长不超时，连续 60 秒无进展才放弃（与起播一致）
-                TorrentStatus status = current.status();
-                if (status.downloadRate() > 0 || status.totalDone() > lastDone) lastProgressAt = System.currentTimeMillis();
-                lastDone = Math.max(lastDone, status.totalDone());
+                TorrentStatus status;
+                try {
+                    status = current.status();
+                } catch (RuntimeException e) {
+                    throw new IOException("Torrent stopped");
+                }
+                if (status != null && (status.downloadRate() > 0 || status.totalDone() > lastDone)) lastProgressAt = System.currentTimeMillis();
+                if (status != null) lastDone = Math.max(lastDone, status.totalDone());
                 if (System.currentTimeMillis() - lastProgressAt > MagnetSetting.getDownloadIdleSeconds() * 1000L) throw new IOException("Torrent piece timeout: " + piece);
                 try {
                     Thread.sleep(100);
@@ -1022,7 +1145,13 @@ public class Torrent implements Source.Extractor {
         }
         @Override
         public void close() throws IOException {
-            file.close();
+            if (closed) return;
+            closed = true;
+            try {
+                file.close();
+            } finally {
+                releaseHandle(streamHash, streamHandle);
+            }
         }
     }
 }
