@@ -434,6 +434,7 @@
 
     <!-- Search -->
     <string name="search_keyword">關鍵字…</string>
+    <string name="site_count_hint">共 %1$d 個站源</string>
     <string name="search_record">歷史</string>
     <string name="search_suggest">建議</string>
     <string name="search_hot">熱搜</string>

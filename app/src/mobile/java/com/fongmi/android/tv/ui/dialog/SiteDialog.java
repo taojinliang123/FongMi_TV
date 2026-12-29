@@ -61,6 +61,7 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
         adapter = new SiteAdapter(this);
         binding.recycler.setAdapter(adapter);
         adapter.search(search).change(change);
+        binding.keyword.setHint(getString(R.string.site_count_hint, adapter.getItemCount()));
         binding.recycler.setItemAnimator(null);
         binding.recycler.setHasFixedSize(true);
         binding.recycler.addItemDecoration(new SpaceItemDecoration(1, 8));
