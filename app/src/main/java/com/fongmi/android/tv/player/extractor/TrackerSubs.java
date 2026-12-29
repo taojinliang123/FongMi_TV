@@ -35,6 +35,7 @@ public final class TrackerSubs {
 
     private static final String TAG = "TV-Playback";
     private static final AtomicBoolean REFRESHING = new AtomicBoolean();
+    private static volatile long lastRefreshAt;
     private static final long MAX_AGE_MS = TimeUnit.HOURS.toMillis(24);
     /** 内置默认订阅：与 Gopeed 内置的 11 条一致，与自定义订阅合并使用，自定义排前面。 */
     private static final List<String> DEFAULT_SUBS = List.of(
@@ -55,14 +56,17 @@ public final class TrackerSubs {
 
     /** 每次打开软件后台更新一次订阅（不看缓存年龄）：成功覆盖缓存，失败保留旧缓存。不挡启动/起播。 */
     public static void refreshAsync() {
+        // 指纹不符时每次播放都会触发，节流 10 分钟避免反复拉订阅
+        if (System.currentTimeMillis() - lastRefreshAt < TimeUnit.MINUTES.toMillis(10)) return;
         if (!REFRESHING.compareAndSet(false, true)) return;
+        lastRefreshAt = System.currentTimeMillis();
         Thread thread = new Thread(() -> {
             try {
                 List<String> custom = MagnetSetting.getTrackerSubUrls();
                 List<String> subs = mergedSubs(custom);
                 FetchResult result = fetch(subs);
                 File cache = Path.cache("torrent/trackers.txt");
-                if (!result.trackers.isEmpty() && (result.reliable() || !cache.isFile())) {
+                if (!result.trackers.isEmpty() && (result.reliable() || !cache.isFile() || result.trackers.size() >= cachedSize(cache))) {
                     writeCache(cache, subs, result.trackers);
                     Log.i(TAG, "torrent trackers startupRefresh subs=" + subs.size() + " custom=" + custom.size() + " ok=" + result.ok + "/" + result.total + " fetched total=" + result.trackers.size());
                 } else {
@@ -83,17 +87,21 @@ public final class TrackerSubs {
         List<String> subs = mergedSubs(custom);
         File cache = Path.cache("torrent/trackers.txt");
         try {
-            // 缓存须与当前订阅+代理指纹一致，否则改了自定义订阅仍被旧缓存顶 24 小时
-            if (cache.isFile() && System.currentTimeMillis() - cache.lastModified() < MAX_AGE_MS) {
-                List<String> cached = read(cache, fingerprint(subs));
-                if (cached != null) {
-                    Log.i(TAG, "torrent trackers subs=" + subs.size() + " custom=" + custom.size() + " cacheHit ageMin=" + (System.currentTimeMillis() - cache.lastModified()) / 60000 + " total=" + cached.size());
+            // 有缓存直接用，不同步重拉：订阅拉取要几十秒，堵在解析链上会让取消信号
+            // 在 fetchMagnet 首轮检查前落地（start 后同毫秒 cancelled）。指纹不符/过期
+            // 只后台刷新，刷到的新缓存下次播放生效；无缓存才同步拉。
+            if (cache.isFile()) {
+                List<String> cached = read(cache, null);
+                if (cached != null && !cached.isEmpty()) {
+                    boolean fresh = System.currentTimeMillis() - cache.lastModified() < MAX_AGE_MS
+                            && read(cache, fingerprint(subs)) != null;
+                    Log.i(TAG, "torrent trackers subs=" + subs.size() + " custom=" + custom.size() + " cacheHit ageMin=" + (System.currentTimeMillis() - cache.lastModified()) / 60000 + " fresh=" + fresh + " total=" + cached.size());
+                    if (!fresh) refreshAsync();
                     return cached;
                 }
-                Log.i(TAG, "torrent trackers cache fingerprint mismatch, refetch");
             }
             FetchResult result = fetch(subs);
-            if (!result.trackers.isEmpty() && (result.reliable() || !cache.isFile())) {
+            if (!result.trackers.isEmpty() && (result.reliable() || !cache.isFile() || result.trackers.size() >= cachedSize(cache))) {
                 writeCache(cache, subs, result.trackers);
                 Log.i(TAG, "torrent trackers subs=" + subs.size() + " custom=" + custom.size() + " ok=" + result.ok + "/" + result.total + " fetched total=" + result.trackers.size());
                 return result.trackers;
@@ -111,6 +119,16 @@ public final class TrackerSubs {
         } catch (Exception e) {
             Log.i(TAG, "torrent trackers fallbackError=" + e);
             return List.of();
+        }
+    }
+
+    /** 旧缓存条数；拉取结果不比旧缓存少时即使成功率不过半也写，避免指纹永不更新、每次播放重拉。 */
+    private static int cachedSize(File cache) {
+        try {
+            List<String> cached = cache.isFile() ? read(cache, null) : null;
+            return cached == null ? 0 : cached.size();
+        } catch (Exception e) {
+            return 0;
         }
     }
 

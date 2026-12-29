@@ -354,7 +354,8 @@ public class Torrent implements Source.Extractor {
             long lastDone = -1;
             for (int tick = 0; ; tick++) {
                 if (Thread.currentThread().isInterrupted() || generation != fetchGeneration.get() || handle != target) {
-                    Log.i(TAG, "torrent fetchMagnet stop reason=cancelled");
+                    Log.i(TAG, "torrent fetchMagnet stop reason=cancelled interrupted=" + Thread.currentThread().isInterrupted()
+                            + " generation=" + generation + "/" + fetchGeneration.get() + " handleSame=" + (handle == target));
                     throw new CancellationException();
                 }
                 TorrentStatus status = target.status();
