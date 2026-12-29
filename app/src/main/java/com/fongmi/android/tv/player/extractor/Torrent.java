@@ -212,10 +212,15 @@ public class Torrent implements Source.Extractor {
             pack.setEnableLsd(true);
             pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), true);
             pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), true);
-            // tracker 每条独立 tier（见 addTrackers），开 announce_to_all_tiers 全部并发
-            // announce；默认 false 时同 tier 只 announce 一个，第一个 tracker 只给
-            // 几个 peer 就卡住，其余几千条不再问（真机 peers=0/listPeers=2）
+            // tracker 全 announce：announce_to_all_trackers 同 tier 全部并行 +
+            // announce_to_all_tiers 每 tier 一个。只开后者时 tier 是 uint8 上限 255，
+            // 3687 条最多 announce 256 条；两者都开才是真全部（默认都 false 时
+            // 只 announce 一个，第一个只给几个 peer 就卡住，真机 peers=0/listPeers=2）
+            pack.setBoolean(settings_pack.bool_types.announce_to_all_trackers.swigValue(), true);
             pack.setBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue(), true);
+            // 3687 条全 announce 的突发压力：HTTP announce 并发限 100（UDP 无对应
+            // 设置，靠 tracker 自身超时收敛），避免 DNS/HTTP 连接风暴堵死网络
+            pack.setInteger(settings_pack.int_types.max_concurrent_http_announces.swigValue(), 100);
             // 随机端口、只 IPv4：固定 6881 可能被占，用户网络 IPv6 坏死时 [::]
             // 监听失败拖垮整个 listen/DHT（真机 listen=[] dhtNodes=0）
             pack.listenInterfaces("0.0.0.0:0");
@@ -246,7 +251,9 @@ public class Torrent implements Source.Extractor {
             Log.i(TAG, "torrent session start dht=" + applied.isEnableDht() + " lsd=" + applied.isEnableLsd()
                     + " upnp=" + applied.getBoolean(settings_pack.bool_types.enable_upnp.swigValue())
                     + " natpmp=" + applied.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue())
+                    + " announceAllTrackers=" + applied.getBoolean(settings_pack.bool_types.announce_to_all_trackers.swigValue())
                     + " announceAllTiers=" + applied.getBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue())
+                    + " maxConcurrentHttpAnnounces=" + applied.getInteger(settings_pack.int_types.max_concurrent_http_announces.swigValue())
                     + " listenInterfaces=" + applied.listenInterfaces()
                     + " dhtRunning=" + created.isDhtRunning() + " listen=" + created.listenEndpoints());
             return created;
@@ -295,7 +302,8 @@ public class Torrent implements Source.Extractor {
             if (sharing) handle.filePriority(index, Priority.TOP_PRIORITY);
             else handle.prioritizeFiles(priorities);
             handle.resume();
-            subTrackers = -1;
+            // 解析阶段订阅为空没加成时这里补加（已加过会自跳过）
+            subTrackers = addTrackers(handle, "download");
         } else {
             stop();
             awaitSessionReady();
@@ -425,24 +433,44 @@ public class Torrent implements Source.Extractor {
      * 后并发 announce，不分批轮询。返回订阅 tracker 总条数。
      */
     private int addTrackers(TorrentHandle target, String phase) {
-        // 同一 handle 只加一次：重试/复用时重复全量 addTracker 会让 announce 翻倍
-        if (!TRACKERS_ADDED.add(target)) {
+        if (TRACKERS_ADDED.contains(target)) {
             Log.i(TAG, "torrent trackers phase=" + phase + " skipped alreadyAdded total=" + target.trackers().size());
             return 0;
         }
         List<String> trackers = TrackerSubs.trackers();
+        if (trackers.isEmpty()) {
+            // 订阅为空不标记：订阅后来有了（后台刷新/改设置）还能在下次
+            // fetch/download/downloadWhole 时补加，不被一次空订阅堵死
+            Log.i(TAG, "torrent trackers phase=" + phase + " skipped emptySubs");
+            return 0;
+        }
+        // 同一 handle 只加一次：重试/复用时重复全量 addTracker 会让 announce 翻倍
+        synchronized (TRACKERS_ADDED) {
+            if (!TRACKERS_ADDED.add(target)) {
+                Log.i(TAG, "torrent trackers phase=" + phase + " skipped alreadyAdded total=" + target.trackers().size());
+                return 0;
+            }
+        }
+        int added = 0;
         for (int i = 0; i < trackers.size(); i++) {
             try {
                 AnnounceEntry entry = new AnnounceEntry(trackers.get(i));
-                // 每条独立 tier（从 1 起，0 留给磁力自带 tr=）：配合 session 的
-                // announce_to_all_tiers 全部并发 announce，不被第一个答复的
-                // tracker 独占。tier 是 short，订阅条数远低于上限
-                entry.tier((short) Math.min(i + 1, Short.MAX_VALUE));
+                // tier 从 1 起递增、钳到 255（tier 是 uint8，超了原生层回绕到
+                // 0 会和磁力自带 tr= 同 tier 竞争）；announce_to_all_trackers
+                // 已保证同 tier 也全部并行，tier 只剩排序意义
+                entry.tier((short) Math.min(i + 1, 255));
                 target.addTracker(entry);
+                added++;
             } catch (RuntimeException ignored) {
             }
         }
-        Log.i(TAG, "torrent trackers phase=" + phase + " added=" + trackers.size() + " total=" + trackers.size());
+        // addTracker 后立即 announce：不 force 的话复用 handle 补加要等下个
+        // announce 周期才生效
+        try {
+            target.forceReannounce();
+        } catch (RuntimeException ignored) {
+        }
+        Log.i(TAG, "torrent trackers phase=" + phase + " added=" + added + " total=" + trackers.size());
         return trackers.size();
     }
 
@@ -476,8 +504,8 @@ public class Torrent implements Source.Extractor {
                             + " dhtNodes=" + (current == null ? -1 : current.dhtNodes())
                             + " dhtRunning=" + (current != null && current.isDhtRunning()));
                     }
-                } catch (RuntimeException e) {
-                    // 诊断出错不退出：下一轮继续，stop/换 handle 靠循环条件停
+                } catch (RuntimeException | Error e) {
+                    // 诊断出错不退出（Error 也接）：下一轮继续，stop/换 handle 靠循环条件停
                     Log.i(TAG, "torrent diag error=" + e);
                 }
                 try {
