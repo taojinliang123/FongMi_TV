@@ -632,11 +632,12 @@ public class Torrent implements Source.Extractor {
             target.resume();
             Log.i(TAG, "torrent downloadWhole start name=" + files.fileName(index) + " size=" + total + " file=" + index + "/" + files.numFiles());
             int appliedLimit = -1;
+            Sha1Hash self = hash;
             while (true) {
                 // 不同磁力播放中：整片下载限速 512KB/s 让播放；同磁力共用不限速
                 boolean playbackElsewhere;
                 synchronized (HANDLE_LOCK) {
-                    playbackElsewhere = PLAYBACK_HANDLES.keySet().stream().anyMatch(h -> !h.equals(hash));
+                    playbackElsewhere = PLAYBACK_HANDLES.keySet().stream().anyMatch(h -> !h.equals(self));
                 }
                 int limit = playbackElsewhere ? 512 * 1024 : 0;
                 if (limit != appliedLimit) {
