@@ -7,6 +7,7 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.exception.ExtractException;
+import com.fongmi.android.tv.setting.MagnetSetting;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.TorrentUrl;
 import com.github.catvod.utils.Crypto;
@@ -71,6 +72,7 @@ public class Torrent implements Source.Extractor {
     private static final java.util.Map<Sha1Hash, Torrent> PLAYBACK_HANDLES = new java.util.HashMap<>();
     private static final java.util.Map<Sha1Hash, Integer> WHOLE_DOWNLOADS = new java.util.HashMap<>();
     private static volatile boolean sessionReady;
+    private static volatile String appliedParams;
     private final AtomicInteger diagGeneration = new AtomicInteger();
     private final AtomicInteger fetchGeneration = new AtomicInteger();
     private TorrentHandle handle;
@@ -88,7 +90,6 @@ public class Torrent implements Source.Extractor {
     // 分片 deadline 窗口（像迅雷/Gopeed 的流式优先）：播放位置起 16 片设阶梯
     // 截止时间，当前片最紧、后续每片 +500ms，引擎集中带宽先下窗口内分片；
     // seek 到窗口外时 clearPieceDeadlines 重设窗口
-    private static final int DEADLINE_WINDOW = 16;
     private static final int DEADLINE_STEP_MS = 500;
 
     @Override
@@ -202,7 +203,10 @@ public class Torrent implements Source.Extractor {
 
     private SessionManager session() {
         SessionManager current = session;
-        if (current != null) return current;
+        if (current != null) {
+            applyParamsIfChanged(current);
+            return current;
+        }
         synchronized (SESSION_LOCK) {
             if (session != null) return session;
             // 设置先组好再 start(SessionParams)：start 后再 applySettings 稀疏包
@@ -220,7 +224,9 @@ public class Torrent implements Source.Extractor {
             pack.setBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue(), true);
             // 3687 条全 announce 的突发压力：HTTP announce 并发限 100（UDP 无对应
             // 设置，靠 tracker 自身超时收敛），避免 DNS/HTTP 连接风暴堵死网络
-            pack.setInteger(settings_pack.int_types.max_concurrent_http_announces.swigValue(), 100);
+            pack.setInteger(settings_pack.int_types.max_concurrent_http_announces.swigValue(), MagnetSetting.getHttpAnnounces());
+            pack.setInteger(settings_pack.int_types.connections_limit.swigValue(), MagnetSetting.getConnections());
+            pack.setInteger(settings_pack.int_types.download_rate_limit.swigValue(), MagnetSetting.getDownloadLimitKb() * 1024);
             // 随机端口、只 IPv4：固定 6881 可能被占，用户网络 IPv6 坏死时 [::]
             // 监听失败拖垮整个 listen/DHT（真机 listen=[] dhtNodes=0）
             pack.listenInterfaces("0.0.0.0:0");
@@ -247,6 +253,7 @@ public class Torrent implements Source.Extractor {
             // start 抛错时不赋值，下次调用可重试，不留半成品 session
             created.start(new SessionParams(pack));
             session = created;
+            appliedParams = paramsKey();
             SettingsPack applied = created.settings();
             Log.i(TAG, "torrent session start dht=" + applied.isEnableDht() + " lsd=" + applied.isEnableLsd()
                     + " upnp=" + applied.getBoolean(settings_pack.bool_types.enable_upnp.swigValue())
@@ -254,9 +261,35 @@ public class Torrent implements Source.Extractor {
                     + " announceAllTrackers=" + applied.getBoolean(settings_pack.bool_types.announce_to_all_trackers.swigValue())
                     + " announceAllTiers=" + applied.getBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue())
                     + " maxConcurrentHttpAnnounces=" + applied.getInteger(settings_pack.int_types.max_concurrent_http_announces.swigValue())
+                    + " connectionsLimit=" + applied.getInteger(settings_pack.int_types.connections_limit.swigValue())
+                    + " downloadRateLimit=" + applied.getInteger(settings_pack.int_types.download_rate_limit.swigValue())
                     + " listenInterfaces=" + applied.listenInterfaces()
                     + " dhtRunning=" + created.isDhtRunning() + " listen=" + created.listenEndpoints());
             return created;
+        }
+    }
+
+    private static String paramsKey() {
+        return MagnetSetting.getHttpAnnounces() + "/" + MagnetSetting.getConnections() + "/" + MagnetSetting.getDownloadLimitKb();
+    }
+
+    /** 展开设置改了 announce 并发/连接数/下载限速时，运行中 session 热应用（窗口/超时参数每次使用时现读）。 */
+    private static void applyParamsIfChanged(SessionManager current) {
+        String key = paramsKey();
+        if (key.equals(appliedParams)) return;
+        synchronized (SESSION_LOCK) {
+            if (key.equals(appliedParams)) return;
+            try {
+                SettingsPack pack = current.settings();
+                pack.setInteger(settings_pack.int_types.max_concurrent_http_announces.swigValue(), MagnetSetting.getHttpAnnounces());
+                pack.setInteger(settings_pack.int_types.connections_limit.swigValue(), MagnetSetting.getConnections());
+                pack.setInteger(settings_pack.int_types.download_rate_limit.swigValue(), MagnetSetting.getDownloadLimitKb() * 1024);
+                current.applySettings(pack);
+                appliedParams = key;
+                Log.i(TAG, "torrent session params applied " + key);
+            } catch (RuntimeException e) {
+                Log.i(TAG, "torrent session params apply failed " + e);
+            }
         }
     }
 
@@ -388,7 +421,7 @@ public class Torrent implements Source.Extractor {
                         + " listPeers=" + status.listPeers() + " rate=" + status.downloadRate()
                         + " state=" + status.state() + " idleSec=" + idle / 2
                         + " dhtNodes=" + session().dhtNodes());
-                if (idle >= 600) {
+                if (idle >= MagnetSetting.getParseIdleMinutes() * 120) {
                     Log.i(TAG, "torrent fetchMagnet stop reason=noProgress peers=" + status.numPeers()
                             + " listPeers=" + status.listPeers() + " state=" + status.state());
                     throw new ExtractException(ResUtil.getString(R.string.error_play_timeout));
@@ -532,16 +565,16 @@ public class Torrent implements Source.Extractor {
             target.clearPieceDeadlines();
             boolean sharing = isWholeDownloading(target.infoHash());
             for (int piece = firstPiece; piece <= lastPiece; piece++) {
-                boolean inWindow = piece >= start && piece < start + DEADLINE_WINDOW;
+                boolean inWindow = piece >= start && piece < start + MagnetSetting.getWindowPieces();
                 if (inWindow) target.piecePriority(piece, Priority.TOP_PRIORITY);
                 else if (!sharing) target.piecePriority(piece, Priority.IGNORE);
             }
-            for (int i = 0; i < DEADLINE_WINDOW && start + i <= lastPiece; i++) {
+            for (int i = 0; i < MagnetSetting.getWindowPieces() && start + i <= lastPiece; i++) {
                 if (!target.havePiece(start + i)) target.setPieceDeadline(start + i, i * DEADLINE_STEP_MS);
             }
             deadlineWindowStart = start;
             deadlineWindowAt = System.currentTimeMillis();
-            Log.i(TAG, "torrent deadlineWindow start=" + start + " pieces=" + Math.min(DEADLINE_WINDOW, lastPiece - start + 1) + " sharing=" + sharing);
+            Log.i(TAG, "torrent deadlineWindow start=" + start + " pieces=" + Math.min(MagnetSetting.getWindowPieces(), lastPiece - start + 1) + " sharing=" + sharing);
         } catch (RuntimeException ignored) {
         }
     }
@@ -557,7 +590,7 @@ public class Torrent implements Source.Extractor {
         // 等选中文件首片到齐才起播（totalDone>0 不保证首片到了，会读到零填充）；
         // 有下载速度/进度增长就不超时，连续 60 秒无进展才放弃（与迅雷一致）
         long lastDone = -1;
-        for (int idle = 0; idle < 600; ) {
+        for (int idle = 0; idle < MagnetSetting.getDownloadIdleSeconds() * 10; ) {
             if (Thread.currentThread().isInterrupted() || this.handle != handle) throw new CancellationException();
             TorrentStatus status = handle.status();
             if (status.errorCode() != null && status.errorCode().isError()) throw new ExtractException(status.errorCode().getMessage());
@@ -646,7 +679,7 @@ public class Torrent implements Source.Extractor {
                 lastListPeers = status.listPeers();
                 lastDone = status.totalDone();
                 callback.onProgress(0, status.totalDone(), status.downloadRate());
-                if (idle >= 600) throw new ExtractException(ResUtil.getString(R.string.error_play_timeout));
+                if (idle >= MagnetSetting.getParseIdleMinutes() * 120) throw new ExtractException(ResUtil.getString(R.string.error_play_timeout));
                 Thread.sleep(500);
             }
             info = target.torrentFile();
@@ -890,7 +923,7 @@ public class Torrent implements Source.Extractor {
             long lastProgressAt = System.currentTimeMillis();
             while (!current.havePiece(piece)) {
                 if (handle != current) throw new IOException("Torrent stopped");
-                boolean inWindow = piece >= deadlineWindowStart && piece < deadlineWindowStart + DEADLINE_WINDOW;
+                boolean inWindow = piece >= deadlineWindowStart && piece < deadlineWindowStart + MagnetSetting.getWindowPieces();
                 if (!inWindow) {
                     if (piece > deadlineWindowStart || System.currentTimeMillis() - deadlineWindowAt > 2000) {
                         applyDeadlineWindow(current, piece);
@@ -906,7 +939,7 @@ public class Torrent implements Source.Extractor {
                 TorrentStatus status = current.status();
                 if (status.downloadRate() > 0 || status.totalDone() > lastDone) lastProgressAt = System.currentTimeMillis();
                 lastDone = Math.max(lastDone, status.totalDone());
-                if (System.currentTimeMillis() - lastProgressAt > 60_000) throw new IOException("Torrent piece timeout: " + piece);
+                if (System.currentTimeMillis() - lastProgressAt > MagnetSetting.getDownloadIdleSeconds() * 1000L) throw new IOException("Torrent piece timeout: " + piece);
                 try {
                     Thread.sleep(100);
                 } catch (InterruptedException e) {
