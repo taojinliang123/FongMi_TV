@@ -1,6 +1,8 @@
 package com.fongmi.android.tv.player.extractor;
 
 import android.net.Uri;
+import android.system.ErrnoException;
+import android.system.Os;
 import android.util.Log;
 
 import com.fongmi.android.tv.App;
@@ -51,6 +53,7 @@ public class Gopeed implements Source.Extractor {
     private volatile String taskId;
     private volatile long downloaded;
     private volatile boolean done;
+    private volatile String taskError;
     private StreamServer server;
     private File mediaFile;
     private long mediaSize;
@@ -145,6 +148,7 @@ public class Gopeed implements Source.Extractor {
         mediaSize = file.optLong("size");
         downloaded = 0;
         done = false;
+        taskError = null;
         JSONObject opts = new JSONObject()
                 .put("path", dir.getAbsolutePath())
                 .put("selectFiles", new JSONArray().put(fileIndex));
@@ -187,6 +191,7 @@ public class Gopeed implements Source.Extractor {
             JSONObject task = invoke("GET", "/api/v1/tasks/" + id, null).getJSONObject("data");
             if (task.optJSONObject("progress") != null) downloaded = task.getJSONObject("progress").optLong("downloaded");
             if ("done".equals(task.optString("status"))) done = true;
+            if ("error".equals(task.optString("status"))) taskError = task.optJSONObject("error") == null ? "error" : task.getJSONObject("error").optString("message", "error");
         } catch (Exception ignored) {
         }
     }
@@ -310,23 +315,40 @@ public class Gopeed implements Source.Extractor {
         @Override
         public int read(byte[] buffer, int offset, int length) throws IOException {
             if (remaining <= 0) return -1;
-            awaitDownloaded(position);
+            long available = awaitDownloaded(position);
             file.seek(position);
-            int read = file.read(buffer, offset, (int) Math.min(length, remaining));
+            int read = file.read(buffer, offset, (int) Math.min(Math.min(length, remaining), available));
             if (read < 0) return -1;
             position += read;
             remaining -= read;
             return read;
         }
 
-        // 等该位置已下载（顺序下载口径：downloaded 覆盖 position）；任务结束直接读
-        private void awaitDownloaded(long pos) throws IOException {
-            for (int i = 0; i < 600 && !done && downloaded <= pos; i++) {
-                if (taskId == null) throw new IOException("Gopeed stopped");
+        /**
+         * 等该位置真实已写到盘，返回从 pos 起连续可用字节数。内核 API 没有分块
+         * 状态/优先接口（stats 只有 peer/连接），ed2k 乱序下 downloaded 总量口径
+         * 会读到零填充，故查文件实际已写区间（SEEK_DATA/SEEK_HOLE 找空洞）；
+         * 文件系统不支持或整文件预分配（单区间覆盖全文件但未下完）时回退
+         * downloaded 总量口径。有进展不超时，连续 60 秒 downloaded 不涨才放弃。
+         */
+        private long awaitDownloaded(long pos) throws IOException {
+            long lastDownloaded = -1;
+            long lastProgressAt = System.currentTimeMillis();
+            while (true) {
+                if (taskId == null && !done) throw new IOException("Gopeed stopped");
+                if (taskError != null) throw new IOException("Gopeed task error: " + taskError);
+                if (done) return remaining;
                 if (System.currentTimeMillis() - lastRefreshAt > 500) {
                     lastRefreshAt = System.currentTimeMillis();
                     refreshProgress();
                 }
+                long available = availableAt(pos);
+                if (available > 0) return available;
+                if (downloaded > lastDownloaded) {
+                    lastDownloaded = downloaded;
+                    lastProgressAt = System.currentTimeMillis();
+                }
+                if (System.currentTimeMillis() - lastProgressAt > 60_000) throw new IOException("Gopeed download timeout at " + pos);
                 try {
                     Thread.sleep(100);
                 } catch (InterruptedException e) {
@@ -334,9 +356,25 @@ public class Gopeed implements Source.Extractor {
                     throw new IOException(e);
                 }
             }
-            if (!done && downloaded <= pos) throw new IOException("Gopeed download timeout at " + pos);
         }
 
+        // SEEK_DATA=3 / SEEK_HOLE=4（Linux 值，OsConstants 未暴露）
+        private long availableAt(long pos) {
+            try {
+                long data = Os.lseek(file.getFD(), pos, 3);
+                if (data > pos) return 0;
+                long hole = Os.lseek(file.getFD(), pos, 4);
+                if (hole <= pos) return 0;
+                // 单区间覆盖全文件但还没下完 = 预分配零填充，区间不可信，回退总量口径
+                if (hole >= mediaSize && downloaded < mediaSize) return downloaded > pos ? downloaded - pos : 0;
+                return hole - pos;
+            } catch (ErrnoException e) {
+                if (e.errno == 6) return 0; // ENXIO：pos 之后无数据
+                return downloaded > pos ? downloaded - pos : 0;
+            } catch (IOException e) {
+                return downloaded > pos ? downloaded - pos : 0;
+            }
+        }
         @Override
         public void close() throws IOException {
             file.close();
