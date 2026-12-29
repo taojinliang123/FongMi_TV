@@ -69,6 +69,8 @@ public class Gopeed implements Source.Extractor {
         final AtomicBoolean refreshing = new AtomicBoolean();
         volatile String taskId;
         volatile long downloaded;
+        volatile long speed;
+        volatile String statsInfo = "";
         volatile boolean done;
         volatile String taskError;
         volatile long lastServeAt = System.currentTimeMillis();
@@ -213,10 +215,16 @@ public class Gopeed implements Source.Extractor {
         return resolve(url, cancelOf(session));
     }
 
+    // resolve 无进展信号可查（内核不报连服务器进度），按 torrent 解析口径给
+    // 5 分钟上限，卡住不再无限等；等待中可取消（退出/换源立即中断）
     private static JSONObject resolve(String url, BooleanSupplier canceled) throws Exception {
         ensureStarted();
+        String scheme = url.contains("://") ? url.substring(0, url.indexOf("://")) : "?";
+        Log.i(TAG, "gopeed resolve start scheme=" + scheme);
+        long startAt = System.currentTimeMillis();
         JSONObject body = new JSONObject().put("req", new JSONObject().put("url", url));
-        JSONObject data = invoke("POST", "/api/v1/resolve", body, canceled, 0).getJSONObject("data");
+        JSONObject data = invoke("POST", "/api/v1/resolve", body, canceled, 300_000).getJSONObject("data");
+        Log.i(TAG, "gopeed resolve done elapsedMs=" + (System.currentTimeMillis() - startAt));
         Log.i(TAG, "gopeed resolve id=" + data.optString("id") + " files=" + data.getJSONObject("res").getJSONArray("files").length());
         return data;
     }
@@ -266,7 +274,10 @@ public class Gopeed implements Source.Extractor {
                 lastLength = Math.max(lastLength, length);
                 lastProgressAt = System.currentTimeMillis();
             }
-            Log.i(TAG, "gopeed diag status=" + status + " downloaded=" + session.downloaded + "/" + session.mediaSize);
+            fetchStats(session);
+            Log.i(TAG, "gopeed diag status=" + status + " downloaded=" + session.downloaded + "/" + session.mediaSize
+                    + " speed=" + session.speed + session.statsInfo
+                    + " idleSec=" + (System.currentTimeMillis() - lastProgressAt) / 1000);
             if (session.done || headAvailable(session) > 0) return;
             if (System.currentTimeMillis() - lastProgressAt > 60_000) throw new ExtractException(ResUtil.getString(R.string.error_play_timeout));
             Thread.sleep(1000);
@@ -275,7 +286,10 @@ public class Gopeed implements Source.Extractor {
 
     private static void updateFromTask(Session session, JSONObject task) {
         JSONObject progress = task.optJSONObject("progress");
-        if (progress != null) session.downloaded = progress.optLong("downloaded");
+        if (progress != null) {
+            session.downloaded = progress.optLong("downloaded");
+            session.speed = progress.optLong("speed");
+        }
         if ("done".equals(task.optString("status"))) session.done = true;
         if ("error".equals(task.optString("status"))) {
             JSONObject error = task.optJSONObject("error");
@@ -325,6 +339,40 @@ public class Gopeed implements Source.Extractor {
         }
     }
 
+    /**
+     * 诊断用 stats：ed2k 有 state/activePeers/totalPeers/downloadRate，
+     * ftp 有 connections 数组。ed2k 服务器/Kad 连接状态内核 API 没暴露
+     * （只有 peer 来源标记），没速度时靠 peer 数与 state 区分没源/没连上。
+     * 失败静默，不影响播放链路。
+     */
+    private static void fetchStats(Session session) {
+        String id = session.taskId;
+        if (id == null) return;
+        try {
+            JSONObject data = invoke("GET", "/api/v1/tasks/" + id + "/stats", null, () -> false, 3000).optJSONObject("data");
+            if (data == null) return;
+            JSONObject runtime = data.optJSONObject("runtime");
+            if (runtime != null && runtime.has("activePeers")) {
+                session.statsInfo = " state=" + runtime.optString("state")
+                        + " peers=" + runtime.optInt("activePeers") + "/" + runtime.optInt("totalPeers")
+                        + " rate=" + runtime.optInt("downloadRate");
+                return;
+            }
+            JSONObject snapshot = data.optJSONObject("snapshot");
+            JSONArray connections = runtime != null ? runtime.optJSONArray("connections")
+                    : snapshot == null ? null : snapshot.optJSONArray("connections");
+            if (connections != null) {
+                int active = 0;
+                for (int i = 0; i < connections.length(); i++) {
+                    JSONObject connection = connections.optJSONObject(i);
+                    if (connection != null && !connection.optBoolean("completed") && !connection.optBoolean("failed")) active++;
+                }
+                session.statsInfo = " connections=" + active + "/" + connections.length();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     /** 流线程只触发后台刷新，不同步 invoke 长堵读线程。 */
     private static void refreshProgress(Session session) {
         String id = session.taskId;
@@ -333,7 +381,10 @@ public class Gopeed implements Source.Extractor {
         Thread thread = new Thread(() -> {
             try {
                 JSONObject task = invoke("GET", "/api/v1/tasks/" + id, null, () -> false, 5000).getJSONObject("data");
-                if (id.equals(session.taskId)) updateFromTask(session, task);
+                if (id.equals(session.taskId)) {
+                    updateFromTask(session, task);
+                    fetchStats(session);
+                }
             } catch (Exception ignored) {
             } finally {
                 session.refreshing.set(false);
@@ -449,9 +500,21 @@ public class Gopeed implements Source.Extractor {
             if (canceled.getAsBoolean()) throw new CancellationException();
             if (System.currentTimeMillis() >= deadline) throw new ExtractException(ResUtil.getString(R.string.error_play_timeout));
         }
-        if (!success[0]) throw new ExtractException(payload[0] == null ? "Gopeed invoke failed" : payload[0]);
-        JSONObject result = new JSONObject(payload[0]);
-        if (result.optInt("code") != 0) throw new ExtractException(result.optString("msg"));
+        if (!success[0]) {
+            String detail = payload[0] == null || payload[0].isEmpty() ? "no payload" : payload[0];
+            throw new ExtractException("Gopeed invoke failed " + method + " " + path + ": " + detail);
+        }
+        JSONObject result;
+        try {
+            result = new JSONObject(payload[0]);
+        } catch (Exception e) {
+            throw new ExtractException("Gopeed invoke bad payload " + method + " " + path + ": " + payload[0]);
+        }
+        if (result.optInt("code") != 0) {
+            String msg = result.optString("msg");
+            throw new ExtractException("Gopeed invoke error " + method + " " + path
+                    + " code=" + result.optInt("code") + (msg.isEmpty() ? "" : " msg=" + msg));
+        }
         return result;
     }
 
@@ -486,6 +549,7 @@ public class Gopeed implements Source.Extractor {
             long lastDownloaded = -1;
             long lastAt = System.currentTimeMillis();
             long lastBytes = 0;
+            long lastDiagAt = 0;
             while (true) {
                 if (canceled.getAsBoolean()) throw new CancellationException();
                 JSONObject task = invoke("GET", "/api/v1/tasks/" + session.taskId, null, canceled, 0).getJSONObject("data");
@@ -496,6 +560,12 @@ public class Gopeed implements Source.Extractor {
                 lastAt = now;
                 lastBytes = session.downloaded;
                 callback.onProgress(session.mediaSize, session.downloaded, Math.max(0, speed));
+                if (now - lastDiagAt >= 5000) {
+                    lastDiagAt = now;
+                    fetchStats(session);
+                    Log.i(TAG, "gopeed diag phase=downloadWhole downloaded=" + session.downloaded + "/" + session.mediaSize
+                            + " speed=" + Math.max(0, speed) + session.statsInfo);
+                }
                 if (session.done) break;
                 if (session.downloaded > lastDownloaded) {
                     lastDownloaded = session.downloaded;
@@ -635,6 +705,7 @@ public class Gopeed implements Source.Extractor {
         private long position;
         private long remaining;
         private long lastRefreshAt;
+        private long lastDiagAt;
 
         DownloadInputStream(Session session, long start, long length) throws IOException {
             this.session = session;
@@ -682,6 +753,12 @@ public class Gopeed implements Source.Extractor {
                 }
                 long available = availableAt(session, file, pos);
                 if (available > 0) return available;
+                if (System.currentTimeMillis() - lastDiagAt >= 5000) {
+                    lastDiagAt = System.currentTimeMillis();
+                    Log.i(TAG, "gopeed diag phase=stream pos=" + pos + " downloaded=" + session.downloaded + "/" + session.mediaSize
+                            + " speed=" + session.speed + session.statsInfo
+                            + " idleSec=" + (System.currentTimeMillis() - lastProgressAt) / 1000);
+                }
                 if (session.done) return 0;
                 if (session.downloaded > lastDownloaded) {
                     lastDownloaded = session.downloaded;
