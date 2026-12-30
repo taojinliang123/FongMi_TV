@@ -6,9 +6,6 @@ import android.net.Uri;
 import androidx.documentfile.provider.DocumentFile;
 
 import com.fongmi.android.tv.App;
-import com.fongmi.android.tv.api.config.LiveConfig;
-import com.fongmi.android.tv.api.config.VodConfig;
-import com.fongmi.android.tv.api.config.WallConfig;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.github.catvod.bean.Header;
@@ -54,7 +51,7 @@ import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 
-// 本地包下载（仅手机版）：当前点播+直播+壁纸配置一起下到用户选的目录。
+// 本地包下载（仅手机版）：只下输入地址的配置到用户选的目录，空地址不下。
 // 配置按 Decoder 同法解密（Base64/2423 AES）后存明文，相对路径 ./ ../ 原样保留；
 // 引用的相对文件按原目录结构落盘（镜像 host+path），之后把配置指向本地文件即可用。
 // 绝对地址不抓（仓库 urls[] 子配置除外，它是配置入口本身）。不自动切换配置。
@@ -169,11 +166,7 @@ public final class LocalPackageDownloader {
         this.listener = listener;
     }
 
-    public static LocalPackageDownloader start(Uri treeUri, Listener listener) {
-        return start(treeUri, "", listener);
-    }
-
-    // address 非空：只下该配置及其相对文件；为空：当前点播+直播+壁纸三份。
+    // 只下输入地址的配置及其相对文件；空地址不下。
     public static LocalPackageDownloader start(Uri treeUri, String address, Listener listener) {
         LocalPackageDownloader downloader = new LocalPackageDownloader(treeUri, address, listener);
         new Thread(downloader::run, "local-package").start();
@@ -191,13 +184,8 @@ public final class LocalPackageDownloader {
         try {
             if (tree == null || !tree.canWrite()) throw new IOException("dir not writable");
             Env base = baseEnv();
-            if (!address.isEmpty()) {
-                enqueue(address, Kind.CONFIG, Origin.VOD, false, base, null, null);
-            } else {
-                enqueue(VodConfig.getUrl(), Kind.CONFIG, Origin.VOD, false, base, null, null);
-                enqueue(LiveConfig.getUrl(), Kind.CONFIG, Origin.LIVE, false, base, null, null);
-                enqueue(WallConfig.getUrl(), Kind.WALL, Origin.FILE, false, base, null, null);
-            }
+            if (address.isEmpty()) throw new IOException("address empty");
+            enqueue(address, Kind.CONFIG, Origin.VOD, false, base, null, null);
             while (!queue.isEmpty() && !cancelled) {
                 Task task = queue.poll();
                 listener.onProgress(done, total, task.url);

@@ -315,7 +315,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         showLocalPackMenu();
     }
 
-    // 二级菜单：输配置地址（空=当前点播+直播+壁纸）、选择路径、开始下载。
+    // 二级菜单：输配置地址、选择路径、开始下载。只下输入地址，空地址不下。
     private void showLocalPackMenu() {
         if (!isAdded()) return;
         int pad = (int) (20 * getResources().getDisplayMetrics().density);
@@ -332,18 +332,26 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         path.setText(dir.isEmpty() ? getString(R.string.local_pack_no_dir) : getString(R.string.local_pack_ready, localPackDirName(Uri.parse(dir))));
         path.setPadding(0, pad / 2, 0, 0);
         layout.addView(path);
-        new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_local_pack).setView(layout)
-                .setPositiveButton(R.string.local_pack_start, (dialog, which) -> {
-                    Prefers.put("local_pack_url", input.getText().toString().trim());
-                    String saved = Prefers.getString("local_pack_dir", "");
-                    if (saved.isEmpty()) localPackLauncher.launch(null);
-                    else startLocalPack(Uri.parse(saved));
-                })
+        AlertDialog menu = new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_local_pack).setView(layout)
+                .setPositiveButton(R.string.local_pack_start, null)
                 .setNeutralButton(dir.isEmpty() ? R.string.local_pack_pick : R.string.local_pack_change_dir, (dialog, which) -> {
                     Prefers.put("local_pack_url", input.getText().toString().trim());
                     localPackLauncher.launch(null);
                 })
-                .setNegativeButton(R.string.dialog_negative, null).show();
+                .setNegativeButton(R.string.dialog_negative, null).create();
+        menu.setOnShowListener(d -> menu.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String address = input.getText().toString().trim();
+            if (address.isEmpty()) {
+                Notify.show(R.string.local_pack_no_url);
+                return;
+            }
+            Prefers.put("local_pack_url", address);
+            menu.dismiss();
+            String saved = Prefers.getString("local_pack_dir", "");
+            if (saved.isEmpty()) localPackLauncher.launch(null);
+            else startLocalPack(Uri.parse(saved));
+        }));
+        menu.show();
     }
 
     private String localPackDirName(Uri uri) {

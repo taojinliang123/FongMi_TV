@@ -349,10 +349,11 @@
     <string name="local_pack_pick">選擇路徑</string>
     <string name="local_pack_start">開始下載</string>
     <string name="local_pack_change_dir">更換路徑</string>
-    <string name="local_pack_url_hint">配置地址（空=目前點播+直播+桌布）</string>
+    <string name="local_pack_url_hint">配置地址</string>
+    <string name="local_pack_no_url">請輸入配置地址</string>
     <string name="local_pack_no_dir">還沒選路徑，點「選擇路徑」選完再點「開始下載」。</string>
     <string name="local_pack_hint">第一步：選擇保存路徑。第二步：點「開始下載」。</string>
-    <string name="local_pack_ready">保存到：%1$s\n點「開始下載」下載目前點播、直播、桌布配置及相對路徑檔案。</string>
+    <string name="local_pack_ready">保存到：%1$s\n點「開始下載」下載輸入地址的配置及相對路徑檔案。</string>
     <string name="local_pack_downloading">正在下載本地包 %1$d/%2$d</string>
     <string name="local_pack_done">本地包下載完成：成功 %1$d，失敗 %2$d</string>
     <string name="local_pack_cancelled">本地包已取消：成功 %1$d，失敗 %2$d</string>
