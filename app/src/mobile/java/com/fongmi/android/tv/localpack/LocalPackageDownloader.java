@@ -41,6 +41,8 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -70,11 +72,12 @@ public final class LocalPackageDownloader {
         void onDone(List<String> success, List<String> failed, boolean cancelled);
     }
 
-    private static final Pattern JS_IMPORT = Pattern.compile("(?:import|export)[^'\";]*?from\\s*['\"]([^'\"]+)['\"]|import\\s*['\"]([^'\"]+)['\"]|require\\(\\s*['\"]([^'\"]+)['\"]\\s*\\)|import\\(\\s*['\"]([^'\"]+)['\"]\\s*\\)");
-    private static final Pattern PY_IMPORT = Pattern.compile("(?m)^\\s*(?:from\\s+([A-Za-z_]\\w*(?:\\.\\w+)*)\\s+import|import\\s+([A-Za-z_]\\w*(?:\\.\\w+)*))");
-    private static final Pattern REL_FILE = Pattern.compile("['\"](\\.{1,2}/[^'\"\\s]+?\\.(?:jar|js|py|json|txt|m3u8?|xml|gz|zip|png|jpe?g|gif|webp|svg|mp4|md5|css|html?|wasm|bin|dat|ya?ml))(?:\\?[^'\"]*)?['\"]", Pattern.CASE_INSENSITIVE);
-    private static final Set<String> FILE_EXTS = Set.of("jar", "js", "py", "json", "txt", "m3u", "m3u8", "xml", "gz", "zip", "png", "jpg", "jpeg", "gif", "webp", "svg", "mp4", "md5", "css", "html", "htm", "wasm", "bin", "dat", "yml", "yaml");
-    private static final Set<String> TEXT_EXTS = Set.of("js", "mjs", "cjs", "py", "json", "txt", "md5", "m3u", "m3u8", "xml", "css", "html", "htm", "yml", "yaml", "svg");
+    private static final String EXT_ALT = "jar|m?js|cjs|jsx|pyw?|json|txt|m3u8?|xml|gz|zip|png|jpe?g|gif|webp|svg|ico|bmp|avif|mp4|ts|flv|mkv|webm|md5|css|html?|wasm|bin|dat|ya?ml|csv|md|dex|so|db";
+    private static final Pattern REL_FILE = Pattern.compile("['\"](\\.{1,2}/[^'\"\\s]+?\\.(?:" + EXT_ALT + ")(?:\\?[^'\"\\s]*)?)['\"]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern EMBED_REL = Pattern.compile("(?:__JS1__|__JS2__|\\.{1,2}/)[^\\s'\"<>]+?\\.(?:" + EXT_ALT + ")(?:\\?[^\\s'\"<>]*)?", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SCHEME = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*:");
+    private static final Set<String> FILE_EXTS = Set.of("jar", "js", "mjs", "cjs", "jsx", "py", "pyw", "json", "txt", "m3u", "m3u8", "xml", "gz", "zip", "png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp", "avif", "mp4", "ts", "flv", "mkv", "webm", "md5", "css", "html", "htm", "wasm", "bin", "dat", "yml", "yaml", "csv", "md", "dex", "so", "db");
+    private static final Set<String> TEXT_EXTS = Set.of("js", "mjs", "cjs", "jsx", "py", "pyw", "json", "txt", "md5", "m3u", "m3u8", "xml", "css", "html", "htm", "yml", "yaml", "svg", "csv", "md");
     private static final Set<String> PY_STDLIB = Set.of("os", "sys", "re", "json", "time", "math", "random", "hashlib", "base64", "urllib", "requests", "threading", "datetime", "collections", "itertools", "functools", "string", "io", "html", "http", "ssl", "socket", "struct", "zlib", "gzip", "traceback", "typing", "pathlib", "shutil", "subprocess", "concurrent", "queue", "logging", "uuid", "copy", "csv", "xml", "bs4", "lxml", "Crypto", "cryptodome", "base", "spider");
 
     private final Context context;
@@ -92,6 +95,8 @@ public final class LocalPackageDownloader {
     private volatile Call current;
     private int done;
     private int total;
+    private final Set<String> notes = new LinkedHashSet<>();
+    private Map<String, String> rewrites;
 
     private enum Kind {CONFIG, FILE, WALL}
 
@@ -273,11 +278,13 @@ public final class LocalPackageDownloader {
         String text = new String(fetched.bytes(), fetched.charset());
         if (task.kind == Kind.CONFIG) {
             String plain = Decoder.decrypt(text);
-            writeToTargets(task, plain.getBytes(StandardCharsets.UTF_8));
-            scanConfig(fetched.base(), task.url, plain, task);
+            String rewritten = scanConfig(fetched.base(), task.url, plain, task);
+            writeToTargets(task, rewritten.getBytes(StandardCharsets.UTF_8));
+        } else if (!task.noScan) {
+            String rewritten = scanFile(task.url, text, task.env);
+            writeToTargets(task, rewritten == null ? fetched.bytes() : rewritten.getBytes(fetched.charset()));
         } else {
             writeToTargets(task, fetched.bytes());
-            if (!task.noScan) scanFile(task.url, text, task.env);
         }
     }
 
@@ -351,39 +358,184 @@ public final class LocalPackageDownloader {
 
     // ---------- 配置扫描 ----------
 
-    private void scanConfig(String resolveBase, String saveUrl, String text, Task task) {
-        if (!Json.isObj(text)) return; // 直播 txt/m3u 明文 / Node md5，原样保存即可
-        JsonObject object;
+    // 返回改写后的配置文本：非 ./ 相对写法（裸名/根相对/协议相对/反斜杠/%2e）改写成
+    // 包内可解析的 ./ ../ 形式（蜂蜜 Decoder.fix 只展开 ./ ../），JSON 转义写法对齐。
+    private String scanConfig(String resolveBase, String saveUrl, String text, Task task) {
+        rewrites = new HashMap<>();
         try {
-            object = Json.parse(text).getAsJsonObject();
-        } catch (Exception e) {
+            if (!Json.isObj(text)) {
+                scanLiveText(saveUrl, text, task.env);
+                return applyRewrites(text, false);
+            }
+            JsonObject object;
+            try {
+                object = Json.parse(text).getAsJsonObject();
+            } catch (Exception e) {
+                return text;
+            }
+            Env env = task.env;
+            env = env.merge(Header.arrayFrom(fetchArrayLike(object, "headers", resolveBase, saveUrl, env)), List.of(), List.of());
+            env = env.merge(List.of(), Proxy.arrayFrom(fetchArrayLike(object, "proxy", resolveBase, saveUrl, env)), List.of());
+            fetchArrayLike(object, "rules", resolveBase, saveUrl, env);
+            fetchArrayLike(object, "doh", resolveBase, saveUrl, env);
+            enqueueRemoteString(object, "flags", resolveBase, saveUrl, env);
+            enqueueRemoteString(object, "ads", resolveBase, saveUrl, env);
+            if (object.has("hosts") && object.get("hosts").isJsonPrimitive()) enqueueRemoteString(object, "hosts", resolveBase, saveUrl, env);
+            else env = env.merge(List.of(), List.of(), Json.safeListString(object, "hosts"));
+            // 服务型相对地址：抓成文件也用不上，报清单不静默
+            noteService(Json.safeString(object, "danmaku"), "danmaku");
+            for (JsonElement item : array(object, "parses")) noteService(string(item, "url"), "parses");
+            // 仓库：子配置递归（相对/绝对都下，它是配置入口），环境继承父配置
+            for (JsonElement item : array(object, "urls")) {
+                String url = string(item, "url");
+                if (url.isBlank()) continue;
+                String ref = normalizeRef(url);
+                if (isPlaceholder(ref)) {
+                    note("未入包（运行时占位符）：" + ref);
+                    continue;
+                }
+                List<String> alias = refKind(ref) != 0 ? aliasFor(saveUrl, resolveBase, ref) : null;
+                if (refKind(ref) > 1) addRewrite(url.trim(), relativeForm(saveUrl, alias, queryOf(ref)));
+                enqueue(resolve(resolveBase, ref), Kind.CONFIG, task.origin, false, env, null, alias);
+            }
+            enqueueRef(resolveBase, saveUrl, Json.safeString(object, "spider"), true, env, Origin.FILE, null);
+            enqueueRef(resolveBase, saveUrl, Json.safeString(object, "wallpaper"), false, env, Origin.FILE, null);
+            enqueueRef(resolveBase, saveUrl, Json.safeString(object, "logo"), false, env, Origin.FILE, null);
+            for (JsonElement item : array(object, "sites")) scanSite(resolveBase, saveUrl, item, env);
+            for (JsonElement item : array(object, "lives")) scanLive(resolveBase, saveUrl, item, env);
+            scanGeneric(resolveBase, saveUrl, object, env, "");
+            return applyRewrites(text, true);
+        } finally {
+            rewrites = null;
+        }
+    }
+
+    private String applyRewrites(String text, boolean json) {
+        String out = text;
+        if (json) {
+            // JSON 转义的相对标记对齐成 Decoder.fix 能展开的形式
+            out = out.replace("\\u002e\\u002e/", "../").replace("\\u002e/", "./")
+                    .replace("..\\/", "../").replace(".\\/", "./");
+        }
+        if (rewrites != null) {
+            for (Map.Entry<String, String> entry : rewrites.entrySet()) {
+                String from = entry.getKey();
+                String to = entry.getValue();
+                out = out.replace("\"" + from + "\"", "\"" + to + "\"");
+                out = out.replace("'" + from + "'", "'" + to + "'");
+                out = out.replace("\"" + from.replace("/", "\\/") + "\"", "\"" + to + "\"");
+                if (!json) out = out.replace("=" + from, "=" + to).replace("," + from, "," + to);
+            }
+        }
+        return out;
+    }
+
+    private void addRewrite(String from, String to) {
+        if (rewrites != null && from != null && to != null && !from.equals(to)) rewrites.put(from, to);
+    }
+
+    private void note(String text) {
+        if (notes.add(text)) failed.add(text);
+    }
+
+    private void noteService(String value, String field) {
+        if (value == null || value.isBlank()) return;
+        String ref = normalizeRef(value);
+        if (refKind(ref) != 0 || isPlaceholder(ref)) note("未入包（服务地址 " + field + "）：" + ref);
+    }
+
+    // 相对写法归一：trim、__JS1__/__JS2__ 还原、反斜杠、%2e 点段
+    private String normalizeRef(String value) {
+        if (value == null) return "";
+        String ref = value.trim().replace("__JS1__", "./").replace("__JS2__", "../").replace('\\', '/');
+        String lower = ref.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("%2e%2e/")) ref = "../" + ref.substring(6);
+        else if (lower.startsWith("%2e/")) ref = "./" + ref.substring(3);
+        return ref;
+    }
+
+    private boolean isPlaceholder(String ref) {
+        return ref.contains("{") || ref.contains("${");
+    }
+
+    // 0 非相对 / 1 ./ ../ / 2 裸名 / 3 根相对 / 4 协议相对
+    private int refKind(String ref) {
+        if (ref == null || ref.isEmpty() || ref.startsWith("#") || ref.startsWith("$") || ref.startsWith("{")) return 0;
+        if (ref.startsWith("./") || ref.startsWith("../")) return 1;
+        if (ref.startsWith("//")) return 4;
+        if (SCHEME.matcher(ref).find()) return 0;
+        if (ref.startsWith("/")) return 3;
+        return 2;
+    }
+
+    private String queryOf(String ref) {
+        int query = ref.indexOf('?');
+        return query < 0 ? "" : ref.substring(query);
+    }
+
+    // 引用在包内的期望位置：./ ../ 按引用方目录展开；裸名同目录；根/协议相对按镜像位置
+    private List<String> aliasFor(String saveUrl, String resolveBase, String ref) {
+        int kind = refKind(ref);
+        String path = stripQuery(ref);
+        if (kind == 1) return expectedSegments(saveUrl, path);
+        if (kind == 2) return expectedSegments(saveUrl, "./" + path);
+        return mirrorSegments(resolve(resolveBase, path));
+    }
+
+    // 包内相对形式：从引用方落盘目录到目标位置的 ../ 链
+    private String relativeForm(String saveUrl, List<String> alias, String query) {
+        List<String> base = mirrorSegments(saveUrl);
+        List<String> dir = base.subList(0, base.size() - 1);
+        int common = 0;
+        while (common < dir.size() && common < alias.size() && dir.get(common).equalsIgnoreCase(alias.get(common))) common++;
+        StringBuilder form = new StringBuilder();
+        for (int i = common; i < dir.size(); i++) form.append("../");
+        if (form.length() == 0) form.append("./");
+        form.append(String.join("/", alias.subList(common, alias.size())));
+        return form + query;
+    }
+
+    // 已知文件字段的相对引用统一入口：query 保留下载、占位符处理、非 ./ 写法登记改写。
+    // jar=true 时按 ; 分段（url;md5 / url;md5文件地址）。
+    private void enqueueRef(String resolveBase, String saveUrl, String value, boolean jar, Env env, Origin origin, Map<String, String> headers) {
+        if (value == null || value.isBlank()) return;
+        String[] parts = jar ? value.split(";") : new String[]{value};
+        for (int i = 0; i < parts.length; i++) {
+            String raw = parts[i].trim();
+            if (raw.isEmpty()) continue;
+            if (i > 0 && raw.matches("[0-9a-fA-F]{32}")) continue;
+            enqueueOneRef(resolveBase, saveUrl, raw, env, origin, headers);
+        }
+    }
+
+    private void enqueueOneRef(String resolveBase, String saveUrl, String raw, Env env, Origin origin, Map<String, String> headers) {
+        String ref = normalizeRef(raw);
+        int kind = refKind(ref);
+        if (kind == 0) return;
+        if (isPlaceholder(ref)) {
+            enqueuePlaceholder(resolveBase, saveUrl, ref, env, origin, headers);
             return;
         }
-        // 与配置加载同序装环境，但只装进本配置的独立 Env，不写全局拦截器。
-        // headers/proxy/rules/doh 支持远程引用（字符串或字符串数组，BaseConfig.fetchArray 口径）：
-        // 相对引用入包，内容装载；绝对引用只装载不入包。
-        Env env = task.env;
-        env = env.merge(Header.arrayFrom(fetchArrayLike(object, "headers", resolveBase, saveUrl, env)), List.of(), List.of());
-        env = env.merge(List.of(), Proxy.arrayFrom(fetchArrayLike(object, "proxy", resolveBase, saveUrl, env)), List.of());
-        fetchArrayLike(object, "rules", resolveBase, saveUrl, env);
-        fetchArrayLike(object, "doh", resolveBase, saveUrl, env);
-        enqueueRemoteString(object, "flags", resolveBase, saveUrl, env);
-        enqueueRemoteString(object, "ads", resolveBase, saveUrl, env);
-        if (object.has("hosts") && object.get("hosts").isJsonPrimitive()) enqueueRemoteString(object, "hosts", resolveBase, saveUrl, env);
-        else env = env.merge(List.of(), List.of(), Json.safeListString(object, "hosts"));
-        // 仓库：子配置递归（相对/绝对都下，它是配置入口），环境继承父配置
-        for (JsonElement item : array(object, "urls")) {
-            String url = string(item, "url");
-            if (url.isEmpty()) continue;
-            List<String> alias = isRelative(url) ? expectedSegments(saveUrl, stripQuery(url)) : null;
-            enqueue(resolve(resolveBase, url), Kind.CONFIG, task.origin, false, env, null, alias);
+        List<String> alias = aliasFor(saveUrl, resolveBase, ref);
+        if (kind > 1) addRewrite(raw, relativeForm(saveUrl, alias, queryOf(ref)));
+        enqueue(resolve(resolveBase, ref), Kind.FILE, origin, false, env, headers, alias);
+        scanQueryRefs(resolveBase, saveUrl, ref, env);
+    }
+
+    // {date} 按 LiveApi 口径展开昨天/今天/明天；{id}/{name} 等逐频道占位符无法静态展开，报清单。
+    private void enqueuePlaceholder(String resolveBase, String saveUrl, String ref, Env env, Origin origin, Map<String, String> headers) {
+        String rest = ref.replace("{date}", "");
+        if (ref.contains("{date}") && !rest.contains("{")) {
+            DateTimeFormatter format = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ROOT);
+            for (int offset = -1; offset <= 1; offset++) {
+                String dated = ref.replace("{date}", LocalDate.now().plusDays(offset).format(format));
+                List<String> alias = aliasFor(saveUrl, resolveBase, dated);
+                if (refKind(dated) > 1) addRewrite(ref, relativeForm(saveUrl, alias, queryOf(dated)).replaceAll("\\d{4}-\\d{2}-\\d{2}", "{date}"));
+                enqueue(resolve(resolveBase, dated), Kind.FILE, origin, false, env, headers, alias);
+            }
+            return;
         }
-        enqueueRelative(resolveBase, saveUrl, Json.safeString(object, "spider"), true, env);
-        enqueueRelative(resolveBase, saveUrl, Json.safeString(object, "wallpaper"), false, env);
-        enqueueRelative(resolveBase, saveUrl, Json.safeString(object, "logo"), false, env);
-        for (JsonElement item : array(object, "sites")) scanSite(resolveBase, saveUrl, item, env);
-        for (JsonElement item : array(object, "lives")) scanLive(resolveBase, saveUrl, item, env);
-        scanGeneric(resolveBase, saveUrl, object, env);
+        note("未入包（运行时占位符）：" + ref);
     }
 
     // BaseConfig.fetchArray 口径：字符串值/字符串数组项是远程 JSON 数组引用。
@@ -404,16 +556,21 @@ public final class LocalPackageDownloader {
     }
 
     private JsonArray fetchRef(String ref, String resolveBase, String saveUrl, Env env) {
-        ref = ref == null ? "" : ref.trim();
-        if (ref.isEmpty()) return new JsonArray();
-        boolean relative = isRelative(ref);
-        String resolved = relative ? resolve(resolveBase, stripQuery(ref)) : ref;
+        String value = normalizeRef(ref);
+        if (value.isEmpty() || isPlaceholder(value)) return new JsonArray();
+        int kind = refKind(value);
+        String resolved = kind != 0 ? resolve(resolveBase, value) : value;
         try {
             Task refTask = new Task(resolved, Kind.FILE, Origin.FILE, false, env, null);
             Fetched fetched = fetch(refTask);
             String text = new String(fetched.bytes(), fetched.charset());
-            if (relative) saveFetched(resolved, expectedSegments(saveUrl, stripQuery(ref)), fetched.bytes());
+            if (kind != 0) {
+                List<String> alias = aliasFor(saveUrl, resolveBase, value);
+                if (kind > 1) addRewrite(ref.trim(), relativeForm(saveUrl, alias, queryOf(value)));
+                saveFetched(resolved, alias, fetched.bytes());
+            }
             JsonElement parsed = Json.parse(text);
+            if (parsed.isJsonArray() || parsed.isJsonObject()) scanGeneric(resolved, resolved, parsed, env, "");
             return parsed.isJsonArray() ? parsed.getAsJsonArray() : new JsonArray();
         } catch (Exception e) {
             if (!cancelled) failed.add(resolved + "（" + message(e) + "）");
@@ -437,25 +594,33 @@ public final class LocalPackageDownloader {
 
     private void enqueueRemoteString(JsonObject object, String key, String resolveBase, String saveUrl, Env env) {
         if (!object.has(key) || !object.get(key).isJsonPrimitive()) return;
-        String value = object.get(key).getAsString().trim();
-        if (isRelative(value)) enqueue(resolve(resolveBase, stripQuery(value)), Kind.FILE, Origin.FILE, false, env, null, expectedSegments(saveUrl, stripQuery(value)));
+        enqueueOneRef(resolveBase, saveUrl, object.get(key).getAsString(), env, Origin.FILE, null);
     }
 
     private void scanSite(String resolveBase, String saveUrl, JsonElement item, Env env) {
-        enqueueRelative(resolveBase, saveUrl, string(item, "jar"), true, env);
+        enqueueRef(resolveBase, saveUrl, string(item, "jar"), true, env, Origin.FILE, null);
         enqueueApi(resolveBase, saveUrl, string(item, "api"), env);
-        enqueueExt(resolveBase, saveUrl, string(item, "ext"), env);
+        scanExt(resolveBase, saveUrl, item, env);
+        noteService(string(item, "click"), "click");
+        noteService(string(item, "playUrl"), "playUrl");
     }
 
     private void scanLive(String resolveBase, String saveUrl, JsonElement item, Env env) {
-        enqueueRelative(resolveBase, saveUrl, string(item, "jar"), true, env);
+        enqueueRef(resolveBase, saveUrl, string(item, "jar"), true, env, Origin.FILE, null);
         enqueueApi(resolveBase, saveUrl, string(item, "api"), env);
-        enqueueExt(resolveBase, saveUrl, string(item, "ext"), env);
+        scanExt(resolveBase, saveUrl, item, env);
         // 直播源文件与 LiveParser 同口径：Auth.NONE + 源自带 headers/ua/origin/referer
-        String url = string(item, "url");
-        if (isRelative(url)) enqueue(resolve(resolveBase, stripQuery(url)), Kind.FILE, Origin.LIVE_FILE, false, env, liveHeaders(item), expectedSegments(saveUrl, stripQuery(url)));
-        enqueueRelative(resolveBase, saveUrl, string(item, "logo"), false, env);
-        for (String epg : string(item, "epg").split(",")) enqueueRelative(resolveBase, saveUrl, epg.trim(), false, env);
+        enqueueRef(resolveBase, saveUrl, string(item, "url"), false, env, Origin.LIVE_FILE, liveHeaders(item));
+        enqueueRef(resolveBase, saveUrl, string(item, "logo"), false, env, Origin.FILE, null);
+        for (String epg : string(item, "epg").split(",")) enqueueRef(resolveBase, saveUrl, epg, false, env, Origin.FILE, null);
+        noteService(string(item, "click"), "click");
+        if (item != null && item.isJsonObject() && item.getAsJsonObject().has("catchup")) {
+            JsonElement catchup = item.getAsJsonObject().get("catchup");
+            if (catchup.isJsonObject()) noteService(string(catchup, "source"), "catchup");
+            else if (catchup.isJsonPrimitive()) noteService(catchup.getAsString(), "catchup");
+        }
+        // groups/channel 内嵌频道：logo/epg/urls 相对引用
+        scanGeneric(resolveBase, saveUrl, item, env, "");
     }
 
     private Map<String, String> liveHeaders(JsonElement item) {
@@ -475,68 +640,113 @@ public final class LocalPackageDownloader {
         if (value != null && !value.isEmpty()) headers.put(key, value);
     }
 
-    // 兜底：所有字符串值里形似相对文件的引用（未知字段也覆盖）
-    private void scanGeneric(String resolveBase, String saveUrl, JsonElement element, Env env) {
+    private static final Set<String> SERVICE_KEYS = Set.of("danmaku", "click", "playUrl", "source");
+
+    // 兜底：所有字符串值里形似相对文件的引用（未知字段也覆盖）；复合串分段、字符串中间引用也抓
+    private void scanGeneric(String resolveBase, String saveUrl, JsonElement element, Env env, String key) {
         if (element == null) return;
         if (element.isJsonObject()) {
-            for (Map.Entry<String, JsonElement> entry : element.getAsJsonObject().entrySet()) scanGeneric(resolveBase, saveUrl, entry.getValue(), env);
+            for (Map.Entry<String, JsonElement> entry : element.getAsJsonObject().entrySet()) {
+                if (key.equals("parses") && entry.getKey().equals("url")) continue;
+                scanGeneric(resolveBase, saveUrl, entry.getValue(), env, entry.getKey());
+            }
         } else if (element.isJsonArray()) {
-            for (JsonElement item : element.getAsJsonArray()) scanGeneric(resolveBase, saveUrl, item, env);
+            for (JsonElement item : element.getAsJsonArray()) scanGeneric(resolveBase, saveUrl, item, env, key);
         } else if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isString()) {
+            if (SERVICE_KEYS.contains(key)) return;
             String value = element.getAsString().trim();
-            if (isRelative(value) && FILE_EXTS.contains(extOf(value))) enqueue(resolve(resolveBase, stripQuery(value)), Kind.FILE, Origin.FILE, false, env, null, expectedSegments(saveUrl, stripQuery(value)));
+            for (String part : value.split("[;,]")) {
+                String ref = normalizeRef(part);
+                if (refKind(ref) != 0 && FILE_EXTS.contains(extOf(ref)) && !isPlaceholder(ref)) enqueueOneRef(resolveBase, saveUrl, part.trim(), env, Origin.FILE, null);
+            }
+            Matcher matcher = EMBED_REL.matcher(value);
+            while (matcher.find()) {
+                String ref = normalizeRef(matcher.group());
+                if (!isPlaceholder(ref)) enqueueOneRef(resolveBase, saveUrl, matcher.group(), env, Origin.FILE, null);
+            }
         }
     }
 
     private void enqueueApi(String resolveBase, String saveUrl, String api, Env env) {
-        if (!isRelative(api)) return;
-        String path = stripQuery(api).toLowerCase(Locale.ROOT);
-        if (path.endsWith(".py") || path.endsWith(".js")) enqueue(resolve(resolveBase, stripQuery(api)), Kind.FILE, Origin.FILE, false, env, null, expectedSegments(saveUrl, stripQuery(api)));
-        scanQueryRefs(resolveBase, saveUrl, api, env);
+        String ref = normalizeRef(api);
+        if (refKind(ref) == 0) return;
+        String path = stripQuery(ref).toLowerCase(Locale.ROOT);
+        boolean script = path.endsWith(".py") || path.endsWith(".pyw") || path.endsWith(".js") || path.endsWith(".mjs")
+                || path.endsWith(".cjs") || path.endsWith(".jsx") || path.contains(".js/") || path.contains(".py/")
+                || (extOf(ref).isEmpty() && path.contains("/"));
+        if (script) enqueueOneRef(resolveBase, saveUrl, api.trim(), env, Origin.FILE, null);
+        else scanQueryRefs(resolveBase, saveUrl, ref, env);
     }
 
-    private void enqueueExt(String resolveBase, String saveUrl, String ext, Env env) {
-        if (!isRelative(ext)) return;
-        enqueue(resolve(resolveBase, stripQuery(ext)), Kind.FILE, Origin.FILE, false, env, null, expectedSegments(saveUrl, stripQuery(ext)));
-        scanQueryRefs(resolveBase, saveUrl, ext, env);
+    // ext 字符串/对象/数组：字符串是文件地址（或内嵌 JSON），对象数组里相对文件引用一并下
+    private void scanExt(String resolveBase, String saveUrl, JsonElement item, Env env) {
+        if (item == null || !item.isJsonObject() || !item.getAsJsonObject().has("ext")) return;
+        JsonElement ext = item.getAsJsonObject().get("ext");
+        if (ext.isJsonPrimitive() && ext.getAsJsonPrimitive().isString()) {
+            String value = ext.getAsString();
+            String ref = normalizeRef(value);
+            if (refKind(ref) != 0 && !value.trim().startsWith("{") && !value.trim().startsWith("[")) enqueueOneRef(resolveBase, saveUrl, value.trim(), env, Origin.FILE, null);
+            else {
+                Matcher matcher = EMBED_REL.matcher(value);
+                while (matcher.find()) enqueueOneRef(resolveBase, saveUrl, matcher.group(), env, Origin.FILE, null);
+            }
+        } else {
+            scanGeneric(resolveBase, saveUrl, ext, env, "ext");
+        }
     }
 
     // drpy 式 ./x.js?y=./z ：query 里的相对引用按配置目录解析一并下
     private void scanQueryRefs(String resolveBase, String saveUrl, String value, Env env) {
         int query = value.indexOf('?');
         if (query < 0) return;
-        Matcher matcher = REL_FILE.matcher("'" + value.substring(query + 1).replace("&", "' '") + "'");
-        while (matcher.find()) enqueue(resolve(resolveBase, matcher.group(1)), Kind.FILE, Origin.FILE, false, env, null, expectedSegments(saveUrl, matcher.group(1)));
-    }
-
-    // jar 值格式 url;md5 或 url;md5文件地址
-    private void enqueueRelative(String resolveBase, String saveUrl, String value, boolean jar, Env env) {
-        if (value == null || value.isBlank()) return;
-        String[] parts = jar ? value.split(";") : new String[]{value};
-        for (int i = 0; i < parts.length; i++) {
-            String part = parts[i].trim();
-            if (!isRelative(part)) continue;
-            if (i > 0 && part.matches("[0-9a-fA-F]{32}")) continue;
-            enqueue(resolve(resolveBase, stripQuery(part)), Kind.FILE, Origin.FILE, false, env, null, expectedSegments(saveUrl, stripQuery(part)));
-        }
+        Matcher matcher = EMBED_REL.matcher(value.substring(query + 1).replace("&", " "));
+        while (matcher.find()) enqueueOneRef(resolveBase, saveUrl, matcher.group(), env, Origin.FILE, null);
     }
 
     // ---------- 文件内容递归 ----------
 
-    private void scanFile(String base, String text, Env env) {
+    // 返回改写后文本（直播 txt/m3u 里非 ./ 引用改写），无改写返回 null 保留原始字节
+    private String scanFile(String base, String text, Env env) {
         String ext = extOf(base);
-        if (ext.equals("js") || ext.equals("mjs") || ext.equals("cjs")) scanJs(base, text, env);
-        else if (ext.equals("py")) scanPy(base, text, env);
-        else if (ext.equals("json")) scanGenericText(base, text, env);
+        rewrites = new HashMap<>();
+        try {
+            switch (ext) {
+                case "js", "mjs", "cjs", "jsx" -> scanJs(base, text, env);
+                case "py", "pyw" -> scanPy(base, text, env);
+                case "txt", "m3u", "m3u8" -> scanLiveText(base, text, env);
+                case "xml", "html", "htm" -> scanMarkup(base, text, env);
+                case "css" -> scanCss(base, text, env);
+                default -> scanGenericText(base, text, env);
+            }
+            String rewritten = applyRewrites(text, false);
+            return rewritten.equals(text) ? null : rewritten;
+        } finally {
+            rewrites = null;
+        }
     }
+
+    private static final Pattern JS_IMPORT = Pattern.compile("(?:import|export)[^'\"`;]*?from\\s*['\"`]([^'\"`]+)['\"`]|import\\s*['\"`]([^'\"`]+)['\"`]|require\\(\\s*['\"`]([^'\"`]+)['\"`]\\s*\\)|import\\(\\s*['\"`]([^'\"`]+)['\"`]\\s*\\)|fetch\\(\\s*['\"`]([^'\"`]+)['\"`]");
+    private static final Pattern PY_IMPORT = Pattern.compile("(?m)^\\s*(?:from\\s+(\\.+[\\w.]*|[A-Za-z_]\\w*(?:\\.\\w+)*)\\s+import\\s+([^\\n#]+)|import\\s+([^\\n#]+))");
+    private static final Pattern PY_FILE = Pattern.compile("['\"]([\\w./-]+\\.(?:txt|json|dat|db|csv|md|xml|ya?ml|bin))['\"]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern LIVE_ATTR = Pattern.compile("(?:tvg-logo|tvg-url|url-tvg|catchup-source|license_key|logo|epg)=\"([^\"]+)\"|#EXT-X-KEY:[^\\n]*URI=\"([^\"]+)\"", Pattern.CASE_INSENSITIVE);
+    private static final Pattern MARKUP_SRC = Pattern.compile("(?:src|href|icon)=\"([^\"]+)\"", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CSS_URL = Pattern.compile("url\\(\\s*['\"]?([^'\")]+)['\"]?\\s*\\)", Pattern.CASE_INSENSITIVE);
+    private static final Set<String> STREAM_EXTS = Set.of("ts", "flv", "mkv", "mp4", "webm", "aac", "mp3");
 
     private void scanJs(String base, String text, Env env) {
         Matcher matcher = JS_IMPORT.matcher(text);
         while (matcher.find()) {
             String ref = firstGroup(matcher);
             if (ref == null) continue;
-            if (isRelative(ref)) enqueue(resolve(base, stripQuery(ref)), Kind.FILE, Origin.FILE, false, env, null, expectedSegments(base, stripQuery(ref)));
-            else if (ref.contains("/") && FILE_EXTS.contains(extOf(ref))) enqueue(resolve(base, stripQuery(ref)), Kind.FILE, Origin.FILE, true, env, null, null);
+            String normalized = normalizeRef(ref);
+            if (refKind(normalized) == 1 || refKind(normalized) == 3 || refKind(normalized) == 4) {
+                enqueueOneRef(base, base, ref, env, Origin.FILE, null);
+            } else if (refKind(normalized) == 2 && !normalized.startsWith("@")) {
+                // 裸包名/裸路径：宿主 Module.normalize 按入口目录解析，探活几种形态
+                for (String candidate : new String[]{"./" + normalized, "./" + normalized + ".js", "./" + normalized + "/index.js"}) {
+                    enqueue(resolve(base, candidate), Kind.FILE, Origin.FILE, true, env, null, expectedSegments(base, candidate));
+                }
+            }
         }
         scanGenericText(base, text, env);
     }
@@ -544,20 +754,97 @@ public final class LocalPackageDownloader {
     private void scanPy(String base, String text, Env env) {
         Matcher matcher = PY_IMPORT.matcher(text);
         while (matcher.find()) {
-            String module = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
-            if (module == null) continue;
-            String top = module.split("\\.")[0];
-            if (PY_STDLIB.contains(top)) continue;
-            String path = module.replace('.', '/');
-            enqueue(resolve(base, "./" + path + ".py"), Kind.FILE, Origin.FILE, true, env, null, expectedSegments(base, "./" + path + ".py"));
-            enqueue(resolve(base, "./" + path + "/__init__.py"), Kind.FILE, Origin.FILE, true, env, null, expectedSegments(base, "./" + path + "/__init__.py"));
+            if (matcher.group(1) != null) {
+                String module = matcher.group(1);
+                if (module.startsWith(".")) {
+                    int dots = 0;
+                    while (dots < module.length() && module.charAt(dots) == '.') dots++;
+                    String prefix = "../".repeat(Math.max(0, dots - 1));
+                    String rest = module.substring(dots).replace('.', '/');
+                    if (!rest.isEmpty()) probePy(base, prefix + rest, env);
+                    for (String name : matcher.group(2).split(",")) {
+                        String item = name.trim().split("\\s+")[0].replaceAll("[()]", "");
+                        if (!item.isEmpty() && !item.equals("*")) probePy(base, prefix + (rest.isEmpty() ? item : rest + "/" + item), env);
+                    }
+                } else if (!PY_STDLIB.contains(module.split("\\.")[0])) {
+                    probePy(base, module.replace('.', '/'), env);
+                }
+            } else if (matcher.group(3) != null) {
+                for (String name : matcher.group(3).split(",")) {
+                    String module = name.trim().split("\\s+")[0];
+                    if (!module.isEmpty() && !PY_STDLIB.contains(module.split("\\.")[0])) probePy(base, module.replace('.', '/'), env);
+                }
+            }
+        }
+        // open()/getDependence 等裸数据文件：探活下，缺失不报（可能是运行时生成）
+        Matcher files = PY_FILE.matcher(text);
+        while (files.find()) {
+            String ref = normalizeRef(files.group(1));
+            if (refKind(ref) == 1) enqueueOneRef(base, base, files.group(1), env, Origin.FILE, null);
+            else if (refKind(ref) == 2) enqueue(resolve(base, "./" + ref), Kind.FILE, Origin.FILE, true, env, null, expectedSegments(base, "./" + ref));
+        }
+        scanGenericText(base, text, env);
+    }
+
+    private void probePy(String base, String path, Env env) {
+        String file = (path.startsWith("../") ? path : "./" + path) + ".py";
+        String init = (path.startsWith("../") ? path : "./" + path) + "/__init__.py";
+        enqueue(resolve(base, file), Kind.FILE, Origin.FILE, true, env, null, expectedSegments(base, file));
+        enqueue(resolve(base, init), Kind.FILE, Origin.FILE, true, env, null, expectedSegments(base, init));
+    }
+
+    // 直播 txt/m3u/m3u8 内容：logo/epg/catchup/DRM key 相对引用、嵌套直播源；频道流地址不下
+    private void scanLiveText(String base, String text, Env env) {
+        Matcher attrs = LIVE_ATTR.matcher(text);
+        while (attrs.find()) {
+            String ref = firstGroup(attrs);
+            if (ref == null) continue;
+            String normalized = normalizeRef(ref);
+            if (refKind(normalized) != 0) enqueueOneRef(base, base, ref, env, Origin.FILE, null);
+        }
+        for (String line : text.split("\\R")) {
+            String value = line.trim();
+            int comma = value.lastIndexOf(',');
+            if (comma > 0) value = value.substring(comma + 1).trim();
+            String ref = normalizeRef(value);
+            if (refKind(ref) != 0 && !STREAM_EXTS.contains(extOf(ref))
+                    && (extOf(ref).equals("m3u") || extOf(ref).equals("m3u8") || extOf(ref).equals("txt") || extOf(ref).equals("xml"))) {
+                enqueueOneRef(base, base, value, env, Origin.LIVE_FILE, null);
+            }
+        }
+        Matcher matcher = EMBED_REL.matcher(text);
+        while (matcher.find()) {
+            String ref = normalizeRef(matcher.group());
+            if (!STREAM_EXTS.contains(extOf(ref)) && !isPlaceholder(ref)) enqueueOneRef(base, base, matcher.group(), env, Origin.FILE, null);
+        }
+    }
+
+    private void scanMarkup(String base, String text, Env env) {
+        Matcher matcher = MARKUP_SRC.matcher(text);
+        while (matcher.find()) {
+            String ref = normalizeRef(matcher.group(1));
+            if (refKind(ref) != 0 && FILE_EXTS.contains(extOf(ref))) enqueueOneRef(base, base, matcher.group(1), env, Origin.FILE, null);
+        }
+        scanGenericText(base, text, env);
+    }
+
+    private void scanCss(String base, String text, Env env) {
+        Matcher matcher = CSS_URL.matcher(text);
+        while (matcher.find()) {
+            String ref = normalizeRef(matcher.group(1));
+            if (refKind(ref) != 0) enqueueOneRef(base, base, matcher.group(1), env, Origin.FILE, null);
         }
         scanGenericText(base, text, env);
     }
 
     private void scanGenericText(String base, String text, Env env) {
         Matcher matcher = REL_FILE.matcher(text);
-        while (matcher.find()) enqueue(resolve(base, matcher.group(1)), Kind.FILE, Origin.FILE, false, env, null, expectedSegments(base, matcher.group(1)));
+        while (matcher.find()) enqueueOneRef(base, base, matcher.group(1), env, Origin.FILE, null);
+        Matcher embed = EMBED_REL.matcher(text);
+        while (embed.find()) {
+            String ref = normalizeRef(embed.group());
+            if (!isPlaceholder(ref)) enqueueOneRef(base, base, embed.group(), env, Origin.FILE, null);
+        }
     }
 
     private String firstGroup(Matcher matcher) {
@@ -779,10 +1066,6 @@ public final class LocalPackageDownloader {
     }
 
     // ---------- 工具 ----------
-
-    private boolean isRelative(String value) {
-        return value != null && (value.startsWith("./") || value.startsWith("../"));
-    }
 
     private String resolve(String base, String ref) {
         return UriUtil.resolve(base, ref);
