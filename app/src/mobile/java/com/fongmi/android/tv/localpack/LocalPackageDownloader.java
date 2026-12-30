@@ -1042,8 +1042,8 @@ public final class LocalPackageDownloader {
         } else {
             segments.add(sanitize(scheme.isEmpty() ? "local" : scheme));
         }
-        List<String> path = uri.getEncodedPathSegments();
-        for (String segment : path) if (!segment.isEmpty()) segments.add(sanitize(segment));
+        String encodedPath = uri.getEncodedPath();
+        if (encodedPath != null) for (String segment : encodedPath.split("/")) if (!segment.isEmpty()) segments.add(sanitize(segment));
         if (segments.size() == 1 || stripQuery(url).endsWith("/")) segments.add("config.json");
         return segments;
     }
