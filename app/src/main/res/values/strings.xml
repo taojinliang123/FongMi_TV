@@ -361,6 +361,7 @@
     <string name="local_pack_cancelled">Local package cancelled: %1$d succeeded, %2$d failed</string>
     <string name="local_pack_success_list">Succeeded:</string>
     <string name="local_pack_failed_list">Failed:</string>
+    <string name="local_pack_warning_list">Notes:</string>
     <string name="download_dir">Download folder</string>
     <string name="download_engine">Downloader</string>
     <string name="download_engine_builtin">Built-in</string>

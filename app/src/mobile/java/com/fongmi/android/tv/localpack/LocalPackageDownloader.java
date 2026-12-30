@@ -54,7 +54,8 @@ import okhttp3.ResponseBody;
 // 本地包下载（仅手机版）：只下输入地址的配置到用户选的目录，空地址不下。
 // 配置按 Decoder 同法解密（Base64/2423 AES）后存明文，相对路径 ./ ../ 原样保留；
 // 引用的相对文件按原目录结构落盘（镜像 host+path），之后把配置指向本地文件即可用。
-// 绝对地址不抓（仓库 urls[] 子配置除外，它是配置入口本身）。不自动切换配置。
+// 绝对地址保留不抓、不报（仓库 urls[] 子配置除外，它是配置入口本身）。不自动切换配置。
+// jar 的 ;md5 文件段与真实加载同口径：下不到只提示、不算失败（加载时比对不上会重下 jar）。
 //
 // 请求环境与配置加载一致（UA/headers/代理/hosts/DoH/Auth 口径），但每份配置用独立
 // 客户端环境：不写全局拦截器，点播/直播/仓库子配置互不串扰，下载完不污染播放。
@@ -70,7 +71,7 @@ public final class LocalPackageDownloader {
     public interface Listener {
         void onProgress(int done, int total, String current);
 
-        void onDone(List<String> success, List<String> failed, boolean cancelled);
+        void onDone(List<String> success, List<String> failed, List<String> warnings, boolean cancelled);
     }
 
     private static final String EXT_ALT = "jar|m?js|cjs|jsx|pyw?|json|txt|m3u8?|xml|gz|zip|png|jpe?g|gif|webp|svg|ico|bmp|avif|mp4|ts|flv|mkv|webm|md5|css|html?|wasm|bin|dat|ya?ml|csv|md|dex|so|db";
@@ -91,6 +92,7 @@ public final class LocalPackageDownloader {
     private final Map<String, DocumentFile> dirs = new HashMap<>();
     private final List<String> success = new ArrayList<>();
     private final List<String> failed = new ArrayList<>();
+    private final List<String> warnings = new ArrayList<>();
     private final Object callLock = new Object();
     private volatile boolean cancelled;
     private volatile Call current;
@@ -146,6 +148,7 @@ public final class LocalPackageDownloader {
         boolean noScan;
         boolean finished;
         boolean failedOnce;
+        boolean md5;
 
         Task(String url, Kind kind, Origin origin, boolean probe, Env env, Map<String, String> headers) {
             this.url = url;
@@ -198,14 +201,17 @@ public final class LocalPackageDownloader {
                 } catch (Exception e) {
                     task.finished = true;
                     task.failedOnce = true;
-                    if (!task.probe && !cancelled) failed.add(task.url + "（" + message(e) + "）");
+                    if (!task.probe && !cancelled) {
+                        if (task.md5) warn(task.url + "（md5 未下载，不影响加载：" + message(e) + "）");
+                        else failed.add(task.url + "（" + message(e) + "）");
+                    }
                 }
                 done++;
             }
         } catch (Exception e) {
             failed.add(message(e));
         }
-        listener.onDone(success, failed, cancelled);
+        listener.onDone(success, failed, warnings, cancelled);
     }
 
     private String message(Exception e) {
@@ -220,10 +226,16 @@ public final class LocalPackageDownloader {
     // ---------- 入队 / 路径占用 ----------
 
     private void enqueue(String url, Kind kind, Origin origin, boolean probe, Env env, Map<String, String> headers, List<String> alias) {
+        enqueue(url, kind, origin, probe, env, headers, alias, false);
+    }
+
+    private void enqueue(String url, Kind kind, Origin origin, boolean probe, Env env, Map<String, String> headers, List<String> alias, boolean md5) {
         if (url == null || url.isBlank() || cancelled) return;
         url = url.trim();
         Task existing = seen.get(url);
         if (existing != null) {
+            // 同一地址只要有一处是普通文件引用，失败就按失败算；全是 md5 段才降级提示
+            existing.md5 = existing.md5 && md5;
             boolean upgrade = kind == Kind.CONFIG && existing.kind != Kind.CONFIG;
             if (upgrade) existing.kind = Kind.CONFIG;
             if (!probe) existing.probe = false;
@@ -236,9 +248,10 @@ public final class LocalPackageDownloader {
             return;
         }
         List<String> mirror = mirrorSegments(url);
-        if (!claim(mirror, url)) return;
-        if (alias != null && !alias.equals(mirror) && !claim(alias, url)) alias = null;
+        if (!claim(mirror, url, md5)) return;
+        if (alias != null && !alias.equals(mirror) && !claim(alias, url, md5)) alias = null;
         Task task = new Task(url, kind, origin, probe, env, headers);
+        task.md5 = md5;
         if (alias != null && !alias.equals(mirror)) task.aliases.add(alias);
         seen.put(url, task);
         queue.add(task);
@@ -261,13 +274,21 @@ public final class LocalPackageDownloader {
     }
 
     private boolean claim(List<String> segments, String url) {
+        return claim(segments, url, false);
+    }
+
+    private boolean claim(List<String> segments, String url, boolean md5) {
         String key = String.join("/", segments).toLowerCase(Locale.ROOT);
         String owner = claims.get(key);
         if (owner == null) {
             claims.put(key, url);
             return true;
         }
-        if (!owner.equals(url)) failed.add(url + "（本地路径与 " + owner + " 碰撞：" + String.join("/", segments) + "）");
+        if (!owner.equals(url)) {
+            String text = url + "（本地路径与 " + owner + " 碰撞：" + String.join("/", segments) + "）";
+            if (md5) warn(text + "，md5 未下载不影响加载");
+            else failed.add(text);
+        }
         return owner.equals(url);
     }
 
@@ -442,10 +463,18 @@ public final class LocalPackageDownloader {
         if (notes.add(text)) failed.add(text);
     }
 
+    private void warn(String text) {
+        if (!warnings.contains(text)) warnings.add(text);
+    }
+
     private void noteService(String value, String field) {
         if (value == null || value.isBlank()) return;
         String ref = normalizeRef(value);
-        if (refKind(ref) != 0 || isPlaceholder(ref)) note("未入包（服务地址 " + field + "）：" + ref);
+        // parses 的 Web 是嗅探标记、不是地址；绝对/协议相对服务地址保留原样，不下不报
+        if (field.equals("parses") && ref.equalsIgnoreCase("web")) return;
+        int kind = refKind(ref);
+        if (kind == 0 || kind == 4) return;
+        note("未入包（服务地址 " + field + "）：" + ref);
     }
 
     // 相对写法归一：trim、__JS1__/__JS2__ 还原、反斜杠、%2e 点段
@@ -508,26 +537,30 @@ public final class LocalPackageDownloader {
             String raw = parts[i].trim();
             if (raw.isEmpty()) continue;
             if (i > 0 && raw.matches("[0-9a-fA-F]{32}")) continue;
-            enqueueOneRef(resolveBase, saveUrl, raw, env, origin, headers);
+            enqueueOneRef(resolveBase, saveUrl, raw, env, origin, headers, jar && i > 0);
         }
     }
 
     private void enqueueOneRef(String resolveBase, String saveUrl, String raw, Env env, Origin origin, Map<String, String> headers) {
+        enqueueOneRef(resolveBase, saveUrl, raw, env, origin, headers, false);
+    }
+
+    private void enqueueOneRef(String resolveBase, String saveUrl, String raw, Env env, Origin origin, Map<String, String> headers, boolean md5) {
         String ref = normalizeRef(raw);
         int kind = refKind(ref);
         if (kind == 0) return;
         if (isPlaceholder(ref)) {
-            enqueuePlaceholder(resolveBase, saveUrl, ref, env, origin, headers);
+            enqueuePlaceholder(resolveBase, saveUrl, ref, env, origin, headers, md5);
             return;
         }
         List<String> alias = aliasFor(saveUrl, resolveBase, ref);
         if (kind > 1) addRewrite(raw, relativeForm(saveUrl, alias, queryOf(ref)));
-        enqueue(resolve(resolveBase, ref), Kind.FILE, origin, false, env, headers, alias);
+        enqueue(resolve(resolveBase, ref), Kind.FILE, origin, false, env, headers, alias, md5);
         scanQueryRefs(resolveBase, saveUrl, ref, env);
     }
 
     // {date} 按 LiveApi 口径展开昨天/今天/明天；{id}/{name} 等逐频道占位符无法静态展开，报清单。
-    private void enqueuePlaceholder(String resolveBase, String saveUrl, String ref, Env env, Origin origin, Map<String, String> headers) {
+    private void enqueuePlaceholder(String resolveBase, String saveUrl, String ref, Env env, Origin origin, Map<String, String> headers, boolean md5) {
         String rest = ref.replace("{date}", "");
         if (ref.contains("{date}") && !rest.contains("{")) {
             DateTimeFormatter format = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ROOT);
@@ -535,11 +568,12 @@ public final class LocalPackageDownloader {
                 String dated = ref.replace("{date}", LocalDate.now().plusDays(offset).format(format));
                 List<String> alias = aliasFor(saveUrl, resolveBase, dated);
                 if (refKind(dated) > 1) addRewrite(ref, relativeForm(saveUrl, alias, queryOf(dated)).replaceAll("\\d{4}-\\d{2}-\\d{2}", "{date}"));
-                enqueue(resolve(resolveBase, dated), Kind.FILE, origin, false, env, headers, alias);
+                enqueue(resolve(resolveBase, dated), Kind.FILE, origin, false, env, headers, alias, md5);
             }
             return;
         }
-        note("未入包（运行时占位符）：" + ref);
+        if (md5) warn("md5 未下载，不影响加载（运行时占位符）：" + ref);
+        else note("未入包（运行时占位符）：" + ref);
     }
 
     // BaseConfig.fetchArray 口径：字符串值/字符串数组项是远程 JSON 数组引用。
@@ -659,12 +693,17 @@ public final class LocalPackageDownloader {
         } else if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isString()) {
             if (SERVICE_KEYS.contains(key)) return;
             String value = element.getAsString().trim();
-            for (String part : value.split("[;,]")) {
-                String ref = normalizeRef(part);
-                if (refKind(ref) != 0 && FILE_EXTS.contains(extOf(ref)) && !isPlaceholder(ref)) enqueueOneRef(resolveBase, saveUrl, part.trim(), env, Origin.FILE, null);
+            boolean jarField = key.equals("spider") || key.equals("jar");
+            String[] parts = value.split("[;,]");
+            for (int i = 0; i < parts.length; i++) {
+                String ref = normalizeRef(parts[i]);
+                if (refKind(ref) != 0 && FILE_EXTS.contains(extOf(ref)) && !isPlaceholder(ref)) enqueueOneRef(resolveBase, saveUrl, parts[i].trim(), env, Origin.FILE, null, jarField && i > 0);
             }
             Matcher matcher = EMBED_REL.matcher(value);
+            int semi = jarField ? value.indexOf(';') : -1;
             while (matcher.find()) {
+                // jar 的 ;md5 段已按 md5 口径入队，嵌入扫描不再当普通文件重复入队
+                if (semi >= 0 && matcher.start() > semi) continue;
                 String ref = normalizeRef(matcher.group());
                 if (!isPlaceholder(ref)) enqueueOneRef(resolveBase, saveUrl, matcher.group(), env, Origin.FILE, null);
             }

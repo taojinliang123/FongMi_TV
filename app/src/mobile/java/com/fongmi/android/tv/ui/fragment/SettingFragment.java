@@ -377,7 +377,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
             }
 
             @Override
-            public void onDone(List<String> success, List<String> failed, boolean cancelled) {
+            public void onDone(List<String> success, List<String> failed, List<String> warnings, boolean cancelled) {
                 App.post(() -> {
                     if (localPackDialog != null) localPackDialog.dismiss();
                     if (!isAdded()) return;
@@ -387,6 +387,10 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
                     if (!failed.isEmpty()) {
                         message.append("\n").append(getString(R.string.local_pack_failed_list)).append("\n");
                         for (String item : failed) message.append(item).append("\n");
+                    }
+                    if (!warnings.isEmpty()) {
+                        message.append("\n").append(getString(R.string.local_pack_warning_list)).append("\n");
+                        for (String item : warnings) message.append(item).append("\n");
                     }
                     new MaterialAlertDialogBuilder(requireActivity()).setTitle(getString(cancelled ? R.string.local_pack_cancelled : R.string.local_pack_done, success.size(), failed.size())).setMessage(message.toString().trim()).setPositiveButton(R.string.dialog_positive, null).show();
                 });
