@@ -7,10 +7,14 @@ import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.documentfile.provider.DocumentFile;
 import androidx.viewbinding.ViewBinding;
 
+import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.Updater;
@@ -28,6 +32,7 @@ import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.impl.ConfigListener;
 import com.fongmi.android.tv.impl.LiveListener;
 import com.fongmi.android.tv.impl.SiteListener;
+import com.fongmi.android.tv.localpack.LocalPackageDownloader;
 import com.fongmi.android.tv.server.LogSession;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.setting.PlayerSetting;
@@ -48,7 +53,10 @@ import com.fongmi.android.tv.utils.PermissionUtil;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.github.catvod.bean.Doh;
 import com.github.catvod.net.OkHttp;
+import com.github.catvod.utils.Prefers;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+
+import androidx.appcompat.app.AlertDialog;
 
 import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
@@ -61,6 +69,20 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
 
     private FragmentSettingBinding mBinding;
     private String[] size;
+    private LocalPackageDownloader localPack;
+    private AlertDialog localPackDialog;
+
+    private final ActivityResultLauncher<Uri> localPackLauncher = registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), uri -> {
+        if (uri == null) return;
+        int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+        try {
+            requireContext().getContentResolver().takePersistableUriPermission(uri, flags);
+        } catch (Exception ignored) {
+        }
+        Prefers.put("local_pack_dir", uri.toString());
+        setLocalPackText();
+        startLocalPack(uri);
+    });
 
     public static SettingFragment newInstance() {
         return new SettingFragment();
@@ -100,6 +122,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         mBinding.versionText.setText(BuildConfig.VERSION_NAME);
         setOtherText();
         setCacheText();
+        setLocalPackText();
     }
 
     private void setOtherText() {
@@ -132,6 +155,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         mBinding.player.setOnClickListener(this::onPlayer);
         mBinding.module.setVisibility(android.view.View.GONE); // 模块管理入口隐藏
         mBinding.download.setOnClickListener(this::onDownload);
+        mBinding.localPack.setOnClickListener(this::onLocalPack);
         mBinding.danmaku.setOnClickListener(this::onDanmaku);
         mBinding.restore.setOnClickListener(this::onRestore);
         mBinding.version.setOnClickListener(this::onVersion);
@@ -267,6 +291,64 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
 
     private void onDownload(View view) {
         startActivity(new Intent(getContext(), DownloadActivity.class));
+    }
+
+    private void setLocalPackText() {
+        String dir = Prefers.getString("local_pack_dir", "");
+        if (dir.isEmpty()) {
+            mBinding.localPackText.setText(R.string.local_pack_pick);
+            return;
+        }
+        try {
+            DocumentFile tree = DocumentFile.fromTreeUri(requireContext(), Uri.parse(dir));
+            String name = tree == null ? null : tree.getName();
+            mBinding.localPackText.setText(name == null || name.isEmpty() ? dir : name);
+        } catch (Exception e) {
+            mBinding.localPackText.setText(dir);
+        }
+    }
+
+    private void onLocalPack(View view) {
+        String dir = Prefers.getString("local_pack_dir", "");
+        if (dir.isEmpty()) {
+            localPackLauncher.launch(null);
+            return;
+        }
+        String[] items = {getString(R.string.local_pack_start), getString(R.string.local_pack_change_dir)};
+        new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_local_pack).setNegativeButton(R.string.dialog_negative, null).setItems(items, (dialog, which) -> {
+            if (which == 0) startLocalPack(Uri.parse(dir));
+            else localPackLauncher.launch(null);
+        }).show();
+    }
+
+    private void startLocalPack(Uri uri) {
+        localPackDialog = new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_local_pack).setMessage(getString(R.string.local_pack_downloading, 0, 0)).setCancelable(false).setNegativeButton(R.string.dialog_negative, (dialog, which) -> {
+            if (localPack != null) localPack.cancel();
+        }).show();
+        localPack = LocalPackageDownloader.start(uri, new LocalPackageDownloader.Listener() {
+            @Override
+            public void onProgress(int done, int total, String current) {
+                App.post(() -> {
+                    if (localPackDialog != null && localPackDialog.isShowing()) localPackDialog.setMessage(getString(R.string.local_pack_downloading, done, total) + "\n" + current);
+                });
+            }
+
+            @Override
+            public void onDone(List<String> success, List<String> failed, boolean cancelled) {
+                App.post(() -> {
+                    if (localPackDialog != null) localPackDialog.dismiss();
+                    if (!isAdded()) return;
+                    StringBuilder message = new StringBuilder();
+                    message.append(getString(R.string.local_pack_success_list)).append("\n");
+                    for (String item : success) message.append(item).append("\n");
+                    if (!failed.isEmpty()) {
+                        message.append("\n").append(getString(R.string.local_pack_failed_list)).append("\n");
+                        for (String item : failed) message.append(item).append("\n");
+                    }
+                    new MaterialAlertDialogBuilder(requireActivity()).setTitle(getString(cancelled ? R.string.local_pack_cancelled : R.string.local_pack_done, success.size(), failed.size())).setMessage(message.toString().trim()).setPositiveButton(R.string.dialog_positive, null).show();
+                });
+            }
+        });
     }
 
     private void onDanmaku(View view) {

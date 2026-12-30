@@ -347,6 +347,15 @@
     <string name="player_parallel_off">Off</string>
     <string name="download">Download</string>
     <string name="download_manager">Downloads</string>
+    <string name="setting_local_pack">Local package</string>
+    <string name="local_pack_pick">Choose folder</string>
+    <string name="local_pack_start">Start download</string>
+    <string name="local_pack_change_dir">Change folder</string>
+    <string name="local_pack_downloading">Downloading local package %1$d/%2$d</string>
+    <string name="local_pack_done">Local package done: %1$d succeeded, %2$d failed</string>
+    <string name="local_pack_cancelled">Local package cancelled: %1$d succeeded, %2$d failed</string>
+    <string name="local_pack_success_list">Succeeded:</string>
+    <string name="local_pack_failed_list">Failed:</string>
     <string name="download_dir">Download folder</string>
     <string name="download_engine">Downloader</string>
     <string name="download_engine_builtin">Built-in</string>

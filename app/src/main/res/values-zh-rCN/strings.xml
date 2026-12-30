@@ -345,6 +345,15 @@
     <string name="player_parallel_off">关闭</string>
     <string name="download">下载</string>
     <string name="download_manager">下载管理</string>
+    <string name="setting_local_pack">本地包下载</string>
+    <string name="local_pack_pick">选择路径</string>
+    <string name="local_pack_start">开始下载</string>
+    <string name="local_pack_change_dir">更换路径</string>
+    <string name="local_pack_downloading">正在下载本地包 %1$d/%2$d</string>
+    <string name="local_pack_done">本地包下载完成：成功 %1$d，失败 %2$d</string>
+    <string name="local_pack_cancelled">本地包已取消：成功 %1$d，失败 %2$d</string>
+    <string name="local_pack_success_list">成功：</string>
+    <string name="local_pack_failed_list">失败：</string>
     <string name="download_dir">下载目录</string>
     <string name="download_engine">下载器</string>
     <string name="download_engine_builtin">内置下载</string>
