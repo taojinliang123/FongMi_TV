@@ -2,6 +2,7 @@ package com.fongmi.android.tv.localpack;
 
 import android.content.Context;
 import android.net.Uri;
+import android.provider.DocumentsContract;
 
 import androidx.documentfile.provider.DocumentFile;
 
@@ -28,16 +29,20 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.regex.Matcher;
@@ -63,6 +68,10 @@ import okhttp3.ResponseBody;
 // 重定向后仍按原引用位置落盘；相对引用期望位置与镜像位置不一致时（如 ../ 越过
 // host 根、配置重定向到别目录）额外在期望位置存一份，包内相对引用不断链。
 // 落盘先写临时文件再改名，失败/取消不毁旧副本；镜像路径碰撞报失败不静默覆盖。
+// 整包先下到选中目录下的临时目录，全部成功才逐个顶层目录替换旧包（旧目录先改名
+// 备份、替换成功再删）；取消删临时目录、失败保留临时目录供「重试失败项」续下，
+// 旧包在替换前始终完整。单项连接/读取超时短（10s/20s），坏源重试 2 次跳过；
+// 可多线程并发（任务边发现边入队），单项异常只记失败不打断其余。
 // 相对引用全形态：./ ../ 裸名/根相对/协议相对/反斜杠/%2e/__JS1__ 都下载，非 ./ 写法
 // 改写保存的配置为包内 ./ ../ 形式；query 保留下载；直播 txt/m3u/xml 内容递归
 // （logo/epg/catchup/DRM key/嵌套源，频道流不下）；{date} 展开三天，{id}/{name} 等
@@ -72,7 +81,9 @@ public final class LocalPackageDownloader {
     public interface Listener {
         void onProgress(int done, int total, String current);
 
-        void onDone(List<String> success, List<String> failed, List<String> warnings, boolean cancelled);
+        // retryable>0 表示有可重试的失败项，临时目录已保留，可调 retryFailed() 续下；
+        // 为 0 且未取消表示已替换旧包（或无可重试失败）。
+        void onDone(List<String> success, List<String> failed, List<String> warnings, boolean cancelled, int retryable);
     }
 
     private static final String EXT_ALT = "jar|m?js|cjs|jsx|pyw?|json|txt|m3u8?|xml|gz|zip|png|jpe?g|gif|webp|svg|ico|bmp|avif|mp4|ts|flv|mkv|webm|md5|css|html?|wasm|bin|dat|ya?ml|csv|md|dex|so|db";
@@ -84,24 +95,34 @@ public final class LocalPackageDownloader {
     private static final Set<String> TEXT_EXTS = Set.of("js", "mjs", "cjs", "jsx", "py", "pyw", "json", "txt", "md5", "m3u", "m3u8", "xml", "css", "html", "htm", "yml", "yaml", "svg", "csv", "md");
     private static final Set<String> PY_STDLIB = Set.of("os", "sys", "re", "json", "time", "math", "random", "hashlib", "base64", "urllib", "requests", "threading", "datetime", "collections", "itertools", "functools", "string", "io", "html", "http", "ssl", "socket", "struct", "zlib", "gzip", "traceback", "typing", "pathlib", "shutil", "subprocess", "concurrent", "queue", "logging", "uuid", "copy", "csv", "xml", "bs4", "lxml", "Crypto", "cryptodome", "base", "spider");
 
+    private static final int MAX_ATTEMPTS = 3; // 首下 + 重试 2 次，坏源不死磕
+    private static final String STAGING_PREFIX = ".lptmp-";
+    private static final String BACKUP_PREFIX = ".lpold-";
+
     private final Context context;
-    private final DocumentFile tree;
-    private final Listener listener;
+    private final DocumentFile root;
+    private volatile DocumentFile staging;
+    private volatile Listener listener;
     private final String tag = "LocalPackageDownloader-" + UUID.randomUUID();
-    private final Queue<Task> queue = new ArrayDeque<>();
     private final Map<String, Task> seen = new HashMap<>();
     private final Map<String, String> claims = new HashMap<>();
     private final Map<String, DocumentFile> dirs = new HashMap<>();
     private final List<String> success = new ArrayList<>();
     private final List<String> failed = new ArrayList<>();
+    private final List<Task> failedTasks = new ArrayList<>();
     private final List<String> warnings = new ArrayList<>();
-    private final Object callLock = new Object();
+    private final Set<Call> currentCalls = ConcurrentHashMap.newKeySet();
+    private final Object stateLock = new Object();
+    private final Object doneLock = new Object();
+    private final AtomicInteger pending = new AtomicInteger();
+    private final AtomicInteger done = new AtomicInteger();
+    private final AtomicInteger total = new AtomicInteger();
+    private volatile ExecutorService executor;
     private volatile boolean cancelled;
-    private volatile Call current;
-    private int done;
-    private int total;
+    private volatile boolean committing;
+    private volatile boolean commitFailed;
     private final Set<String> notes = new LinkedHashSet<>();
-    private Map<String, String> rewrites;
+    private final ThreadLocal<Map<String, String>> rewrites = new ThreadLocal<>();
 
     private enum Kind {CONFIG, FILE, WALL}
 
@@ -134,7 +155,13 @@ public final class LocalPackageDownloader {
         }
 
         synchronized OkHttpClient client() {
-            if (client == null) client = OkHttp.client(headers, proxies, hosts);
+            // 本地包单项超时短：连接 10s、读取 20s 无数据放弃，死链不死等；
+            // 其余口径（UA/headers/代理/hosts/DoH/Auth）与配置加载一致。
+            if (client == null) client = OkHttp.client(headers, proxies, hosts).newBuilder()
+                    .connectTimeout(10, TimeUnit.SECONDS)
+                    .readTimeout(20, TimeUnit.SECONDS)
+                    .writeTimeout(10, TimeUnit.SECONDS)
+                    .build();
             return client;
         }
     }
@@ -151,6 +178,10 @@ public final class LocalPackageDownloader {
         boolean finished;
         boolean failedOnce;
         boolean md5;
+        boolean queued;
+        boolean running;
+        boolean dirty;
+        boolean autoRetried;
 
         Task(String url, Kind kind, Origin origin, boolean probe, Env env, Map<String, String> headers) {
             this.url = url;
@@ -164,58 +195,349 @@ public final class LocalPackageDownloader {
 
     private final String address;
     private final boolean absolute;
+    private final int threads;
 
-    private LocalPackageDownloader(Uri treeUri, String address, boolean absolute, Listener listener) {
+    private LocalPackageDownloader(Uri treeUri, String address, boolean absolute, int threads, Listener listener) {
         this.context = App.get();
-        this.tree = DocumentFile.fromTreeUri(context, treeUri);
+        this.root = DocumentFile.fromTreeUri(context, treeUri);
         this.address = address == null ? "" : address.trim();
         this.absolute = absolute;
+        this.threads = Math.max(1, Math.min(16, threads));
         this.listener = listener;
     }
 
     // 只下输入地址的配置及其引用文件；空地址不下。absolute 开则绝对文件引用也下并改写。
-    public static LocalPackageDownloader start(Uri treeUri, String address, boolean absolute, Listener listener) {
-        LocalPackageDownloader downloader = new LocalPackageDownloader(treeUri, address, absolute, listener);
+    // threads=1 串行，>1 文件级并发。
+    public static LocalPackageDownloader start(Uri treeUri, String address, boolean absolute, int threads, Listener listener) {
+        LocalPackageDownloader downloader = new LocalPackageDownloader(treeUri, address, absolute, threads, listener);
         new Thread(downloader::run, "local-package").start();
         return downloader;
     }
 
+    // 取消真中断：置标志、取消全部在途连接、停线程池；临时目录删除、旧包保留。
     public void cancel() {
         cancelled = true;
-        synchronized (callLock) {
-            if (current != null) current.cancel();
+        for (Call call : currentCalls) call.cancel();
+        ExecutorService pool = executor;
+        if (pool != null) {
+            List<Runnable> drained = pool.shutdownNow();
+            if (!drained.isEmpty()) {
+                pending.addAndGet(-drained.size());
+                synchronized (doneLock) {
+                    doneLock.notifyAll();
+                }
+            }
         }
     }
 
+    // 重试失败项：续用同一临时目录，只重下失败任务；全成功后替换旧包。
+    public boolean retryFailed(Listener retryListener) {
+        if (staging == null || executor != null && !executor.isShutdown()) return false;
+        listener = retryListener;
+        cancelled = false;
+        commitFailed = false;
+        new Thread(this::runRetry, "local-package-retry").start();
+        return true;
+    }
+
+    // 放弃失败的临时包（结果弹窗点确定时调），旧包不受影响。
+    public void discard() {
+        DocumentFile dir = staging;
+        if (dir == null) return;
+        staging = null;
+        new Thread(() -> deleteRecursively(dir), "local-package-discard").start();
+    }
+
     private void run() {
+        boolean fatal = false;
         try {
-            if (tree == null || !tree.canWrite()) throw new IOException("dir not writable");
-            Env base = baseEnv();
+            if (root == null || !root.canWrite()) throw new IOException("dir not writable");
             if (address.isEmpty()) throw new IOException("address empty");
-            enqueue(address, Kind.CONFIG, Origin.VOD, false, base, null, null);
-            while (!queue.isEmpty() && !cancelled) {
-                Task task = queue.poll();
-                listener.onProgress(done, total, task.url);
+            cleanStaleStaging();
+            staging = createStaging();
+            executor = Executors.newFixedThreadPool(threads);
+            enqueue(address, Kind.CONFIG, Origin.VOD, false, baseEnv(), null, null);
+            awaitPending();
+        } catch (Exception e) {
+            fatal = true;
+            if (!cancelled) addFailed(message(e));
+        }
+        finish(fatal);
+    }
+
+    private void runRetry() {
+        List<Task> retry;
+        synchronized (stateLock) {
+            retry = new ArrayList<>(failedTasks);
+            failedTasks.clear();
+            for (Task task : retry) {
+                task.finished = false;
+                task.failedOnce = false;
+                failed.removeIf(item -> item.startsWith(task.url + "（"));
+            }
+        }
+        done.set(0);
+        total.set(0);
+        executor = Executors.newFixedThreadPool(threads);
+        for (Task task : retry) submit(task);
+        awaitPending();
+        finish(false);
+    }
+
+    private void awaitPending() {
+        synchronized (doneLock) {
+            while (pending.get() > 0) {
                 try {
-                    process(task);
-                    task.finished = true;
-                    task.failedOnce = false;
-                    String path = mirrorPath(task.url);
-                    if (!success.contains(path)) success.add(path);
+                    doneLock.wait(200);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+        ExecutorService pool = executor;
+        if (pool != null) pool.shutdown();
+    }
+
+    // 收尾：取消删临时目录；有可重试失败保留临时目录等重试；全成功替换旧包。
+    private void finish(boolean fatal) {
+        int retryable;
+        synchronized (stateLock) {
+            retryable = failedTasks.size();
+        }
+        if (cancelled || fatal) {
+            DocumentFile dir = staging;
+            staging = null;
+            if (dir != null) deleteRecursively(dir);
+            retryable = 0;
+        } else if (retryable == 0 && staging != null) {
+            try {
+                commitStaging();
+            } catch (Exception e) {
+                commitFailed = true;
+                addFailed("替换旧包失败：" + message(e));
+                retryable = 1;
+            }
+        }
+        executor = null;
+        Listener current = listener;
+        if (current != null) {
+            List<String> ok;
+            List<String> bad;
+            List<String> warn;
+            synchronized (stateLock) {
+                ok = new ArrayList<>(success);
+                bad = new ArrayList<>(failed);
+                warn = new ArrayList<>(warnings);
+            }
+            current.onDone(ok, bad, warn, cancelled, retryable);
+        }
+    }
+
+    private DocumentFile createStaging() throws IOException {
+        String name = STAGING_PREFIX + UUID.randomUUID();
+        DocumentFile dir = root.createDirectory(name);
+        if (dir == null || !name.equals(dir.getName())) {
+            if (dir != null) dir.delete();
+            throw new IOException("create staging failed");
+        }
+        return dir;
+    }
+
+    private void cleanStaleStaging() {
+        try {
+            for (DocumentFile child : root.listFiles()) {
+                String name = child.getName();
+                if (name != null && name.startsWith(STAGING_PREFIX)) deleteRecursively(child);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    // 全部成功后替换：逐个顶层目录，旧的先改名备份、新的移入、成功删备份；
+    // 移入失败删残缺新目录并把备份改回，旧包恢复。
+    private void commitStaging() throws IOException {
+        committing = true;
+        try {
+            DocumentFile dir = staging;
+            if (dir == null) return;
+            for (DocumentFile child : dir.listFiles()) {
+                String name = child.getName();
+                if (name == null || name.isEmpty()) continue;
+                DocumentFile existing = root.findFile(name);
+                DocumentFile backup = null;
+                if (existing != null) {
+                    String backupName = BACKUP_PREFIX + UUID.randomUUID();
+                    if (!existing.renameTo(backupName)) throw new IOException("backup old failed: " + name);
+                    backup = existing;
+                }
+                try {
+                    moveOrCopy(child, dir, root);
                 } catch (Exception e) {
-                    task.finished = true;
-                    task.failedOnce = true;
-                    if (!task.probe && !cancelled) {
-                        if (task.md5) warn(task.url + "（md5 未下载，不影响加载：" + message(e) + "）");
-                        else failed.add(task.url + "（" + message(e) + "）");
+                    DocumentFile partial = root.findFile(name);
+                    if (partial != null) deleteRecursively(partial);
+                    if (backup != null) backup.renameTo(name);
+                    throw e instanceof IOException ? (IOException) e : new IOException(message(e));
+                }
+                if (backup != null) deleteRecursively(backup);
+            }
+            deleteRecursively(dir);
+            staging = null;
+            synchronized (dirs) {
+                dirs.clear();
+            }
+        } finally {
+            committing = false;
+        }
+    }
+
+    private void moveOrCopy(DocumentFile child, DocumentFile from, DocumentFile to) throws IOException {
+        try {
+            Uri moved = DocumentsContract.moveDocument(context.getContentResolver(), child.getUri(), from.getUri(), to.getUri());
+            if (moved != null) return;
+        } catch (Exception ignored) {
+            // 部分 SAF 提供方不支持 move，退回递归拷贝
+        }
+        copyEntry(child, to);
+    }
+
+    private void copyEntry(DocumentFile src, DocumentFile targetDir) throws IOException {
+        String name = src.getName();
+        if (name == null || name.isEmpty()) throw new IOException("copy unnamed entry");
+        if (src.isDirectory()) {
+            DocumentFile dir = targetDir.createDirectory(name);
+            if (dir == null || !name.equals(dir.getName())) {
+                if (dir != null) dir.delete();
+                throw new IOException("create dir failed: " + name);
+            }
+            for (DocumentFile child : src.listFiles()) copyEntry(child, dir);
+            return;
+        }
+        String tempName = ".lptmp-" + UUID.randomUUID();
+        DocumentFile file = targetDir.createFile("application/octet-stream", tempName);
+        if (file == null || !tempName.equals(file.getName())) {
+            if (file != null) file.delete();
+            throw new IOException("create file failed: " + name);
+        }
+        try {
+            try (InputStream in = openInput(src); OutputStream out = openStream(file)) {
+                copy(in, out);
+            }
+            if (!file.renameTo(name) || !name.equals(file.getName())) throw new IOException("rename failed: " + name);
+        } catch (IOException e) {
+            file.delete();
+            throw e;
+        }
+    }
+
+    private void deleteRecursively(DocumentFile file) {
+        try {
+            if (file.isDirectory()) for (DocumentFile child : file.listFiles()) deleteRecursively(child);
+            file.delete();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void submit(Task task) {
+        synchronized (stateLock) {
+            if (task.queued || task.running || cancelled) return;
+            task.queued = true;
+            total.incrementAndGet();
+        }
+        pending.incrementAndGet();
+        ExecutorService pool = executor;
+        try {
+            if (pool == null) throw new RejectedExecutionException("no pool");
+            pool.execute(() -> processTask(task));
+        } catch (RejectedExecutionException e) {
+            synchronized (stateLock) {
+                task.queued = false;
+            }
+            pending.decrementAndGet();
+            synchronized (doneLock) {
+                doneLock.notifyAll();
+            }
+        }
+    }
+
+    // 单项处理：失败重试 2 次（探活不重试），最终失败记清单不打断其余任务。
+    private void processTask(Task task) {
+        synchronized (stateLock) {
+            task.queued = false;
+            task.running = true;
+        }
+        Listener current = listener;
+        if (current != null) current.onProgress(done.get(), total.get(), task.url);
+        try {
+            if (!cancelled) {
+                int attempts = task.probe ? 1 : MAX_ATTEMPTS;
+                Exception last = null;
+                for (int attempt = 0; attempt < attempts && !cancelled; attempt++) {
+                    try {
+                        process(task);
+                        last = null;
+                        break;
+                    } catch (Exception e) {
+                        last = e;
+                        if (cancelled || attempt == attempts - 1 || !retryableError(e)) break;
+                        backoff(attempt);
                     }
                 }
-                done++;
+                synchronized (stateLock) {
+                    task.finished = true;
+                    task.failedOnce = last != null;
+                    if (last == null) {
+                        failedTasks.remove(task);
+                    } else if (!task.probe && !cancelled) {
+                        if (task.md5) warn(task.url + "（md5 未下载，不影响加载：" + message(last) + "）");
+                        else {
+                            failed.add(task.url + "（" + message(last) + "）");
+                            if (!failedTasks.contains(task)) failedTasks.add(task);
+                        }
+                    }
+                }
+                if (last == null) addSuccess(mirrorPath(task.url));
             }
-        } catch (Exception e) {
-            failed.add(message(e));
+        } finally {
+            boolean requeue;
+            synchronized (stateLock) {
+                task.running = false;
+                requeue = task.dirty && !cancelled;
+                task.dirty = false;
+                if (requeue) task.finished = false;
+            }
+            done.incrementAndGet();
+            if (requeue) submit(task);
+            pending.decrementAndGet();
+            synchronized (doneLock) {
+                doneLock.notifyAll();
+            }
         }
-        listener.onDone(success, failed, warnings, cancelled);
+    }
+
+    private boolean retryableError(Exception e) {
+        if (e instanceof HttpException) {
+            int code = ((HttpException) e).code;
+            return code == 408 || code == 429 || code >= 500;
+        }
+        return true;
+    }
+
+    private void backoff(int attempt) {
+        try {
+            Thread.sleep(attempt == 0 ? 400 : 1200);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static final class HttpException extends IOException {
+        final int code;
+
+        HttpException(int code) {
+            super("HTTP " + code);
+            this.code = code;
+        }
     }
 
     private String message(Exception e) {
@@ -236,31 +558,39 @@ public final class LocalPackageDownloader {
     private void enqueue(String url, Kind kind, Origin origin, boolean probe, Env env, Map<String, String> headers, List<String> alias, boolean md5) {
         if (url == null || url.isBlank() || cancelled) return;
         url = url.trim();
-        Task existing = seen.get(url);
-        if (existing != null) {
-            // 同一地址只要有一处是普通文件引用，失败就按失败算；全是 md5 段才降级提示
-            existing.md5 = existing.md5 && md5;
-            boolean upgrade = kind == Kind.CONFIG && existing.kind != Kind.CONFIG;
-            if (upgrade) existing.kind = Kind.CONFIG;
-            if (!probe) existing.probe = false;
-            boolean newAlias = alias != null && existing.aliases.add(alias);
-            if (existing.finished && (upgrade || newAlias || (existing.failedOnce && !existing.probe))) {
-                existing.finished = false;
-                queue.add(existing);
-                total++;
+        Task submitTask = null;
+        boolean companions = false;
+        synchronized (stateLock) {
+            Task existing = seen.get(url);
+            if (existing != null) {
+                // 同一地址只要有一处是普通文件引用，失败就按失败算；全是 md5 段才降级提示
+                existing.md5 = existing.md5 && md5;
+                boolean upgrade = kind == Kind.CONFIG && existing.kind != Kind.CONFIG;
+                if (upgrade) existing.kind = Kind.CONFIG;
+                if (!probe) existing.probe = false;
+                boolean newAlias = alias != null && existing.aliases.add(alias);
+                if (existing.running && (upgrade || newAlias)) existing.dirty = true;
+                else if (existing.finished && (upgrade || newAlias || (existing.failedOnce && !existing.probe && !existing.autoRetried))) {
+                    if (existing.failedOnce) existing.autoRetried = true;
+                    existing.finished = false;
+                    failedTasks.remove(existing);
+                    failed.removeIf(item -> item.startsWith(existing.url + "（"));
+                    submitTask = existing;
+                }
+            } else {
+                List<String> mirror = mirrorSegments(url);
+                if (!claim(mirror, url, md5)) return;
+                if (alias != null && !alias.equals(mirror) && !claim(alias, url, md5)) alias = null;
+                Task task = new Task(url, kind, origin, probe, env, headers);
+                task.md5 = md5;
+                if (alias != null && !alias.equals(mirror)) task.aliases.add(alias);
+                seen.put(url, task);
+                submitTask = task;
+                companions = true;
             }
-            return;
         }
-        List<String> mirror = mirrorSegments(url);
-        if (!claim(mirror, url, md5)) return;
-        if (alias != null && !alias.equals(mirror) && !claim(alias, url, md5)) alias = null;
-        Task task = new Task(url, kind, origin, probe, env, headers);
-        task.md5 = md5;
-        if (alias != null && !alias.equals(mirror)) task.aliases.add(alias);
-        seen.put(url, task);
-        queue.add(task);
-        total++;
-        enqueueNodeCompanions(task);
+        if (submitTask != null) submit(submitTask);
+        if (companions) enqueueNodeCompanions(submitTask);
     }
 
     // Node 配置 index.js.md5：本体与伴随文件一起下，缺一不可用（manifest 可选，探活）。
@@ -282,18 +612,32 @@ public final class LocalPackageDownloader {
     }
 
     private boolean claim(List<String> segments, String url, boolean md5) {
-        String key = String.join("/", segments).toLowerCase(Locale.ROOT);
-        String owner = claims.get(key);
-        if (owner == null) {
-            claims.put(key, url);
-            return true;
+        synchronized (stateLock) {
+            String key = String.join("/", segments).toLowerCase(Locale.ROOT);
+            String owner = claims.get(key);
+            if (owner == null) {
+                claims.put(key, url);
+                return true;
+            }
+            if (!owner.equals(url)) {
+                String text = url + "（本地路径与 " + owner + " 碰撞：" + String.join("/", segments) + "）";
+                if (md5) warn(text + "，md5 未下载不影响加载");
+                else failed.add(text);
+            }
+            return owner.equals(url);
         }
-        if (!owner.equals(url)) {
-            String text = url + "（本地路径与 " + owner + " 碰撞：" + String.join("/", segments) + "）";
-            if (md5) warn(text + "，md5 未下载不影响加载");
-            else failed.add(text);
+    }
+
+    private void addSuccess(String path) {
+        synchronized (stateLock) {
+            if (!success.contains(path)) success.add(path);
         }
-        return owner.equals(url);
+    }
+
+    private void addFailed(String text) {
+        synchronized (stateLock) {
+            failed.add(text);
+        }
     }
 
     // ---------- 下载处理 ----------
@@ -340,7 +684,7 @@ public final class LocalPackageDownloader {
         Call call = task.env.client().newCall(buildRequest(task, fetchUrl, false));
         setCurrent(call);
         try (Response res = call.execute()) {
-            if (!res.isSuccessful()) throw new IOException("HTTP " + res.code());
+            if (!res.isSuccessful()) throw new HttpException(res.code());
             ResponseBody body = res.body();
             if (body == null) throw new IOException("empty body");
             byte[] bytes = body.bytes();
@@ -368,16 +712,12 @@ public final class LocalPackageDownloader {
     }
 
     private void setCurrent(Call call) {
-        synchronized (callLock) {
-            current = call;
-            if (cancelled) call.cancel();
-        }
+        currentCalls.add(call);
+        if (cancelled) call.cancel();
     }
 
     private void clearCurrent(Call call) {
-        synchronized (callLock) {
-            if (current == call) current = null;
-        }
+        currentCalls.remove(call);
     }
 
     private String assetPath(String url) {
@@ -390,7 +730,7 @@ public final class LocalPackageDownloader {
     // 返回改写后的配置文本：非 ./ 相对写法（裸名/根相对/协议相对/反斜杠/%2e）改写成
     // 包内可解析的 ./ ../ 形式（蜂蜜 Decoder.fix 只展开 ./ ../），JSON 转义写法对齐。
     private String scanConfig(String resolveBase, String saveUrl, String text, Task task) {
-        rewrites = new HashMap<>();
+        rewrites.set(new HashMap<>());
         try {
             if (!Json.isObj(text)) {
                 scanLiveText(saveUrl, text, task.env);
@@ -435,7 +775,7 @@ public final class LocalPackageDownloader {
             scanGeneric(resolveBase, saveUrl, object, env, "");
             return applyRewrites(text, true);
         } finally {
-            rewrites = null;
+            rewrites.remove();
         }
     }
 
@@ -446,8 +786,9 @@ public final class LocalPackageDownloader {
             out = out.replace("\\u002e\\u002e/", "../").replace("\\u002e/", "./")
                     .replace("..\\/", "../").replace(".\\/", "./");
         }
-        if (rewrites != null) {
-            for (Map.Entry<String, String> entry : rewrites.entrySet()) {
+        Map<String, String> map = rewrites.get();
+        if (map != null) {
+            for (Map.Entry<String, String> entry : map.entrySet()) {
                 String from = entry.getKey();
                 String to = entry.getValue();
                 out = out.replace("\"" + from + "\"", "\"" + to + "\"");
@@ -460,15 +801,20 @@ public final class LocalPackageDownloader {
     }
 
     private void addRewrite(String from, String to) {
-        if (rewrites != null && from != null && to != null && !from.equals(to)) rewrites.put(from, to);
+        Map<String, String> map = rewrites.get();
+        if (map != null && from != null && to != null && !from.equals(to)) map.put(from, to);
     }
 
     private void note(String text) {
-        if (notes.add(text)) failed.add(text);
+        synchronized (stateLock) {
+            if (notes.add(text)) failed.add(text);
+        }
     }
 
     private void warn(String text) {
-        if (!warnings.contains(text)) warnings.add(text);
+        synchronized (stateLock) {
+            if (!warnings.contains(text)) warnings.add(text);
+        }
     }
 
     private void noteService(String value, String field) {
@@ -607,36 +953,77 @@ public final class LocalPackageDownloader {
         if (value.isEmpty() || isPlaceholder(value)) return new JsonArray();
         int kind = refKind(value);
         String resolved = kind != 0 ? resolve(resolveBase, value) : value;
-        try {
-            Task refTask = new Task(resolved, Kind.FILE, Origin.FILE, false, env, null);
-            Fetched fetched = fetch(refTask);
-            String text = new String(fetched.bytes(), fetched.charset());
-            if (kind != 0 || (absolute && isAbsolute(value))) {
-                List<String> alias = kind == 0 ? mirrorSegments(value) : aliasFor(saveUrl, resolveBase, value);
-                if (kind > 1 || kind == 0) addRewrite(ref.trim(), relativeForm(saveUrl, alias, queryOf(value)));
-                saveFetched(resolved, alias, fetched.bytes());
+        Exception last = null;
+        for (int attempt = 0; attempt < MAX_ATTEMPTS && !cancelled; attempt++) {
+            try {
+                Task refTask = new Task(resolved, Kind.FILE, Origin.FILE, false, env, null);
+                Fetched fetched = fetch(refTask);
+                String text = new String(fetched.bytes(), fetched.charset());
+                if (kind != 0 || (absolute && isAbsolute(value))) {
+                    List<String> alias = kind == 0 ? mirrorSegments(value) : aliasFor(saveUrl, resolveBase, value);
+                    if (kind > 1 || kind == 0) addRewrite(ref.trim(), relativeForm(saveUrl, alias, queryOf(value)));
+                    saveFetched(resolved, alias, fetched.bytes());
+                }
+                JsonElement parsed = Json.parse(text);
+                if (parsed.isJsonArray() || parsed.isJsonObject()) scanGeneric(resolved, resolved, parsed, env, "");
+                return parsed.isJsonArray() ? parsed.getAsJsonArray() : new JsonArray();
+            } catch (Exception e) {
+                last = e;
+                if (cancelled || attempt == MAX_ATTEMPTS - 1 || !retryableError(e)) break;
+                backoff(attempt);
             }
-            JsonElement parsed = Json.parse(text);
-            if (parsed.isJsonArray() || parsed.isJsonObject()) scanGeneric(resolved, resolved, parsed, env, "");
-            return parsed.isJsonArray() ? parsed.getAsJsonArray() : new JsonArray();
-        } catch (Exception e) {
-            if (!cancelled) failed.add(resolved + "（" + message(e) + "）");
-            return new JsonArray();
+        }
+        if (!cancelled && last != null) registerFailedRef(resolved, env, last);
+        return new JsonArray();
+    }
+
+    // headers/proxy/rules/doh 远程引用取回失败：登记为可重试失败任务，
+    // 「重试失败项」时按普通文件补下入包。
+    private void registerFailedRef(String url, Env env, Exception e) {
+        synchronized (stateLock) {
+            Task existing = seen.get(url);
+            if (existing != null) {
+                existing.probe = false;
+                existing.md5 = false;
+                if (existing.finished && !existing.failedOnce) return;
+                if (!failedTasks.contains(existing) && !existing.queued && !existing.running) {
+                    failed.add(url + "（" + message(e) + "）");
+                    failedTasks.add(existing);
+                }
+                return;
+            }
+            List<String> mirror = mirrorSegments(url);
+            if (!claim(mirror, url)) return;
+            Task task = new Task(url, Kind.FILE, Origin.FILE, false, env, null);
+            task.finished = true;
+            task.failedOnce = true;
+            seen.put(url, task);
+            failed.add(url + "（" + message(e) + "）");
+            failedTasks.add(task);
         }
     }
 
     // 远程引用文件已取回，直接落盘并登记，避免队列重复下载。
     private void saveFetched(String url, List<String> alias, byte[] bytes) throws IOException {
-        if (seen.containsKey(url)) return;
-        List<String> mirror = mirrorSegments(url);
-        if (!claim(mirror, url)) return;
-        Task task = new Task(url, Kind.FILE, Origin.FILE, false, baseEnv(), null);
-        if (alias != null && !alias.equals(mirror) && claim(alias, url)) task.aliases.add(alias);
-        task.finished = true;
-        seen.put(url, task);
-        writeToTargets(task, bytes);
-        String path = mirrorPath(url);
-        if (!success.contains(path)) success.add(path);
+        Task task;
+        synchronized (stateLock) {
+            if (seen.containsKey(url)) return;
+            List<String> mirror = mirrorSegments(url);
+            if (!claim(mirror, url)) return;
+            task = new Task(url, Kind.FILE, Origin.FILE, false, baseEnv(), null);
+            if (alias != null && !alias.equals(mirror) && claim(alias, url)) task.aliases.add(alias);
+            task.finished = true;
+            seen.put(url, task);
+        }
+        try {
+            writeToTargets(task, bytes);
+        } catch (IOException e) {
+            synchronized (stateLock) {
+                if (seen.get(url) == task) seen.remove(url);
+            }
+            throw e;
+        }
+        addSuccess(mirrorPath(url));
     }
 
     private void enqueueRemoteString(JsonObject object, String key, String resolveBase, String saveUrl, Env env) {
@@ -765,7 +1152,7 @@ public final class LocalPackageDownloader {
     // 返回改写后文本（直播 txt/m3u 里非 ./ 引用改写），无改写返回 null 保留原始字节
     private String scanFile(String base, String text, Env env) {
         String ext = extOf(base);
-        rewrites = new HashMap<>();
+        rewrites.set(new HashMap<>());
         try {
             switch (ext) {
                 case "js", "mjs", "cjs", "jsx" -> scanJs(base, text, env);
@@ -778,7 +1165,7 @@ public final class LocalPackageDownloader {
             String rewritten = applyRewrites(text, false);
             return rewritten.equals(text) ? null : rewritten;
         } finally {
-            rewrites = null;
+            rewrites.remove();
         }
     }
 
@@ -992,7 +1379,7 @@ public final class LocalPackageDownloader {
             int code = res.code();
             res.close();
             clearCurrent(call);
-            throw new IOException("HTTP " + code);
+            throw new HttpException(code);
         }
         InputStream in = res.body().byteStream();
         return new InputStream() {
@@ -1045,7 +1432,14 @@ public final class LocalPackageDownloader {
     }
 
     private DocumentFile ensureDir(List<String> segments) throws IOException {
-        DocumentFile dir = tree;
+        synchronized (dirs) {
+            return ensureDirLocked(segments);
+        }
+    }
+
+    private DocumentFile ensureDirLocked(List<String> segments) throws IOException {
+        DocumentFile dir = staging;
+        if (dir == null) throw new IOException("staging gone");
         StringBuilder key = new StringBuilder();
         for (String segment : segments) {
             key.append('/').append(segment.toLowerCase(Locale.ROOT));
@@ -1174,7 +1568,7 @@ public final class LocalPackageDownloader {
         byte[] buffer = new byte[256 * 1024];
         int read;
         while ((read = in.read(buffer)) != -1) {
-            if (cancelled) throw new IOException("cancelled");
+            if (cancelled && !committing) throw new IOException("cancelled");
             out.write(buffer, 0, read);
         }
         out.flush();

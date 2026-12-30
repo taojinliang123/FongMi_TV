@@ -376,7 +376,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         localPackDialog = new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_local_pack).setMessage(getString(R.string.local_pack_downloading, 0, 0)).setCancelable(false).setNegativeButton(R.string.dialog_negative, (dialog, which) -> {
             if (localPack != null) localPack.cancel();
         }).show();
-        localPack = LocalPackageDownloader.start(uri, Prefers.getString("local_pack_url", ""), Prefers.getBoolean("local_pack_absolute", false), new LocalPackageDownloader.Listener() {
+        localPack = LocalPackageDownloader.start(uri, Prefers.getString("local_pack_url", ""), Prefers.getBoolean("local_pack_absolute", false), 1, new LocalPackageDownloader.Listener() {
             @Override
             public void onProgress(int done, int total, String current) {
                 App.post(() -> {
@@ -385,7 +385,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
             }
 
             @Override
-            public void onDone(List<String> success, List<String> failed, List<String> warnings, boolean cancelled) {
+            public void onDone(List<String> success, List<String> failed, List<String> warnings, boolean cancelled, int retryable) {
                 App.post(() -> {
                     if (localPackDialog != null) localPackDialog.dismiss();
                     if (!isAdded()) return;
