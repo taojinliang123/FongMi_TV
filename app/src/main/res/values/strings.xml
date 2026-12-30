@@ -363,6 +363,9 @@
     <string name="local_pack_failed_list">Failed:</string>
     <string name="local_pack_warning_list">Notes:</string>
     <string name="local_pack_absolute">Download absolute URLs</string>
+    <string name="local_pack_multithread">Multithreaded download</string>
+    <string name="local_pack_threads_hint">Threads (1-16)</string>
+    <string name="local_pack_retry_failed">Retry failed</string>
     <string name="download_dir">Download folder</string>
     <string name="download_engine">Downloader</string>
     <string name="download_engine_builtin">Built-in</string>

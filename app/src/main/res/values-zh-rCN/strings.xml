@@ -361,6 +361,9 @@
     <string name="local_pack_failed_list">失败：</string>
     <string name="local_pack_warning_list">提示：</string>
     <string name="local_pack_absolute">绝对地址下载</string>
+    <string name="local_pack_multithread">多线程下载</string>
+    <string name="local_pack_threads_hint">线程数（1-16）</string>
+    <string name="local_pack_retry_failed">重试失败项</string>
     <string name="download_dir">下载目录</string>
     <string name="download_engine">下载器</string>
     <string name="download_engine_builtin">内置下载</string>

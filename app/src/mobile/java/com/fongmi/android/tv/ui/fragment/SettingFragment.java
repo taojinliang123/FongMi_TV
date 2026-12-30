@@ -338,11 +338,24 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         absolute.setChecked(Prefers.getBoolean("local_pack_absolute", false));
         absolute.setPadding(0, pad / 2, 0, 0);
         layout.addView(absolute);
+        Switch multithread = new Switch(requireContext());
+        multithread.setText(R.string.local_pack_multithread);
+        multithread.setChecked(Prefers.getBoolean("local_pack_multithread", true));
+        multithread.setPadding(0, pad / 2, 0, 0);
+        layout.addView(multithread);
+        EditText threadCount = new EditText(requireContext());
+        threadCount.setHint(R.string.local_pack_threads_hint);
+        threadCount.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        threadCount.setText(String.valueOf(Prefers.getInt("local_pack_threads", 4)));
+        threadCount.setEnabled(multithread.isChecked());
+        multithread.setOnCheckedChangeListener((button, checked) -> threadCount.setEnabled(checked));
+        layout.addView(threadCount);
         AlertDialog menu = new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_local_pack).setView(layout)
                 .setPositiveButton(R.string.local_pack_start, null)
                 .setNeutralButton(dir.isEmpty() ? R.string.local_pack_pick : R.string.local_pack_change_dir, (dialog, which) -> {
                     Prefers.put("local_pack_url", input.getText().toString().trim());
                     Prefers.put("local_pack_absolute", absolute.isChecked());
+                    saveLocalPackThreads(multithread, threadCount);
                     localPackLauncher.launch(null);
                 })
                 .setNegativeButton(R.string.dialog_negative, null).create();
@@ -354,6 +367,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
             }
             Prefers.put("local_pack_url", address);
             Prefers.put("local_pack_absolute", absolute.isChecked());
+            saveLocalPackThreads(multithread, threadCount);
             menu.dismiss();
             String saved = Prefers.getString("local_pack_dir", "");
             if (saved.isEmpty()) localPackLauncher.launch(null);
@@ -372,11 +386,34 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         return uri.toString();
     }
 
+    private void saveLocalPackThreads(Switch multithread, EditText threadCount) {
+        int threads = 4;
+        try {
+            threads = Integer.parseInt(threadCount.getText().toString().trim());
+        } catch (Exception ignored) {
+        }
+        Prefers.put("local_pack_multithread", multithread.isChecked());
+        Prefers.put("local_pack_threads", Math.max(1, Math.min(16, threads)));
+    }
+
+    private int localPackThreads() {
+        if (!Prefers.getBoolean("local_pack_multithread", true)) return 1;
+        return Math.max(1, Math.min(16, Prefers.getInt("local_pack_threads", 4)));
+    }
+
     private void startLocalPack(Uri uri) {
+        showLocalPackProgress();
+        localPack = LocalPackageDownloader.start(uri, Prefers.getString("local_pack_url", ""), Prefers.getBoolean("local_pack_absolute", false), localPackThreads(), localPackListener());
+    }
+
+    private void showLocalPackProgress() {
         localPackDialog = new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_local_pack).setMessage(getString(R.string.local_pack_downloading, 0, 0)).setCancelable(false).setNegativeButton(R.string.dialog_negative, (dialog, which) -> {
             if (localPack != null) localPack.cancel();
         }).show();
-        localPack = LocalPackageDownloader.start(uri, Prefers.getString("local_pack_url", ""), Prefers.getBoolean("local_pack_absolute", false), 1, new LocalPackageDownloader.Listener() {
+    }
+
+    private LocalPackageDownloader.Listener localPackListener() {
+        return new LocalPackageDownloader.Listener() {
             @Override
             public void onProgress(int done, int total, String current) {
                 App.post(() -> {
@@ -400,10 +437,25 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
                         message.append("\n").append(getString(R.string.local_pack_warning_list)).append("\n");
                         for (String item : warnings) message.append(item).append("\n");
                     }
-                    new MaterialAlertDialogBuilder(requireActivity()).setTitle(getString(cancelled ? R.string.local_pack_cancelled : R.string.local_pack_done, success.size(), failed.size())).setMessage(message.toString().trim()).setPositiveButton(R.string.dialog_positive, null).show();
+                    MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(requireActivity())
+                            .setTitle(getString(cancelled ? R.string.local_pack_cancelled : R.string.local_pack_done, success.size(), failed.size()))
+                            .setMessage(message.toString().trim())
+                            .setPositiveButton(R.string.dialog_positive, (dialog, which) -> {
+                                // 有失败项时旧包未替换，点确定放弃临时包
+                                if (localPack != null) localPack.discard();
+                            });
+                    if (!cancelled && retryable > 0) {
+                        builder.setNeutralButton(R.string.local_pack_retry_failed, (dialog, which) -> {
+                            showLocalPackProgress();
+                            if (localPack == null || !localPack.retryFailed(localPackListener())) {
+                                if (localPackDialog != null) localPackDialog.dismiss();
+                            }
+                        });
+                    }
+                    builder.show();
                 });
             }
-        });
+        };
     }
 
     private void onDanmaku(View view) {

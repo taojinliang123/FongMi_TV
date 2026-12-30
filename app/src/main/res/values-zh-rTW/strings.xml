@@ -361,6 +361,9 @@
     <string name="local_pack_failed_list">失敗：</string>
     <string name="local_pack_warning_list">提示：</string>
     <string name="local_pack_absolute">絕對地址下載</string>
+    <string name="local_pack_multithread">多執行緒下載</string>
+    <string name="local_pack_threads_hint">執行緒數（1-16）</string>
+    <string name="local_pack_retry_failed">重試失敗項</string>
     <string name="download_dir">下載目錄</string>
     <string name="download_engine">下載器</string>
     <string name="download_engine_builtin">內置下載</string>
