@@ -64,6 +64,10 @@ import okhttp3.ResponseBody;
 // 重定向后仍按原引用位置落盘；相对引用期望位置与镜像位置不一致时（如 ../ 越过
 // host 根、配置重定向到别目录）额外在期望位置存一份，包内相对引用不断链。
 // 落盘先写临时文件再改名，失败/取消不毁旧副本；镜像路径碰撞报失败不静默覆盖。
+// 相对引用全形态：./ ../ 裸名/根相对/协议相对/反斜杠/%2e/__JS1__ 都下载，非 ./ 写法
+// 改写保存的配置为包内 ./ ../ 形式；query 保留下载；直播 txt/m3u/xml 内容递归
+// （logo/epg/catchup/DRM key/嵌套源，频道流不下）；{date} 展开三天，{id}/{name} 等
+// 逐频道占位符与 danmaku/parses/click 等服务型相对地址报清单不静默。
 public final class LocalPackageDownloader {
 
     public interface Listener {
