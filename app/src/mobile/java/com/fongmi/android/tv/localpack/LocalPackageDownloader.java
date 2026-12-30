@@ -10,7 +10,10 @@ import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.api.config.WallConfig;
 import com.fongmi.android.tv.utils.UrlUtil;
+import com.github.catvod.bean.Header;
+import com.github.catvod.bean.Proxy;
 import com.github.catvod.net.OkHttp;
+import com.github.catvod.utils.Auth;
 import com.github.catvod.utils.Decoder;
 import com.github.catvod.utils.Json;
 import com.github.catvod.utils.Path;
@@ -38,6 +41,8 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import okhttp3.Call;
+import okhttp3.HttpUrl;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
@@ -69,13 +74,18 @@ public final class LocalPackageDownloader {
     private final List<String> success = new ArrayList<>();
     private final List<String> failed = new ArrayList<>();
     private volatile boolean cancelled;
+    private volatile Call current;
     private int done;
     private int total;
 
-    private record Task(String url, Kind kind, boolean probe) {
+    // origin 决定请求环境口径：点播配置 tag=VodConfig、无 Auth 上下文（auth 参数拦截生效）；
+    // 直播配置 tag=LiveConfig、Auth.Context.NONE（与 LiveConfig.load 一致）；文件/壁纸 tag=url（与 Download.create 一致）。
+    private record Task(String url, Kind kind, Origin origin, boolean probe) {
     }
 
     private enum Kind {CONFIG, FILE, WALL}
+
+    private enum Origin {VOD, LIVE, FILE}
 
     private LocalPackageDownloader(Uri treeUri, Listener listener) {
         this.context = App.get();
@@ -91,14 +101,16 @@ public final class LocalPackageDownloader {
 
     public void cancel() {
         cancelled = true;
+        Call call = current;
+        if (call != null) call.cancel();
     }
 
     private void run() {
         try {
             if (tree == null || !tree.canWrite()) throw new IOException("dir not writable");
-            enqueue(VodConfig.getUrl(), Kind.CONFIG, false);
-            enqueue(LiveConfig.getUrl(), Kind.CONFIG, false);
-            enqueue(WallConfig.getUrl(), Kind.WALL, false);
+            enqueue(VodConfig.getUrl(), Kind.CONFIG, Origin.VOD, false);
+            enqueue(LiveConfig.getUrl(), Kind.CONFIG, Origin.LIVE, false);
+            enqueue(WallConfig.getUrl(), Kind.WALL, Origin.FILE, false);
             while (!queue.isEmpty() && !cancelled) {
                 Task task = queue.poll();
                 listener.onProgress(done, total, task.url());
@@ -122,10 +134,14 @@ public final class LocalPackageDownloader {
     }
 
     private void enqueue(String url, Kind kind, boolean probe) {
+        enqueue(url, kind, Origin.FILE, probe);
+    }
+
+    private void enqueue(String url, Kind kind, Origin origin, boolean probe) {
         if (url == null || url.isBlank()) return;
         String key = kind + ":" + url;
         if (!seen.add(key)) return;
-        queue.add(new Task(url, kind, probe));
+        queue.add(new Task(url, kind, origin, probe));
         total++;
     }
 
@@ -139,12 +155,12 @@ public final class LocalPackageDownloader {
             downloadBinary(url);
             return;
         }
-        Fetched fetched = fetchText(url);
+        Fetched fetched = fetchText(task);
         String text = fetched.text();
         if (task.kind() == Kind.CONFIG) {
             text = Decoder.decrypt(text);
             writeText(fetched.url(), text);
-            scanConfig(fetched.url(), text);
+            scanConfig(fetched.url(), text, task.origin());
         } else {
             writeText(fetched.url(), text);
             scanFile(fetched.url(), text);
@@ -154,7 +170,21 @@ public final class LocalPackageDownloader {
     private record Fetched(String url, String text) {
     }
 
-    private Fetched fetchText(String url) throws Exception {
+    // 与配置加载同一请求环境：同一 OkHttp.client()（UA 无显式设置、配置 headers/DoH/代理/hosts
+    // 拦截器、Cookie 无 jar、超时 0、ProxyRedirectInterceptor 重定向、TLS 全信任均同口径），
+    // tag/Auth 上下文按来源对齐 Decoder.load，文本按 body.string() 的 charset 口径解码。
+    private Request buildRequest(Task task, String fetchUrl) {
+        Request.Builder builder = new Request.Builder().url(fetchUrl);
+        switch (task.origin()) {
+            case VOD -> builder.tag(VodConfig.class.getSimpleName());
+            case LIVE -> builder.tag(LiveConfig.class.getSimpleName()).tag(Auth.Context.class, Auth.Context.NONE);
+            case FILE -> builder.tag(task.url());
+        }
+        return builder.build();
+    }
+
+    private Fetched fetchText(Task task) throws Exception {
+        String url = task.url().trim();
         String fetchUrl = UrlUtil.convert(url);
         if (fetchUrl.startsWith("file:")) {
             File file = Path.local(url);
@@ -162,12 +192,18 @@ public final class LocalPackageDownloader {
                 return new Fetched(url, new String(readAll(in), StandardCharsets.UTF_8));
             }
         }
-        Request request = new Request.Builder().url(fetchUrl).build();
-        try (Response res = OkHttp.client().newCall(request).execute()) {
+        Call call = OkHttp.client().newCall(buildRequest(task, fetchUrl));
+        current = call;
+        try (Response res = call.execute()) {
             if (!res.isSuccessful()) throw new IOException("HTTP " + res.code());
             ResponseBody body = res.body();
             if (body == null) throw new IOException("empty body");
-            return new Fetched(res.request().url().toString(), new String(body.bytes(), StandardCharsets.UTF_8));
+            // Decoder.load 口径：重定向后 query 个数变化（auth 等注入）时相对路径仍按原 url 解析
+            HttpUrl httpUrl = res.request().url();
+            String base = httpUrl.querySize() == HttpUrl.parse(fetchUrl).querySize() ? httpUrl.toString() : fetchUrl;
+            return new Fetched(task.kind() == Kind.CONFIG ? base : httpUrl.toString(), body.string());
+        } finally {
+            current = null;
         }
     }
 
@@ -180,20 +216,23 @@ public final class LocalPackageDownloader {
             }
             return;
         }
-        Request request = new Request.Builder().url(fetchUrl).build();
-        try (Response res = OkHttp.client().newCall(request).execute()) {
+        Call call = OkHttp.client().newCall(buildRequest(new Task(url, Kind.FILE, Origin.FILE, false), fetchUrl));
+        current = call;
+        try (Response res = call.execute()) {
             if (!res.isSuccessful()) throw new IOException("HTTP " + res.code());
             ResponseBody body = res.body();
             if (body == null) throw new IOException("empty body");
             try (InputStream in = body.byteStream(); OutputStream out = openOutput(res.request().url().toString())) {
                 copy(in, out);
             }
+        } finally {
+            current = null;
         }
     }
 
     // ---------- 配置扫描 ----------
 
-    private void scanConfig(String base, String text) {
+    private void scanConfig(String base, String text, Origin origin) {
         if (!Json.isObj(text)) return; // 直播 txt/m3u 明文，原样保存即可
         JsonObject object;
         try {
@@ -201,10 +240,15 @@ public final class LocalPackageDownloader {
         } catch (Exception e) {
             return;
         }
-        // 仓库：子配置递归（相对/绝对都下，它是配置入口）
+        // 与配置加载同序：先把本配置 headers/proxy/hosts 装进全局拦截器，再下它引用的文件
+        // （当前已加载配置本就已装；仓库子配置未加载，靠这步对齐。DoH 是用户设置、已在 dns 里。）
+        OkHttp.responseInterceptor().addAll(Header.arrayFrom(array(object, "headers")));
+        OkHttp.selector().addAll(Proxy.arrayFrom(array(object, "proxy")));
+        OkHttp.dns().addAll(Json.safeListString(object, "hosts"));
+        // 仓库：子配置递归（相对/绝对都下，它是配置入口），请求环境继承父配置口径
         for (JsonElement item : array(object, "urls")) {
             String url = string(item, "url");
-            if (!url.isEmpty()) enqueue(resolve(base, url), Kind.CONFIG, false);
+            if (!url.isEmpty()) enqueue(resolve(base, url), Kind.CONFIG, origin, false);
         }
         enqueueRelative(base, Json.safeString(object, "spider"), true);
         enqueueRelative(base, Json.safeString(object, "wallpaper"), false);
