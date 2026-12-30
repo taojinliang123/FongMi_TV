@@ -81,7 +81,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         }
         Prefers.put("local_pack_dir", uri.toString());
         setLocalPackText();
-        startLocalPack(uri);
+        showLocalPackDialog(uri);
     });
 
     public static SettingFragment newInstance() {
@@ -302,7 +302,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         try {
             DocumentFile tree = DocumentFile.fromTreeUri(requireContext(), Uri.parse(dir));
             String name = tree == null ? null : tree.getName();
-            mBinding.localPackText.setText(name == null || name.isEmpty() ? dir : name);
+            mBinding.localPackText.setText((name == null || name.isEmpty() ? dir : name) + " · " + getString(R.string.local_pack_start));
         } catch (Exception e) {
             mBinding.localPackText.setText(dir);
         }
@@ -311,14 +311,22 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
     private void onLocalPack(View view) {
         String dir = Prefers.getString("local_pack_dir", "");
         if (dir.isEmpty()) {
-            localPackLauncher.launch(null);
+            new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_local_pack).setMessage(R.string.local_pack_hint).setPositiveButton(R.string.local_pack_pick, (dialog, which) -> localPackLauncher.launch(null)).setNegativeButton(R.string.dialog_negative, null).show();
             return;
         }
-        String[] items = {getString(R.string.local_pack_start), getString(R.string.local_pack_change_dir)};
-        new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_local_pack).setNegativeButton(R.string.dialog_negative, null).setItems(items, (dialog, which) -> {
-            if (which == 0) startLocalPack(Uri.parse(dir));
-            else localPackLauncher.launch(null);
-        }).show();
+        showLocalPackDialog(Uri.parse(dir));
+    }
+
+    private void showLocalPackDialog(Uri uri) {
+        if (!isAdded()) return;
+        String name = null;
+        try {
+            DocumentFile tree = DocumentFile.fromTreeUri(requireContext(), uri);
+            if (tree != null) name = tree.getName();
+        } catch (Exception ignored) {
+        }
+        String message = getString(R.string.local_pack_ready, name == null || name.isEmpty() ? uri.toString() : name);
+        new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_local_pack).setMessage(message).setPositiveButton(R.string.local_pack_start, (dialog, which) -> startLocalPack(uri)).setNeutralButton(R.string.local_pack_change_dir, (dialog, which) -> localPackLauncher.launch(null)).setNegativeButton(R.string.dialog_negative, null).show();
     }
 
     private void startLocalPack(Uri uri) {
