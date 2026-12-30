@@ -8,6 +8,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -332,10 +333,16 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         path.setText(dir.isEmpty() ? getString(R.string.local_pack_no_dir) : getString(R.string.local_pack_ready, localPackDirName(Uri.parse(dir))));
         path.setPadding(0, pad / 2, 0, 0);
         layout.addView(path);
+        Switch absolute = new Switch(requireContext());
+        absolute.setText(R.string.local_pack_absolute);
+        absolute.setChecked(Prefers.getBoolean("local_pack_absolute", false));
+        absolute.setPadding(0, pad / 2, 0, 0);
+        layout.addView(absolute);
         AlertDialog menu = new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_local_pack).setView(layout)
                 .setPositiveButton(R.string.local_pack_start, null)
                 .setNeutralButton(dir.isEmpty() ? R.string.local_pack_pick : R.string.local_pack_change_dir, (dialog, which) -> {
                     Prefers.put("local_pack_url", input.getText().toString().trim());
+                    Prefers.put("local_pack_absolute", absolute.isChecked());
                     localPackLauncher.launch(null);
                 })
                 .setNegativeButton(R.string.dialog_negative, null).create();
@@ -346,6 +353,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
                 return;
             }
             Prefers.put("local_pack_url", address);
+            Prefers.put("local_pack_absolute", absolute.isChecked());
             menu.dismiss();
             String saved = Prefers.getString("local_pack_dir", "");
             if (saved.isEmpty()) localPackLauncher.launch(null);
@@ -368,7 +376,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         localPackDialog = new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_local_pack).setMessage(getString(R.string.local_pack_downloading, 0, 0)).setCancelable(false).setNegativeButton(R.string.dialog_negative, (dialog, which) -> {
             if (localPack != null) localPack.cancel();
         }).show();
-        localPack = LocalPackageDownloader.start(uri, Prefers.getString("local_pack_url", ""), new LocalPackageDownloader.Listener() {
+        localPack = LocalPackageDownloader.start(uri, Prefers.getString("local_pack_url", ""), Prefers.getBoolean("local_pack_absolute", false), new LocalPackageDownloader.Listener() {
             @Override
             public void onProgress(int done, int total, String current) {
                 App.post(() -> {

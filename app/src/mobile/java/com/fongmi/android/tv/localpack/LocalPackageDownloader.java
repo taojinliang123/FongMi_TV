@@ -54,7 +54,8 @@ import okhttp3.ResponseBody;
 // 本地包下载（仅手机版）：只下输入地址的配置到用户选的目录，空地址不下。
 // 配置按 Decoder 同法解密（Base64/2423 AES）后存明文，相对路径 ./ ../ 原样保留；
 // 引用的相对文件按原目录结构落盘（镜像 host+path），之后把配置指向本地文件即可用。
-// 绝对地址保留不抓、不报（仓库 urls[] 子配置除外，它是配置入口本身）。不自动切换配置。
+// 绝对地址默认保留不抓、不报（仓库 urls[] 子配置除外，它是配置入口本身）；
+// 开关打开时绝对文件引用也下载并改写为包内相对路径，服务地址仍不下。不自动切换配置。
 // jar 的 ;md5 文件段与真实加载同口径：下不到只提示、不算失败（加载时比对不上会重下 jar）。
 //
 // 请求环境与配置加载一致（UA/headers/代理/hosts/DoH/Auth 口径），但每份配置用独立
@@ -77,6 +78,7 @@ public final class LocalPackageDownloader {
     private static final String EXT_ALT = "jar|m?js|cjs|jsx|pyw?|json|txt|m3u8?|xml|gz|zip|png|jpe?g|gif|webp|svg|ico|bmp|avif|mp4|ts|flv|mkv|webm|md5|css|html?|wasm|bin|dat|ya?ml|csv|md|dex|so|db";
     private static final Pattern REL_FILE = Pattern.compile("['\"](\\.{1,2}/[^'\"\\s]+?\\.(?:" + EXT_ALT + ")(?:\\?[^'\"\\s]*)?)['\"]", Pattern.CASE_INSENSITIVE);
     private static final Pattern EMBED_REL = Pattern.compile("(?:__JS1__|__JS2__|\\.{1,2}/)[^\\s'\"<>]+?\\.(?:" + EXT_ALT + ")(?:\\?[^\\s'\"<>]*)?", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ABS_FILE = Pattern.compile("https?://[^\\s'\"<>]+?\\.(?:" + EXT_ALT + ")(?:\\?[^\\s'\"<>]*)?", Pattern.CASE_INSENSITIVE);
     private static final Pattern SCHEME = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*:");
     private static final Set<String> FILE_EXTS = Set.of("jar", "js", "mjs", "cjs", "jsx", "py", "pyw", "json", "txt", "m3u", "m3u8", "xml", "gz", "zip", "png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp", "avif", "mp4", "ts", "flv", "mkv", "webm", "md5", "css", "html", "htm", "wasm", "bin", "dat", "yml", "yaml", "csv", "md", "dex", "so", "db");
     private static final Set<String> TEXT_EXTS = Set.of("js", "mjs", "cjs", "jsx", "py", "pyw", "json", "txt", "md5", "m3u", "m3u8", "xml", "css", "html", "htm", "yml", "yaml", "svg", "csv", "md");
@@ -161,17 +163,19 @@ public final class LocalPackageDownloader {
     }
 
     private final String address;
+    private final boolean absolute;
 
-    private LocalPackageDownloader(Uri treeUri, String address, Listener listener) {
+    private LocalPackageDownloader(Uri treeUri, String address, boolean absolute, Listener listener) {
         this.context = App.get();
         this.tree = DocumentFile.fromTreeUri(context, treeUri);
         this.address = address == null ? "" : address.trim();
+        this.absolute = absolute;
         this.listener = listener;
     }
 
-    // 只下输入地址的配置及其相对文件；空地址不下。
-    public static LocalPackageDownloader start(Uri treeUri, String address, Listener listener) {
-        LocalPackageDownloader downloader = new LocalPackageDownloader(treeUri, address, listener);
+    // 只下输入地址的配置及其引用文件；空地址不下。absolute 开则绝对文件引用也下并改写。
+    public static LocalPackageDownloader start(Uri treeUri, String address, boolean absolute, Listener listener) {
+        LocalPackageDownloader downloader = new LocalPackageDownloader(treeUri, address, absolute, listener);
         new Thread(downloader::run, "local-package").start();
         return downloader;
     }
@@ -419,8 +423,8 @@ public final class LocalPackageDownloader {
                     note("未入包（运行时占位符）：" + ref);
                     continue;
                 }
-                List<String> alias = refKind(ref) != 0 ? aliasFor(saveUrl, resolveBase, ref) : null;
-                if (refKind(ref) > 1) addRewrite(url.trim(), relativeForm(saveUrl, alias, queryOf(ref)));
+                List<String> alias = refKind(ref) != 0 ? aliasFor(saveUrl, resolveBase, ref) : absolute && isAbsolute(ref) ? mirrorSegments(ref) : null;
+                if (refKind(ref) > 1 || (absolute && isAbsolute(ref))) addRewrite(url.trim(), relativeForm(saveUrl, alias, queryOf(ref)));
                 enqueue(resolve(resolveBase, ref), Kind.CONFIG, task.origin, false, env, null, alias);
             }
             enqueueRef(resolveBase, saveUrl, Json.safeString(object, "spider"), true, env, Origin.FILE, null);
@@ -545,17 +549,22 @@ public final class LocalPackageDownloader {
         enqueueOneRef(resolveBase, saveUrl, raw, env, origin, headers, false);
     }
 
+    private boolean isAbsolute(String ref) {
+        String lower = ref.toLowerCase(Locale.ROOT);
+        return lower.startsWith("http://") || lower.startsWith("https://");
+    }
+
     private void enqueueOneRef(String resolveBase, String saveUrl, String raw, Env env, Origin origin, Map<String, String> headers, boolean md5) {
         String ref = normalizeRef(raw);
         int kind = refKind(ref);
-        if (kind == 0) return;
+        if (kind == 0 && !(absolute && isAbsolute(ref))) return;
         if (isPlaceholder(ref)) {
             enqueuePlaceholder(resolveBase, saveUrl, ref, env, origin, headers, md5);
             return;
         }
-        List<String> alias = aliasFor(saveUrl, resolveBase, ref);
-        if (kind > 1) addRewrite(raw, relativeForm(saveUrl, alias, queryOf(ref)));
-        enqueue(resolve(resolveBase, ref), Kind.FILE, origin, false, env, headers, alias, md5);
+        List<String> alias = kind == 0 ? mirrorSegments(ref) : aliasFor(saveUrl, resolveBase, ref);
+        if (kind > 1 || kind == 0) addRewrite(raw, relativeForm(saveUrl, alias, queryOf(ref)));
+        enqueue(kind == 0 ? ref : resolve(resolveBase, ref), Kind.FILE, origin, false, env, headers, alias, md5);
         scanQueryRefs(resolveBase, saveUrl, ref, env);
     }
 
@@ -566,9 +575,9 @@ public final class LocalPackageDownloader {
             DateTimeFormatter format = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ROOT);
             for (int offset = -1; offset <= 1; offset++) {
                 String dated = ref.replace("{date}", LocalDate.now().plusDays(offset).format(format));
-                List<String> alias = aliasFor(saveUrl, resolveBase, dated);
-                if (refKind(dated) > 1) addRewrite(ref, relativeForm(saveUrl, alias, queryOf(dated)).replaceAll("\\d{4}-\\d{2}-\\d{2}", "{date}"));
-                enqueue(resolve(resolveBase, dated), Kind.FILE, origin, false, env, headers, alias, md5);
+                List<String> alias = refKind(dated) == 0 ? mirrorSegments(dated) : aliasFor(saveUrl, resolveBase, dated);
+                if (refKind(dated) > 1 || refKind(dated) == 0) addRewrite(ref, relativeForm(saveUrl, alias, queryOf(dated)).replaceAll("\\d{4}-\\d{2}-\\d{2}", "{date}"));
+                enqueue(refKind(dated) == 0 ? dated : resolve(resolveBase, dated), Kind.FILE, origin, false, env, headers, alias, md5);
             }
             return;
         }
@@ -602,9 +611,9 @@ public final class LocalPackageDownloader {
             Task refTask = new Task(resolved, Kind.FILE, Origin.FILE, false, env, null);
             Fetched fetched = fetch(refTask);
             String text = new String(fetched.bytes(), fetched.charset());
-            if (kind != 0) {
-                List<String> alias = aliasFor(saveUrl, resolveBase, value);
-                if (kind > 1) addRewrite(ref.trim(), relativeForm(saveUrl, alias, queryOf(value)));
+            if (kind != 0 || (absolute && isAbsolute(value))) {
+                List<String> alias = kind == 0 ? mirrorSegments(value) : aliasFor(saveUrl, resolveBase, value);
+                if (kind > 1 || kind == 0) addRewrite(ref.trim(), relativeForm(saveUrl, alias, queryOf(value)));
                 saveFetched(resolved, alias, fetched.bytes());
             }
             JsonElement parsed = Json.parse(text);
@@ -697,7 +706,12 @@ public final class LocalPackageDownloader {
             String[] parts = value.split("[;,]");
             for (int i = 0; i < parts.length; i++) {
                 String ref = normalizeRef(parts[i]);
-                if (refKind(ref) != 0 && FILE_EXTS.contains(extOf(ref)) && !isPlaceholder(ref)) enqueueOneRef(resolveBase, saveUrl, parts[i].trim(), env, Origin.FILE, null, jarField && i > 0);
+                boolean stream = key.equals("urls") && (STREAM_EXTS.contains(extOf(ref)) || extOf(ref).equals("m3u8"));
+                if (!stream && (refKind(ref) != 0 || (absolute && isAbsolute(ref))) && FILE_EXTS.contains(extOf(ref)) && !isPlaceholder(ref)) enqueueOneRef(resolveBase, saveUrl, parts[i].trim(), env, Origin.FILE, null, jarField && i > 0);
+            }
+            if (absolute) {
+                Matcher abs = ABS_FILE.matcher(value);
+                while (abs.find()) if (!isPlaceholder(abs.group())) enqueueOneRef(resolveBase, saveUrl, abs.group(), env, Origin.FILE, null);
             }
             Matcher matcher = EMBED_REL.matcher(value);
             int semi = jarField ? value.indexOf(';') : -1;
@@ -712,7 +726,7 @@ public final class LocalPackageDownloader {
 
     private void enqueueApi(String resolveBase, String saveUrl, String api, Env env) {
         String ref = normalizeRef(api);
-        if (refKind(ref) == 0) return;
+        if (refKind(ref) == 0 && !(absolute && isAbsolute(ref))) return;
         String path = stripQuery(ref).toLowerCase(Locale.ROOT);
         boolean script = path.endsWith(".py") || path.endsWith(".pyw") || path.endsWith(".js") || path.endsWith(".mjs")
                 || path.endsWith(".cjs") || path.endsWith(".jsx") || path.contains(".js/") || path.contains(".py/")
@@ -728,7 +742,7 @@ public final class LocalPackageDownloader {
         if (ext.isJsonPrimitive() && ext.getAsJsonPrimitive().isString()) {
             String value = ext.getAsString();
             String ref = normalizeRef(value);
-            if (refKind(ref) != 0 && !value.trim().startsWith("{") && !value.trim().startsWith("[")) enqueueOneRef(resolveBase, saveUrl, value.trim(), env, Origin.FILE, null);
+            if ((refKind(ref) != 0 || (absolute && isAbsolute(ref))) && !value.trim().startsWith("{") && !value.trim().startsWith("[")) enqueueOneRef(resolveBase, saveUrl, value.trim(), env, Origin.FILE, null);
             else {
                 Matcher matcher = EMBED_REL.matcher(value);
                 while (matcher.find()) enqueueOneRef(resolveBase, saveUrl, matcher.group(), env, Origin.FILE, null);
@@ -782,7 +796,7 @@ public final class LocalPackageDownloader {
             String ref = firstGroup(matcher);
             if (ref == null) continue;
             String normalized = normalizeRef(ref);
-            if (refKind(normalized) == 1 || refKind(normalized) == 3 || refKind(normalized) == 4) {
+            if (refKind(normalized) == 1 || refKind(normalized) == 3 || refKind(normalized) == 4 || (absolute && isAbsolute(normalized))) {
                 enqueueOneRef(base, base, ref, env, Origin.FILE, null);
             } else if (refKind(normalized) == 2 && !normalized.startsWith("@")) {
                 // 裸包名/裸路径：宿主 Module.normalize 按入口目录解析，探活几种形态
@@ -844,6 +858,7 @@ public final class LocalPackageDownloader {
             if (ref == null) continue;
             String normalized = normalizeRef(ref);
             if (refKind(normalized) != 0) enqueueOneRef(base, base, ref, env, Origin.FILE, null);
+            else if (absolute && isAbsolute(normalized) && FILE_EXTS.contains(extOf(normalized)) && !isPlaceholder(normalized)) enqueueOneRef(base, base, ref, env, Origin.FILE, null);
         }
         for (String line : text.split("\\R")) {
             String value = line.trim();
@@ -866,7 +881,7 @@ public final class LocalPackageDownloader {
         Matcher matcher = MARKUP_SRC.matcher(text);
         while (matcher.find()) {
             String ref = normalizeRef(matcher.group(1));
-            if (refKind(ref) != 0 && FILE_EXTS.contains(extOf(ref))) enqueueOneRef(base, base, matcher.group(1), env, Origin.FILE, null);
+            if ((refKind(ref) != 0 || (absolute && isAbsolute(ref))) && FILE_EXTS.contains(extOf(ref))) enqueueOneRef(base, base, matcher.group(1), env, Origin.FILE, null);
         }
         scanGenericText(base, text, env);
     }
@@ -875,12 +890,16 @@ public final class LocalPackageDownloader {
         Matcher matcher = CSS_URL.matcher(text);
         while (matcher.find()) {
             String ref = normalizeRef(matcher.group(1));
-            if (refKind(ref) != 0) enqueueOneRef(base, base, matcher.group(1), env, Origin.FILE, null);
+            if (refKind(ref) != 0 || (absolute && isAbsolute(ref))) enqueueOneRef(base, base, matcher.group(1), env, Origin.FILE, null);
         }
         scanGenericText(base, text, env);
     }
 
     private void scanGenericText(String base, String text, Env env) {
+        if (absolute) {
+            Matcher abs = ABS_FILE.matcher(text);
+            while (abs.find()) if (!isPlaceholder(abs.group())) enqueueOneRef(base, base, abs.group(), env, Origin.FILE, null);
+        }
         Matcher matcher = REL_FILE.matcher(text);
         while (matcher.find()) enqueueOneRef(base, base, matcher.group(1), env, Origin.FILE, null);
         Matcher embed = EMBED_REL.matcher(text);
