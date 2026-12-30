@@ -160,14 +160,22 @@ public final class LocalPackageDownloader {
         }
     }
 
-    private LocalPackageDownloader(Uri treeUri, Listener listener) {
+    private final String address;
+
+    private LocalPackageDownloader(Uri treeUri, String address, Listener listener) {
         this.context = App.get();
         this.tree = DocumentFile.fromTreeUri(context, treeUri);
+        this.address = address == null ? "" : address.trim();
         this.listener = listener;
     }
 
     public static LocalPackageDownloader start(Uri treeUri, Listener listener) {
-        LocalPackageDownloader downloader = new LocalPackageDownloader(treeUri, listener);
+        return start(treeUri, "", listener);
+    }
+
+    // address 非空：只下该配置及其相对文件；为空：当前点播+直播+壁纸三份。
+    public static LocalPackageDownloader start(Uri treeUri, String address, Listener listener) {
+        LocalPackageDownloader downloader = new LocalPackageDownloader(treeUri, address, listener);
         new Thread(downloader::run, "local-package").start();
         return downloader;
     }
@@ -183,9 +191,13 @@ public final class LocalPackageDownloader {
         try {
             if (tree == null || !tree.canWrite()) throw new IOException("dir not writable");
             Env base = baseEnv();
-            enqueue(VodConfig.getUrl(), Kind.CONFIG, Origin.VOD, false, base, null, null);
-            enqueue(LiveConfig.getUrl(), Kind.CONFIG, Origin.LIVE, false, base, null, null);
-            enqueue(WallConfig.getUrl(), Kind.WALL, Origin.FILE, false, base, null, null);
+            if (!address.isEmpty()) {
+                enqueue(address, Kind.CONFIG, Origin.VOD, false, base, null, null);
+            } else {
+                enqueue(VodConfig.getUrl(), Kind.CONFIG, Origin.VOD, false, base, null, null);
+                enqueue(LiveConfig.getUrl(), Kind.CONFIG, Origin.LIVE, false, base, null, null);
+                enqueue(WallConfig.getUrl(), Kind.WALL, Origin.FILE, false, base, null, null);
+            }
             while (!queue.isEmpty() && !cancelled) {
                 Task task = queue.poll();
                 listener.onProgress(done, total, task.url);

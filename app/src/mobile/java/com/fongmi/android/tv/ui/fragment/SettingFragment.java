@@ -6,6 +6,9 @@ import android.view.LayoutInflater;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -81,7 +84,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         }
         Prefers.put("local_pack_dir", uri.toString());
         setLocalPackText();
-        showLocalPackDialog(uri);
+        showLocalPackMenu();
     });
 
     public static SettingFragment newInstance() {
@@ -309,31 +312,55 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
     }
 
     private void onLocalPack(View view) {
-        String dir = Prefers.getString("local_pack_dir", "");
-        if (dir.isEmpty()) {
-            new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_local_pack).setMessage(R.string.local_pack_hint).setPositiveButton(R.string.local_pack_pick, (dialog, which) -> localPackLauncher.launch(null)).setNegativeButton(R.string.dialog_negative, null).show();
-            return;
-        }
-        showLocalPackDialog(Uri.parse(dir));
+        showLocalPackMenu();
     }
 
-    private void showLocalPackDialog(Uri uri) {
+    // 二级菜单：输配置地址（空=当前点播+直播+壁纸）、选择路径、开始下载。
+    private void showLocalPackMenu() {
         if (!isAdded()) return;
-        String name = null;
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        LinearLayout layout = new LinearLayout(requireContext());
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(pad, pad / 2, pad, 0);
+        EditText input = new EditText(requireContext());
+        input.setHint(R.string.local_pack_url_hint);
+        input.setText(Prefers.getString("local_pack_url", ""));
+        input.setSingleLine(false);
+        layout.addView(input);
+        TextView path = new TextView(requireContext());
+        String dir = Prefers.getString("local_pack_dir", "");
+        path.setText(dir.isEmpty() ? getString(R.string.local_pack_no_dir) : getString(R.string.local_pack_ready, localPackDirName(Uri.parse(dir))));
+        path.setPadding(0, pad / 2, 0, 0);
+        layout.addView(path);
+        new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_local_pack).setView(layout)
+                .setPositiveButton(R.string.local_pack_start, (dialog, which) -> {
+                    Prefers.put("local_pack_url", input.getText().toString().trim());
+                    String saved = Prefers.getString("local_pack_dir", "");
+                    if (saved.isEmpty()) localPackLauncher.launch(null);
+                    else startLocalPack(Uri.parse(saved));
+                })
+                .setNeutralButton(dir.isEmpty() ? R.string.local_pack_pick : R.string.local_pack_change_dir, (dialog, which) -> {
+                    Prefers.put("local_pack_url", input.getText().toString().trim());
+                    localPackLauncher.launch(null);
+                })
+                .setNegativeButton(R.string.dialog_negative, null).show();
+    }
+
+    private String localPackDirName(Uri uri) {
         try {
             DocumentFile tree = DocumentFile.fromTreeUri(requireContext(), uri);
-            if (tree != null) name = tree.getName();
+            String name = tree == null ? null : tree.getName();
+            if (name != null && !name.isEmpty()) return name;
         } catch (Exception ignored) {
         }
-        String message = getString(R.string.local_pack_ready, name == null || name.isEmpty() ? uri.toString() : name);
-        new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_local_pack).setMessage(message).setPositiveButton(R.string.local_pack_start, (dialog, which) -> startLocalPack(uri)).setNeutralButton(R.string.local_pack_change_dir, (dialog, which) -> localPackLauncher.launch(null)).setNegativeButton(R.string.dialog_negative, null).show();
+        return uri.toString();
     }
 
     private void startLocalPack(Uri uri) {
         localPackDialog = new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_local_pack).setMessage(getString(R.string.local_pack_downloading, 0, 0)).setCancelable(false).setNegativeButton(R.string.dialog_negative, (dialog, which) -> {
             if (localPack != null) localPack.cancel();
         }).show();
-        localPack = LocalPackageDownloader.start(uri, new LocalPackageDownloader.Listener() {
+        localPack = LocalPackageDownloader.start(uri, Prefers.getString("local_pack_url", ""), new LocalPackageDownloader.Listener() {
             @Override
             public void onProgress(int done, int total, String current) {
                 App.post(() -> {

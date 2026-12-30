@@ -349,6 +349,8 @@
     <string name="local_pack_pick">选择路径</string>
     <string name="local_pack_start">开始下载</string>
     <string name="local_pack_change_dir">更换路径</string>
+    <string name="local_pack_url_hint">配置地址（空=当前点播+直播+壁纸）</string>
+    <string name="local_pack_no_dir">还没选路径，点「选择路径」选完再点「开始下载」。</string>
     <string name="local_pack_hint">第一步：选择保存路径。第二步：点「开始下载」。</string>
     <string name="local_pack_ready">保存到：%1$s\n点「开始下载」下载当前点播、直播、壁纸配置及相对路径文件。</string>
     <string name="local_pack_downloading">正在下载本地包 %1$d/%2$d</string>
