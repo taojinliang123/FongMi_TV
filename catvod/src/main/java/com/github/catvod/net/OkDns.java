@@ -7,6 +7,7 @@ import com.github.catvod.utils.Util;
 
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -41,6 +42,21 @@ public class OkDns implements Dns {
 
     public void clear() {
         map.clear();
+    }
+
+    // 复制 hosts 映射与 DoH 供应商，供独立请求环境客户端使用，不影响全局 dns。
+    public OkDns copy() {
+        OkDns copy = new OkDns();
+        copy.map.putAll(map);
+        copy.supplier = supplier;
+        copy.doh = doh;
+        return copy;
+    }
+
+    public List<String> getHosts() {
+        List<String> hosts = new ArrayList<>();
+        map.forEach((key, value) -> hosts.add(key + "=" + value));
+        return hosts;
     }
 
     public void addAll(List<String> hosts) {

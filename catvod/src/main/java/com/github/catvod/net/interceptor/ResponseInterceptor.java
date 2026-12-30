@@ -9,6 +9,7 @@ import com.github.catvod.utils.Util;
 import com.google.common.net.HttpHeaders;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -35,6 +36,10 @@ public class ResponseInterceptor implements Interceptor {
 
     public void addAll(List<Header> items) {
         headers.addAll(items);
+    }
+
+    public List<Header> getHeaders() {
+        return new ArrayList<>(headers);
     }
 
     public void clear() {

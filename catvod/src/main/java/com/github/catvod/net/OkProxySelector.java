@@ -22,9 +22,14 @@ public class OkProxySelector extends ProxySelector {
     private boolean authSet;
 
     public OkProxySelector() {
+        this(true);
+    }
+
+    // 独立请求环境用：不注册全局 Authenticator，避免污染全局代理认证。
+    public OkProxySelector(boolean registerAuthenticator) {
         proxy = new CopyOnWriteArrayList<>();
         system = ProxySelector.getDefault();
-        Authenticator.setDefault(new ProxyAuthenticator(this));
+        if (registerAuthenticator) Authenticator.setDefault(new ProxyAuthenticator(this));
     }
 
     public synchronized void addAll(List<Proxy> items) {

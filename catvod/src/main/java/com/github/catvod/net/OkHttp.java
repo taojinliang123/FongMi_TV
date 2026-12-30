@@ -7,11 +7,14 @@ import androidx.collection.ArrayMap;
 import com.github.catvod.net.interceptor.AuthInterceptor;
 import com.github.catvod.net.interceptor.RequestInterceptor;
 import com.github.catvod.net.interceptor.ResponseInterceptor;
+import com.github.catvod.bean.Header;
+import com.github.catvod.bean.Proxy;
 import com.github.catvod.utils.Auth;
 import com.google.common.net.HttpHeaders;
 
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -220,11 +223,26 @@ public class OkHttp {
         return builder.build();
     }
 
+    // 独立请求环境客户端（本地包下载用）：headers/proxy/hosts 只作用于本客户端，
+    // 不写全局拦截器、不与其它配置串扰；其余口径（拦截器顺序、超时、TLS、DoH 供应商）与 client() 一致。
+    public static OkHttpClient client(List<Header> headers, List<Proxy> proxies, List<String> hosts) {
+        OkProxySelector selector = new OkProxySelector(false);
+        selector.addAll(proxies);
+        ResponseInterceptor response = new ResponseInterceptor();
+        response.addAll(headers);
+        OkDns dns = dns().copy();
+        dns.addAll(hosts);
+        return getBuilder(selector, dns, response, new OkAuthenticator(selector)).build();
+    }
+
     private static OkHttpClient.Builder getBuilder() {
-        OkProxySelector selector = selector();
-        OkHttpClient.Builder builder = new OkHttpClient.Builder().addInterceptor(requestInterceptor()).addInterceptor(authInterceptor()).addInterceptor(new ProxyRedirectInterceptor(selector)).addNetworkInterceptor(responseInterceptor()).connectTimeout(0, TimeUnit.MILLISECONDS).readTimeout(0, TimeUnit.MILLISECONDS).writeTimeout(0, TimeUnit.MILLISECONDS).dns(dns()).hostnameVerifier((hostname, session) -> true).sslSocketFactory(getSSLContext().getSocketFactory(), trustAllCertificates()).followRedirects(false);
+        return getBuilder(selector(), dns(), responseInterceptor(), authenticator());
+    }
+
+    private static OkHttpClient.Builder getBuilder(OkProxySelector selector, OkDns dns, ResponseInterceptor response, OkAuthenticator authenticator) {
+        OkHttpClient.Builder builder = new OkHttpClient.Builder().addInterceptor(requestInterceptor()).addInterceptor(authInterceptor()).addInterceptor(new ProxyRedirectInterceptor(selector)).addNetworkInterceptor(response).connectTimeout(0, TimeUnit.MILLISECONDS).readTimeout(0, TimeUnit.MILLISECONDS).writeTimeout(0, TimeUnit.MILLISECONDS).dns(dns).hostnameVerifier((hostname, session) -> true).sslSocketFactory(getSSLContext().getSocketFactory(), trustAllCertificates()).followRedirects(false);
         HttpLoggingInterceptor logging = new HttpLoggingInterceptor().setLevel(HttpLoggingInterceptor.Level.BODY);
-        builder.proxyAuthenticator(authenticator());
+        builder.proxyAuthenticator(authenticator);
         //builder.addNetworkInterceptor(logging);
         builder.proxySelector(selector);
         return builder;
