@@ -43,11 +43,16 @@ public class Decoder {
     }
 
     private static String verify(String url, String data) throws Exception {
+        return fix(url, decrypt(data));
+    }
+
+    // 只解密不展开相对路径（本地包下载保存明文配置、保持 ./ ../ 原样时用）
+    public static String decrypt(String data) throws Exception {
         if (data.isEmpty()) throw new Exception();
-        if (Json.isObj(data)) return fix(url, data);
+        if (Json.isObj(data)) return data;
         if (data.contains("**")) data = base64(data);
         if (data.startsWith("2423")) data = cbc(data.replaceAll("\\s+", ""));
-        return fix(url, data);
+        return data;
     }
 
     private static String fix(String url, String data) {
