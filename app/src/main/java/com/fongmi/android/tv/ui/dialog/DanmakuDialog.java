@@ -12,6 +12,7 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.view.OneShotPreDrawListener;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
 import androidx.fragment.app.FragmentManager;
@@ -24,7 +25,9 @@ import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.ui.adapter.DanmakuAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 import com.fongmi.android.tv.utils.FileChooser;
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.utils.FileUtil;
+import com.fongmi.android.tv.utils.Util;
 
 public final class DanmakuDialog extends BaseBottomSheetDialog implements DanmakuAdapter.OnClickListener {
 
@@ -73,10 +76,30 @@ public final class DanmakuDialog extends BaseBottomSheetDialog implements Danmak
         if (player == null) return;
         DanmakuAdapter adapter = new DanmakuAdapter(this);
         binding.recycler.setAdapter(adapter.addAll(player.getDanmakus()));
-        binding.recycler.scrollToPosition(adapter.getSelected());
+        int selected = adapter.getSelected();
+        binding.recycler.scrollToPosition(selected);
+        if (Util.isLeanback() && adapter.getItemCount() > 0) {
+            binding.getRoot().setFocusableInTouchMode(true);
+            binding.getRoot().requestFocus();
+            OneShotPreDrawListener.add(binding.recycler, () -> onPreDraw(selected));
+        }
         binding.recycler.setVisibility(adapter.getItemCount() == 0 ? View.GONE : View.VISIBLE);
         binding.search.setVisibility(player.getMetadata() == null || TextUtils.isEmpty(DanmakuSetting.getEffectiveApiUrl()) ? View.GONE : View.VISIBLE);
         applyPendingDanmaku();
+    }
+
+    private void onPreDraw(int selected) {
+        if (binding == null) return;
+        View view = binding.recycler.getLayoutManager().findViewByPosition(selected);
+        if (view == null || !focusItem(view)) binding.recycler.scrollToPosition(selected);
+        binding.getRoot().setFocusableInTouchMode(false);
+        binding.getRoot().setFocusable(false);
+    }
+
+    private boolean focusItem(View view) {
+        if (view.requestFocus()) return true;
+        View text = view.findViewById(R.id.text);
+        return text != null && text.requestFocus();
     }
 
     @Override

@@ -1,15 +1,19 @@
 package com.fongmi.android.tv.ui.dialog;
 
 import android.view.LayoutInflater;
+import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.view.OneShotPreDrawListener;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
 import androidx.viewbinding.ViewBinding;
 
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Parse;
+import com.fongmi.android.tv.utils.Util;
 import com.fongmi.android.tv.databinding.DialogParseBinding;
 import com.fongmi.android.tv.ui.adapter.ParseAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
@@ -40,7 +44,27 @@ public class ParseDialog extends BaseBottomSheetDialog implements ParseAdapter.O
         binding.recycler.setHasFixedSize(true);
         binding.recycler.setItemAnimator(null);
         binding.recycler.addItemDecoration(new SpaceItemDecoration(8));
-        binding.recycler.post(() -> binding.recycler.scrollToPosition(adapter.getPosition()));
+        int selected = adapter.getPosition();
+        binding.recycler.scrollToPosition(selected);
+        if (Util.isLeanback() && adapter.getItemCount() > 0) {
+            binding.getRoot().setFocusableInTouchMode(true);
+            binding.getRoot().requestFocus();
+            OneShotPreDrawListener.add(binding.recycler, () -> onPreDraw(selected));
+        }
+    }
+
+    private void onPreDraw(int selected) {
+        if (binding == null) return;
+        View view = binding.recycler.getLayoutManager().findViewByPosition(selected);
+        if (view == null || !focusItem(view)) binding.recycler.scrollToPosition(selected);
+        binding.getRoot().setFocusableInTouchMode(false);
+        binding.getRoot().setFocusable(false);
+    }
+
+    private boolean focusItem(View view) {
+        if (view.requestFocus()) return true;
+        View text = view.findViewById(R.id.text);
+        return text != null && text.requestFocus();
     }
 
     @Override

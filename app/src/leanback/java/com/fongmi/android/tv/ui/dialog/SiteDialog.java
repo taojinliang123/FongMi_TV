@@ -2,6 +2,7 @@ package com.fongmi.android.tv.ui.dialog;
 
 import android.view.View;
 
+import androidx.core.view.OneShotPreDrawListener;
 import androidx.fragment.app.FragmentActivity;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -90,7 +91,27 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
         if (decoration != null) binding.recycler.removeItemDecoration(decoration);
         binding.recycler.addItemDecoration(decoration = new SpaceItemDecoration(getCount(), 16));
         binding.recycler.setLayoutManager(new GridLayoutManager(requireContext(), getCount()));
-        if (!binding.mode.hasFocus()) binding.recycler.post(() -> binding.recycler.scrollToPosition(VodConfig.getHomeIndex()));
+        if (!binding.mode.hasFocus() && adapter.getItemCount() > 0) {
+            int selected = Math.max(0, Math.min(VodConfig.getHomeIndex(), adapter.getItemCount() - 1));
+            binding.recycler.scrollToPosition(selected);
+            binding.getRoot().setFocusableInTouchMode(true);
+            binding.getRoot().requestFocus();
+            OneShotPreDrawListener.add(binding.recycler, () -> onPreDraw(selected));
+        }
+    }
+
+    private void onPreDraw(int selected) {
+        if (binding == null) return;
+        View view = binding.recycler.getLayoutManager().findViewByPosition(selected);
+        if (view == null || !focusItem(view)) binding.recycler.scrollToPosition(selected);
+        binding.getRoot().setFocusableInTouchMode(false);
+        binding.getRoot().setFocusable(false);
+    }
+
+    private boolean focusItem(View view) {
+        if (view.requestFocus()) return true;
+        View text = view.findViewById(R.id.text);
+        return text != null && text.requestFocus();
     }
 
     private void setType(int type) {
