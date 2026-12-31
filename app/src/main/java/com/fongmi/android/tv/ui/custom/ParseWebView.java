@@ -10,6 +10,7 @@ import android.os.Build;
 import android.text.TextUtils;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebResourceError;
@@ -62,12 +63,24 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
     // 嗅探命中第一条后，页面再多留一小段时间收集同页的其他视频地址（不阻塞起播）
     private static final long COLLECT_WINDOW_MS = 2000;
     private static final int MAX_CANDIDATES = 20;
+    // JS 钩子：fetch/XHR 地址、video 元素 src、performance 资源、blob/MSE 信号
+    private static final String HOOK_SCRIPT = "(function(){if(window.__sniffHooked)return;window.__sniffHooked=1;"
+            + "var R=/\\.(m3u8|mpd|mp4|mkv|webm|mov|flv|m4a|mp3)(\\?|#|$)/i;"
+            + "function rep(u){try{if(u&&R.test(u))SniffBridge.report(new URL(u,location.href).href);}catch(e){}}"
+            + "function media(){try{SniffBridge.media();}catch(e){}}"
+            + "var of=window.fetch;if(of){window.fetch=function(){var a=arguments[0];rep(typeof a==='string'?a:(a&&a.url));return of.apply(this,arguments);};}"
+            + "var oo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){rep(u);return oo.apply(this,arguments);};"
+            + "var oc=URL.createObjectURL;URL.createObjectURL=function(o){var u=oc.call(URL,o);if(o&&o.type&&o.type.indexOf('video')===0)media();return u;};"
+            + "if(window.MediaSource){var oa=MediaSource.prototype.addSourceBuffer;MediaSource.prototype.addSourceBuffer=function(){media();return oa.apply(this,arguments);};}"
+            + "function scan(){document.querySelectorAll('video,audio,source').forEach(function(v){rep(v.src);rep(v.currentSrc);if(v.src&&v.src.indexOf('blob:')===0)media();if(v.tagName==='VIDEO'&&v.paused){v.muted=true;var pr=v.play();if(pr)pr.catch(function(){});}});"
+            + "try{performance.getEntriesByType('resource').forEach(function(e){rep(e.name);});}catch(e){}}"
+            + "scan();setInterval(scan,700);})();";
 
     private final AtomicReference<ParseCallback> callbackRef = new AtomicReference<>();
     private final List<ParseWebView> children = new ArrayList<>();
     private final LinkedHashSet<String> urls = new LinkedHashSet<>();
     private final List<ParseCandidate> candidates = new ArrayList<>();
-    private final Runnable timer = () -> stop(true);
+    private final Runnable timer = this::onTimeout;
     private final Runnable collectTimer = this::finishCollect;
     private ParseCallback collectCallback;
     private boolean collecting;
@@ -82,6 +95,9 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
     // 无后缀探活：上限与去重，避免请求风暴
     private static final int MAX_PROBES = 8;
     private final LinkedHashSet<String> probed = new LinkedHashSet<>();
+    private volatile boolean mediaSignal;
+    private volatile boolean pageFinishedFlag;
+    private long startAt;
     private CloudflareDialog dialog;
     private volatile String userAgent;
     private boolean destroyed;
@@ -119,11 +135,15 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
         setting.setMediaPlaybackRequiresUserGesture(false);
         setting.setJavaScriptCanOpenWindowsAutomatically(false);
         setting.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        addJavascriptInterface(new Bridge(), "SniffBridge");
         setWebViewClient(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? new OreoClient() : new Client());
     }
 
     public ParseWebView start(String key, String from, Map<String, String> headers, String url, String click, ParseCallback callback, boolean detect) {
         SpiderDebug.log(TAG, "key=%s, from=%s, click=%s, url=%s, headers=%s", key, from, click, url, headers);
+        startAt = System.currentTimeMillis();
+        mediaSignal = false;
+        pageFinishedFlag = false;
         App.post(timer, Constant.TIMEOUT_PARSE_WEB);
         callbackRef.set(callback);
         this.detect = detect;
@@ -161,6 +181,7 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
         public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
             super.onPageStarted(view, url, favicon);
             pageGeneration++;
+            view.evaluateJavascript(HOOK_SCRIPT, null);
         }
 
         @Override
@@ -203,6 +224,8 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
         public void onPageFinished(WebView view, String url) {
             super.onPageFinished(view, url);
             if (BLANK.equals(url) || stopped || loadFailed) return;
+            pageFinishedFlag = true;
+            view.evaluateJavascript(HOOK_SCRIPT, null);
             int generation = pageGeneration;
             BooleanSupplier current = () -> !stopped && !loadFailed && generation == pageGeneration;
             Uri uri = Uri.parse(url);
@@ -234,6 +257,34 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
             destroyView();
             return true;
         }
+    }
+
+    public final class Bridge {
+
+        @JavascriptInterface
+        public void report(String url) {
+            if (url == null || !url.startsWith("http")) return;
+            App.post(() -> {
+                if (!stopped && !loadFailed && isVideoFormat(url)) onParseSuccess(Collections.emptyMap(), url);
+            });
+        }
+
+        @JavascriptInterface
+        public void media() {
+            mediaSignal = true;
+        }
+    }
+
+    // 自适应超时：有媒体信号/页面未加载完/低分候选待定时延长，上限 30 秒；成功路径不受影响
+    private void onTimeout() {
+        if (stopped || collecting || callbackRef.get() == null) return;
+        long elapsed = System.currentTimeMillis() - startAt;
+        if (elapsed < 30000 && (mediaSignal || !pageFinishedFlag || pendingUrl != null)) {
+            SpiderDebug.log(TAG, "timeout extend elapsed=%d media=%s finished=%s", elapsed, mediaSignal, pageFinishedFlag);
+            App.post(timer, 5000);
+            return;
+        }
+        stop(true);
     }
 
     private static boolean isLocalDocument(Uri uri) {
