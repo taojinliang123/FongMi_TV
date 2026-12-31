@@ -713,8 +713,10 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public void renderFlags(List<Flag> items) {
+        boolean focused = mBinding.flag.hasFocus();
         mBinding.flag.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
         mFlagAdapter.addAll(items);
+        if (items.isEmpty() && focused) moveRowFocus(0);
         updateFocus();
         setR2Callback();
     }
@@ -755,8 +757,10 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public void renderSources(List<Vod> items) {
+        boolean focused = mBinding.quick.hasFocus();
         mQuickAdapter.addAll(items);
         mBinding.quick.setVisibility(mQuickAdapter.isEmpty() ? View.GONE : View.VISIBLE);
+        if (mQuickAdapter.isEmpty() && focused) moveRowFocus(6);
         updateFocus();
         setR2Callback();
     }
@@ -773,7 +777,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void renderUseParse(boolean useParse) {
         setUseParse(useParse);
-        mBinding.control.action.parse.setVisibility(isUseParse() ? View.VISIBLE : View.GONE);
+        setActionVisible(mBinding.control.action.parse, isUseParse());
     }
 
     @Override
@@ -894,9 +898,12 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private void setEpisodeAdapter(List<Episode> items) {
+        boolean focused = mBinding.episode.hasFocus();
         mBinding.episode.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
         mEpisodeAdapter.addAll(items);
         setArrayAdapter(items.size());
+        if (items.isEmpty() && focused) moveRowFocus(3);
+        updateFocus();
         setR2Callback();
     }
 
@@ -907,7 +914,10 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private void setQualityVisible(boolean visible) {
+        boolean focused = mBinding.quality.hasFocus();
         mBinding.quality.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (!visible && focused) moveRowFocus(2);
+        updateFocus();
         setR2Callback();
     }
 
@@ -920,7 +930,9 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         List<String> items = new ArrayList<>();
         items.add(getString(R.string.play_reverse));
         items.add(getString(mHistory.getRevPlayText()));
+        boolean focused = mBinding.array.hasFocus();
         mBinding.array.setVisibility(size > 1 ? View.VISIBLE : View.GONE);
+        if (size <= 1 && focused) moveRowFocus(4);
         if (mHistory.isRevSort()) for (int i = size; i > 0; i -= 20) items.add(i + "-" + Math.max(i - 19, 1));
         else for (int i = 0; i < size; i += 20) items.add((i + 1) + "-" + Math.min(i + 20, size));
         mArrayAdapter.addAll(items);
@@ -939,15 +951,37 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private void updateFocus() {
-        mPartAdapter.setNextFocusUp(findFocusUp(5));
-        mEpisodeAdapter.setNextFocusUp(findFocusUp(3));
         mFlagAdapter.setNextFocusDown(findFocusDown(0));
-        mEpisodeAdapter.setNextFocusDown(findFocusDown(3));
         mBinding.sniff.setNextFocusUpId(findFocusUp(1));
         mBinding.sniff.setNextFocusDownId(findFocusDown(1));
+        mQualityAdapter.setNextFocusUp(findFocusUp(2));
+        mQualityAdapter.setNextFocusDown(findFocusDown(2));
+        mEpisodeAdapter.setNextFocusUp(findFocusUp(3));
+        mEpisodeAdapter.setNextFocusDown(findFocusDown(3));
+        mArrayAdapter.setNextFocusUp(findFocusUp(4));
+        mArrayAdapter.setNextFocusDown(findFocusDown(4));
+        mPartAdapter.setNextFocusUp(findFocusUp(5));
+        mPartAdapter.setNextFocusDown(findFocusDown(5));
+        mQuickAdapter.setNextFocusUp(findFocusUp(6));
         notifyItemChanged(mBinding.episode, mEpisodeAdapter);
         notifyItemChanged(mBinding.part, mPartAdapter);
         notifyItemChanged(mBinding.flag, mFlagAdapter);
+        notifyItemChanged(mBinding.quality, mQualityAdapter);
+        notifyItemChanged(mBinding.array, mArrayAdapter);
+        notifyItemChanged(mBinding.quick, mQuickAdapter);
+    }
+
+    private void moveRowFocus(int index) {
+        int target = findFocusDown(index);
+        if (target == 0) target = findFocusUp(index);
+        View view = target == 0 ? mBinding.video : findViewById(target);
+        if (view != null) view.post(view::requestFocus);
+    }
+
+    private void setActionVisible(View view, boolean visible) {
+        boolean focused = view.hasFocus();
+        view.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (!visible && focused && mBinding.control.getRoot().getVisibility() == View.VISIBLE) mBinding.control.action.opening.requestFocus();
     }
 
     @Override
@@ -1061,7 +1095,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         String value = threads == 0 ? ResUtil.getString(R.string.player_parallel_off) : String.valueOf(threads);
         mBinding.control.action.parallel.setText(ResUtil.getString(R.string.player_parallel) + "：" + value);
         boolean exo = PlaybackAction.getEngine(getPlaybackPlayer()) == PlayerSetting.ENGINE_EXO && !PlaybackAction.isLocalStream(getPlaybackPlayer());
-        mBinding.control.action.parallel.setVisibility(exo ? View.VISIBLE : View.GONE);
+        setActionVisible(mBinding.control.action.parallel, exo);
     }
 
     private int parallelIndex() {
@@ -1595,12 +1629,14 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     protected void onWebPlaybackChanged(boolean active) {
+        boolean focused = mBinding.control.action.parse.hasFocus() || mBinding.control.action.parallel.hasFocus() || mBinding.control.action.danmaku.hasFocus();
         PlaybackAction.setWebPlaybackMode(active, mBinding.control.action.player, mBinding.control.action.decoder, mBinding.control.action.parallel, mBinding.control.action.reset, mBinding.control.action.replay, mBinding.control.action.repeat, mBinding.control.action.speed, mBinding.control.action.scale, mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video, mBinding.control.action.danmaku, mBinding.control.action.edition, mBinding.control.action.chapter, mBinding.control.action.opening, mBinding.control.action.ending);
+        if (active && focused && mBinding.control.getRoot().getVisibility() == View.VISIBLE) mBinding.control.action.next.requestFocus();
         if (!active) {
             setPlaybackMode();
             setTrackVisible();
             setMediaOptionVisible();
-            mBinding.control.action.danmaku.setVisibility(DanmakuSetting.isLoad() ? View.VISIBLE : View.GONE);
+            setActionVisible(mBinding.control.action.danmaku, DanmakuSetting.isLoad());
         }
     }
 
@@ -1631,16 +1667,9 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         boolean focused = mBinding.sniff.hasFocus();
         mBinding.sniff.setVisibility(count == 0 ? View.GONE : View.VISIBLE);
         if (count > 0) mBinding.sniff.setText(getString(R.string.detail_sniff, count));
-        if (count == 0 && focused) moveSniffFocus();
+        if (count == 0 && focused) moveRowFocus(1);
         updateFocus();
         setR2Callback();
-    }
-
-    private void moveSniffFocus() {
-        int target = findFocusDown(1);
-        if (target == 0) target = findFocusUp(1);
-        View view = target == 0 ? mBinding.video : findViewById(target);
-        if (view != null) view.post(view::requestFocus);
     }
 
     @Override

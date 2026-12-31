@@ -18,12 +18,18 @@ public class QuickAdapter extends RecyclerView.Adapter<QuickAdapter.ViewHolder> 
     private final OnClickListener mListener;
     private final List<Vod> mItems;
     private final int width;
+    private int nextFocusUp;
 
     public QuickAdapter(OnClickListener listener) {
         mListener = listener;
         mItems = new ArrayList<>();
         int space = ResUtil.dp2px(24) + ResUtil.dp2px(32);
         width = (ResUtil.getScreenWidth() - space) / 4;
+    }
+
+    public void setNextFocusUp(int nextFocusUp) {
+        this.nextFocusUp = nextFocusUp;
+        notifyDataSetChanged();
     }
 
     public void addAll(List<Vod> items) {
@@ -66,6 +72,7 @@ public class QuickAdapter extends RecyclerView.Adapter<QuickAdapter.ViewHolder> 
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         Vod item = mItems.get(position);
+        holder.binding.getRoot().setNextFocusUpId(nextFocusUp);
         holder.binding.name.setText(item.getName());
         holder.binding.site.setText(item.getSiteName());
         holder.binding.remark.setText(item.getRemarks());

@@ -17,6 +17,7 @@ public class PartAdapter extends RecyclerView.Adapter<PartAdapter.ViewHolder> {
     private final OnClickListener mListener;
     private final List<String> mItems;
     private final int maxWidth;
+    private int nextFocusDown;
     private int nextFocusUp;
 
     public PartAdapter(OnClickListener listener) {
@@ -33,6 +34,11 @@ public class PartAdapter extends RecyclerView.Adapter<PartAdapter.ViewHolder> {
 
     public void clear() {
         mItems.clear();
+        notifyDataSetChanged();
+    }
+
+    public void setNextFocusDown(int nextFocusDown) {
+        this.nextFocusDown = nextFocusDown;
         notifyDataSetChanged();
     }
 
@@ -58,6 +64,7 @@ public class PartAdapter extends RecyclerView.Adapter<PartAdapter.ViewHolder> {
         holder.binding.text.setText(text);
         holder.binding.text.setMaxWidth(maxWidth);
         holder.binding.text.setNextFocusUpId(nextFocusUp);
+        holder.binding.text.setNextFocusDownId(nextFocusDown);
         holder.binding.getRoot().setOnClickListener(v -> mListener.onItemClick(text));
     }
 

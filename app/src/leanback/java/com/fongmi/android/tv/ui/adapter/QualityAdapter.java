@@ -14,6 +14,8 @@ public class QualityAdapter extends RecyclerView.Adapter<QualityAdapter.ViewHold
     private final OnClickListener listener;
     private Result result;
     private int position;
+    private int nextFocusDown;
+    private int nextFocusUp;
 
     public QualityAdapter(OnClickListener listener) {
         this.listener = listener;
@@ -27,6 +29,16 @@ public class QualityAdapter extends RecyclerView.Adapter<QualityAdapter.ViewHold
 
     public int getPosition() {
         return position;
+    }
+
+    public void setNextFocusDown(int nextFocusDown) {
+        this.nextFocusDown = nextFocusDown;
+        notifyDataSetChanged();
+    }
+
+    public void setNextFocusUp(int nextFocusUp) {
+        this.nextFocusUp = nextFocusUp;
+        notifyDataSetChanged();
     }
 
     public void addAll(Result result) {
@@ -49,6 +61,8 @@ public class QualityAdapter extends RecyclerView.Adapter<QualityAdapter.ViewHold
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         holder.binding.text.setText(result.getUrl().n(position));
         holder.binding.text.setOnClickListener(v -> onItemClick(position));
+        holder.binding.text.setNextFocusUpId(nextFocusUp);
+        holder.binding.text.setNextFocusDownId(nextFocusDown);
         holder.binding.text.setSelected(result.getUrl().getPosition() == position);
     }
 
