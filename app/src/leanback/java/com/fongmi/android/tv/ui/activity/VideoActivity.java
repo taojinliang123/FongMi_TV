@@ -1665,12 +1665,28 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     private void setTrackVisible() {
         if (isWebPlaybackActive()) return;
-        PlaybackAction.setTracks(player(), mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video);
+        View[] buttons = {mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video};
+        boolean focused = false;
+        for (View view : buttons) focused |= view.hasFocus();
+        PlaybackAction.setTracks(player(), buttons[0], buttons[1], buttons[2]);
+        if (focused && mBinding.control.getRoot().getVisibility() == View.VISIBLE) {
+            boolean lost = true;
+            for (View view : buttons) lost &= !view.hasFocus();
+            if (lost) requestActionFocus();
+        }
     }
 
     private void setMediaOptionVisible() {
         if (isWebPlaybackActive()) return;
-        PlaybackAction.setMediaOptions(player(), mBinding.control.action.edition, mBinding.control.action.chapter);
+        View[] buttons = {mBinding.control.action.edition, mBinding.control.action.chapter};
+        boolean focused = false;
+        for (View view : buttons) focused |= view.hasFocus();
+        PlaybackAction.setMediaOptions(player(), buttons[0], buttons[1]);
+        if (focused && mBinding.control.getRoot().getVisibility() == View.VISIBLE) {
+            boolean lost = true;
+            for (View view : buttons) lost &= !view.hasFocus();
+            if (lost) requestActionFocus();
+        }
         setSniffVisible();
     }
 

@@ -62,7 +62,14 @@ public class DohDialog extends BaseAlertDialog implements DohAdapter.OnClickList
     private void onPreDraw(int selected) {
         if (binding == null) return;
         View view = binding.recycler.getLayoutManager().findViewByPosition(selected);
-        if (view == null || !focusItem(view)) binding.recycler.scrollToPosition(selected);
+        if (view == null || !focusItem(view)) {
+            binding.recycler.scrollToPosition(selected);
+            binding.recycler.post(() -> {
+                if (binding == null) return;
+                View retry = binding.recycler.getLayoutManager().findViewByPosition(selected);
+                if (retry != null) focusItem(retry);
+            });
+        }
         binding.getRoot().setFocusableInTouchMode(false);
         binding.getRoot().setFocusable(false);
     }

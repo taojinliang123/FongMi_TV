@@ -997,7 +997,11 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
 
     @Override
     protected void onWebPlaybackChanged(boolean active) {
-        PlaybackAction.setWebPlaybackMode(active, mBinding.control.action.player, mBinding.control.action.decoder, mBinding.control.action.speed, mBinding.control.action.scale, mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video);
+        View[] nativeOnly = {mBinding.control.action.player, mBinding.control.action.decoder, mBinding.control.action.speed, mBinding.control.action.scale, mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video};
+        boolean focused = false;
+        for (View view : nativeOnly) focused |= view.hasFocus();
+        PlaybackAction.setWebPlaybackMode(active, nativeOnly);
+        if (active && focused && mBinding.control.getRoot().getVisibility() == View.VISIBLE) mBinding.control.action.playPause.requestFocus();
         if (!active) {
             setPlaybackMode();
             setTrackVisible();
@@ -1006,7 +1010,15 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
 
     private void setTrackVisible() {
         if (isWebPlaybackActive()) return;
-        PlaybackAction.setTracks(player(), mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video, mBinding.control.action.speed);
+        View[] buttons = {mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video, mBinding.control.action.speed};
+        boolean focused = false;
+        for (View view : buttons) focused |= view.hasFocus();
+        PlaybackAction.setTracks(player(), buttons[0], buttons[1], buttons[2], buttons[3]);
+        if (focused && mBinding.control.getRoot().getVisibility() == View.VISIBLE) {
+            boolean lost = true;
+            for (View view : buttons) lost &= !view.hasFocus();
+            if (lost) mBinding.control.action.playPause.requestFocus();
+        }
     }
 
     private void prevChannel() {

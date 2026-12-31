@@ -64,7 +64,14 @@ public final class SniffDialog extends BaseBottomSheetDialog implements SniffAda
     private void onPreDraw(int selected) {
         if (binding == null) return;
         View view = binding.recycler.getLayoutManager().findViewByPosition(selected);
-        if (view == null || !view.requestFocus()) binding.recycler.scrollToPosition(selected);
+        if (view == null || !view.requestFocus()) {
+            binding.recycler.scrollToPosition(selected);
+            binding.recycler.post(() -> {
+                if (binding == null) return;
+                View retry = binding.recycler.getLayoutManager().findViewByPosition(selected);
+                if (retry != null) retry.requestFocus();
+            });
+        }
         binding.getRoot().setFocusableInTouchMode(false);
         binding.getRoot().setFocusable(false);
     }

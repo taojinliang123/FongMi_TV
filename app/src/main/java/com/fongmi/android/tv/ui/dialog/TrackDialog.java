@@ -149,7 +149,14 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
 
     private void onTrackPreDraw(int selected) {
         View view = binding.recycler.getLayoutManager().findViewByPosition(selected);
-        if (view == null || !view.requestFocus()) binding.recycler.scrollToPosition(selected);
+        if (view == null || !view.requestFocus()) {
+            binding.recycler.scrollToPosition(selected);
+            binding.recycler.post(() -> {
+                if (binding == null) return;
+                View retry = binding.recycler.getLayoutManager().findViewByPosition(selected);
+                if (retry != null) retry.requestFocus();
+            });
+        }
         binding.getRoot().setFocusableInTouchMode(false);
         binding.getRoot().setFocusable(false);
     }
