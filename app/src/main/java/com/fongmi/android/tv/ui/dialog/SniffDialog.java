@@ -93,7 +93,13 @@ public final class SniffDialog extends BaseBottomSheetDialog implements SniffAda
 
     private void restoreEntryFocus() {
         if (!Util.isLeanback() || getActivity() == null) return;
-        View entry = getActivity().findViewById(R.id.sniff);
-        if (entry != null && entry.isShown()) entry.post(entry::requestFocus);
+        int[] ids = {R.id.sniff, R.id.quality, R.id.episode, R.id.flag, R.id.video};
+        for (int id : ids) {
+            View view = getActivity().findViewById(id);
+            if (view != null && view.isShown()) {
+                view.post(view::requestFocus);
+                return;
+            }
+        }
     }
 }

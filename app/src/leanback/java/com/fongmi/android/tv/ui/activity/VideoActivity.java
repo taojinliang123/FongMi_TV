@@ -715,6 +715,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     public void renderFlags(List<Flag> items) {
         mBinding.flag.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
         mFlagAdapter.addAll(items);
+        updateFocus();
+        setR2Callback();
     }
 
     @Override
@@ -755,6 +757,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     public void renderSources(List<Vod> items) {
         mQuickAdapter.addAll(items);
         mBinding.quick.setVisibility(mQuickAdapter.isEmpty() ? View.GONE : View.VISIBLE);
+        updateFocus();
+        setR2Callback();
     }
 
     @Override
@@ -1624,9 +1628,19 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     private void setSniffVisible() {
         int count = player().getSniffCandidates().size();
+        boolean focused = mBinding.sniff.hasFocus();
         mBinding.sniff.setVisibility(count == 0 ? View.GONE : View.VISIBLE);
         if (count > 0) mBinding.sniff.setText(getString(R.string.detail_sniff, count));
+        if (count == 0 && focused) moveSniffFocus();
+        updateFocus();
         setR2Callback();
+    }
+
+    private void moveSniffFocus() {
+        int target = findFocusDown(1);
+        if (target == 0) target = findFocusUp(1);
+        View view = target == 0 ? mBinding.video : findViewById(target);
+        if (view != null) view.post(view::requestFocus);
     }
 
     @Override
