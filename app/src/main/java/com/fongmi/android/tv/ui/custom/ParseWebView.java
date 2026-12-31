@@ -64,6 +64,14 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
     private final Runnable collectTimer = this::finishCollect;
     private ParseCallback collectCallback;
     private boolean collecting;
+    // 低分候选（疑似广告/预览）短等窗口：等更好候选，高分立即起播不拖慢普通源
+    private static final long GRACE_MS = 1200;
+    private static final int SCORE_IMMEDIATE = 40;
+    private final Runnable graceTimer = this::flushPending;
+    private Map<String, String> pendingHeaders;
+    private String pendingUrl;
+    private int pendingScore = Integer.MIN_VALUE;
+    private boolean graceStarted;
     private CloudflareDialog dialog;
     private volatile String userAgent;
     private boolean destroyed;
@@ -293,6 +301,30 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
     }
 
     private void onParseSuccess(Map<String, String> headers, String url) {
+        if (callbackRef.get() != null && !collecting) {
+            int score = Sniffer.score(url);
+            addCandidate(getResultHeaders(headers, url), url);
+            if (score < SCORE_IMMEDIATE) {
+                if (score > pendingScore) {
+                    pendingScore = score;
+                    pendingUrl = url;
+                    pendingHeaders = headers;
+                }
+                SpiderDebug.log(TAG, "low score=%d grace wait %s", score, url);
+                // 只在第一个低分候选时起算，后续低分不延长等待
+                if (!graceStarted) {
+                    graceStarted = true;
+                    App.post(graceTimer, GRACE_MS);
+                }
+                return;
+            }
+            // 高分正片：取消短等，立即起播
+            App.removeCallbacks(graceTimer);
+            pendingUrl = null;
+            pendingHeaders = null;
+            pendingScore = Integer.MIN_VALUE;
+            graceStarted = false;
+        }
         ParseCallback cb = callbackRef.getAndSet(null);
         if (cb == null) {
             // 已起播：收集窗口内的后续命中只进候选列表
@@ -307,6 +339,25 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
         collecting = true;
         cb.onParseSuccess(resultHeaders, url, from);
         // 不停页面：开收集窗口，到时 finishCollect 汇总候选并真正停止
+        App.removeCallbacks(timer);
+        App.post(collectTimer, COLLECT_WINDOW_MS);
+    }
+
+    private void flushPending() {
+        String url = pendingUrl;
+        Map<String, String> headers = pendingHeaders;
+        pendingUrl = null;
+        pendingHeaders = null;
+        pendingScore = Integer.MIN_VALUE;
+        graceStarted = false;
+        if (url == null || stopped || callbackRef.get() == null) return;
+        // 短等到期仍只有低分候选：照常起播（候选列表可切换）
+        ParseCallback cb = callbackRef.getAndSet(null);
+        if (cb == null) return;
+        Map<String, String> resultHeaders = getResultHeaders(headers, url);
+        collectCallback = cb;
+        collecting = true;
+        cb.onParseSuccess(resultHeaders, url, from);
         App.removeCallbacks(timer);
         App.post(collectTimer, COLLECT_WINDOW_MS);
     }
@@ -335,8 +386,9 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
         collectCallback = null;
         List<ParseCandidate> result;
         synchronized (candidates) {
-            result = List.copyOf(candidates);
+            result = new ArrayList<>(candidates);
         }
+        result.sort((a, b) -> Integer.compare(Sniffer.score(b.url()), Sniffer.score(a.url())));
         if (cb != null && !result.isEmpty()) cb.onParseCandidates(result, from);
         stop(false);
     }
@@ -374,6 +426,11 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
         }
         App.removeCallbacks(timer);
         App.removeCallbacks(collectTimer);
+        App.removeCallbacks(graceTimer);
+        pendingUrl = null;
+        pendingHeaders = null;
+        pendingScore = Integer.MIN_VALUE;
+        graceStarted = false;
         for (ParseWebView child : children) child.release();
         children.clear();
         synchronized (this) {

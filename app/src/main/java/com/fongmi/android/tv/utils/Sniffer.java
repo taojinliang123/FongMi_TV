@@ -52,6 +52,27 @@ public class Sniffer {
         return SNIFFER.matcher(url).find();
     }
 
+    // 候选评分：正片高分立即起播，广告/预览/分片低分短等更好候选
+    public static int score(String url) {
+        if (url == null) return 0;
+        String u = url.toLowerCase();
+        String path = UriUtil.stripQueryAndFragment(u);
+        int score = 0;
+        if (path.endsWith(".m3u8") || path.endsWith(".mpd")) score += 50;
+        else if (path.endsWith(".mp4") || path.endsWith(".mkv") || path.endsWith(".webm") || path.endsWith(".mov") || path.endsWith(".m4v")) score += 40;
+        else if (path.endsWith(".flv") || path.endsWith(".avi") || path.endsWith(".wmv")) score += 30;
+        else if (path.endsWith(".mp3") || path.endsWith(".m4a") || path.endsWith(".aac")) score += 20;
+        else score += 25; // 无后缀/站点特例，能命中规则多半是正片
+        if (u.contains("master") || u.contains("playlist") || u.contains("/index.")) score += 10;
+        if (u.contains("1080") || u.contains("720") || u.contains("4k")) score += 5;
+        if (u.contains("token=") || u.contains("sign=") || u.contains("auth_key=") || u.contains("expires=")) score += 5;
+        if (u.contains("/ad/") || u.contains("/ads/") || u.contains("advert") || u.contains("preroll") || u.contains("popunder")) score -= 60;
+        if (u.contains("preview") || u.contains("trailer") || u.contains("teaser") || u.contains("sample") || u.contains("promo")) score -= 50;
+        if (u.contains("segment") || u.contains("chunk") || u.contains("fragment")) score -= 30;
+        if (path.endsWith(".ts")) score -= 50;
+        return score;
+    }
+
     public static List<String> getScript(Uri uri) {
         return getRule(uri).getScript();
     }

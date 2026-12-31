@@ -22,9 +22,18 @@ final class WebViewRules {
         evaluate(view, scripts, 0, current, () -> WebViewClicker.click(view, Sniffer.getClick(uri), current));
     }
 
+    // 内置广告域名/路径（配置 ads 之外追加）；只拦子资源，嗅探命中前先过滤
+    private static final String[] AD_HOSTS = {"doubleclick.net", "googlesyndication.com", "googleadservices.com", "adnxs.com", "criteo.", "taboola.com", "outbrain.com", "popads.", "propellerads.", "exoclick.com", "trafficjunky.", "adskeeper.", "mgid.com", "revcontent.com", "juicyads.", "adservice.", "adsystem."};
+    private static final String[] AD_PATHS = {"/adserver/", "/popunder", "/preroll/", "/advertisement/"};
+
     static boolean isAd(Uri uri) {
         String host = uri.getHost();
         if (TextUtils.isEmpty(host)) return false;
+        String h = host.toLowerCase();
+        for (String ad : AD_HOSTS) if (h.contains(ad)) return true;
+        if (h.startsWith("ads.") || h.startsWith("ad.") || h.contains(".ads.") || h.contains(".ad.")) return true;
+        String path = uri.getPath();
+        if (path != null) for (String ad : AD_PATHS) if (path.toLowerCase().contains(ad)) return true;
         return RuleConfig.get().getAds().stream().anyMatch(ad -> Util.containOrMatch(host, ad));
     }
 
