@@ -33,6 +33,7 @@
         android:paddingStart="24dp"
         android:paddingEnd="24dp"
         app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
+        app:maxHeight="280dp"
         tools:itemCount="3"
         tools:listitem="@layout/adapter_sniff" />
 </androidx.appcompat.widget.LinearLayoutCompat>

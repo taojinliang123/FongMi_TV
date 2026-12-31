@@ -1,19 +1,23 @@
 package com.fongmi.android.tv.ui.dialog;
 
 import android.view.LayoutInflater;
+import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.view.OneShotPreDrawListener;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
 import androidx.fragment.app.FragmentManager;
 import androidx.viewbinding.ViewBinding;
 
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.DialogSniffBinding;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.ui.adapter.SniffAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
+import com.fongmi.android.tv.utils.Util;
 
 /**
  * 嗅探地址选择：列出同页嗅探到的全部视频地址，点选切换播放（保持进度）。
@@ -48,7 +52,21 @@ public final class SniffDialog extends BaseBottomSheetDialog implements SniffAda
         binding.recycler.setAdapter(adapter);
         binding.recycler.setItemAnimator(null);
         binding.recycler.addItemDecoration(new SpaceItemDecoration(8));
-        binding.recycler.post(() -> binding.recycler.scrollToPosition(adapter.getSelected()));
+        int selected = adapter.getSelected();
+        binding.recycler.scrollToPosition(selected);
+        if (Util.isLeanback() && adapter.getItemCount() > 0) {
+            binding.getRoot().setFocusableInTouchMode(true);
+            binding.getRoot().requestFocus();
+            OneShotPreDrawListener.add(binding.recycler, () -> onPreDraw(selected));
+        }
+    }
+
+    private void onPreDraw(int selected) {
+        if (binding == null) return;
+        View view = binding.recycler.getLayoutManager().findViewByPosition(selected);
+        if (view == null || !view.requestFocus()) binding.recycler.scrollToPosition(selected);
+        binding.getRoot().setFocusableInTouchMode(false);
+        binding.getRoot().setFocusable(false);
     }
 
     @Override
@@ -66,9 +84,16 @@ public final class SniffDialog extends BaseBottomSheetDialog implements SniffAda
 
     @Override
     public void onDestroyView() {
+        restoreEntryFocus();
         binding = null;
         adapter = null;
         player = null;
         super.onDestroyView();
+    }
+
+    private void restoreEntryFocus() {
+        if (!Util.isLeanback() || getActivity() == null) return;
+        View entry = getActivity().findViewById(R.id.sniff);
+        if (entry != null && entry.isShown()) entry.post(entry::requestFocus);
     }
 }
