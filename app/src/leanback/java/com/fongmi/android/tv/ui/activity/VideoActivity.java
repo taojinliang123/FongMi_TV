@@ -981,7 +981,12 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private void setActionVisible(View view, boolean visible) {
         boolean focused = view.hasFocus();
         view.setVisibility(visible ? View.VISIBLE : View.GONE);
-        if (!visible && focused && mBinding.control.getRoot().getVisibility() == View.VISIBLE) mBinding.control.action.opening.requestFocus();
+        if (!visible && focused && mBinding.control.getRoot().getVisibility() == View.VISIBLE) requestActionFocus();
+    }
+
+    private void requestActionFocus() {
+        if (isVisible(mBinding.control.action.opening)) mBinding.control.action.opening.requestFocus();
+        else mBinding.control.action.next.requestFocus();
     }
 
     @Override
@@ -1339,8 +1344,13 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     };
 
     private void setPartAdapter() {
-        mPartAdapter.addAll(PartUtil.split(mHistory.getVodName()));
-        mBinding.part.setVisibility(View.VISIBLE);
+        List<String> items = PartUtil.split(mHistory.getVodName());
+        items.removeIf(item -> TextUtils.isEmpty(item.trim()));
+        boolean focused = mBinding.part.hasFocus();
+        mPartAdapter.addAll(items);
+        mBinding.part.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
+        if (items.isEmpty() && focused) moveRowFocus(5);
+        updateFocus();
         setR2Callback();
     }
 
@@ -1482,7 +1492,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         boolean focused = button.hasFocus();
         boolean available = hasDiscMenu();
         button.setVisibility(available ? View.VISIBLE : View.GONE);
-        if (!available && focused && mBinding.control.getRoot().getVisibility() == View.VISIBLE) mBinding.control.action.opening.requestFocus();
+        if (!available && focused && mBinding.control.getRoot().getVisibility() == View.VISIBLE) requestActionFocus();
     }
 
     @Override
@@ -1629,8 +1639,10 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     protected void onWebPlaybackChanged(boolean active) {
-        boolean focused = mBinding.control.action.parse.hasFocus() || mBinding.control.action.parallel.hasFocus() || mBinding.control.action.danmaku.hasFocus();
-        PlaybackAction.setWebPlaybackMode(active, mBinding.control.action.player, mBinding.control.action.decoder, mBinding.control.action.parallel, mBinding.control.action.reset, mBinding.control.action.replay, mBinding.control.action.repeat, mBinding.control.action.speed, mBinding.control.action.scale, mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video, mBinding.control.action.danmaku, mBinding.control.action.edition, mBinding.control.action.chapter, mBinding.control.action.opening, mBinding.control.action.ending);
+        View[] nativeOnly = {mBinding.control.action.player, mBinding.control.action.decoder, mBinding.control.action.parallel, mBinding.control.action.reset, mBinding.control.action.replay, mBinding.control.action.repeat, mBinding.control.action.speed, mBinding.control.action.scale, mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video, mBinding.control.action.danmaku, mBinding.control.action.edition, mBinding.control.action.chapter, mBinding.control.action.opening, mBinding.control.action.ending};
+        boolean focused = mBinding.control.action.parse.hasFocus();
+        for (View view : nativeOnly) focused |= view.hasFocus();
+        PlaybackAction.setWebPlaybackMode(active, nativeOnly);
         if (active && focused && mBinding.control.getRoot().getVisibility() == View.VISIBLE) mBinding.control.action.next.requestFocus();
         if (!active) {
             setPlaybackMode();
