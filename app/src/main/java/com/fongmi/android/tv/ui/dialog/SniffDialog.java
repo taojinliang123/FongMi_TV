@@ -63,17 +63,25 @@ public final class SniffDialog extends BaseBottomSheetDialog implements SniffAda
 
     private void onPreDraw(int selected) {
         if (binding == null) return;
-        View view = binding.recycler.getLayoutManager().findViewByPosition(selected);
-        if (view == null || !view.requestFocus()) {
-            binding.recycler.scrollToPosition(selected);
-            binding.recycler.post(() -> {
-                if (binding == null) return;
-                View retry = binding.recycler.getLayoutManager().findViewByPosition(selected);
-                if (retry != null) retry.requestFocus();
-            });
-        }
+        if (!tryFocus(selected)) retryFocus(selected, 10);
         binding.getRoot().setFocusableInTouchMode(false);
         binding.getRoot().setFocusable(false);
+    }
+
+    private boolean tryFocus(int selected) {
+        View view = binding.recycler.getLayoutManager().findViewByPosition(selected);
+        return view != null && view.requestFocus();
+    }
+
+    private void retryFocus(int selected, int attempts) {
+        if (binding == null || attempts <= 0) return;
+        binding.recycler.scrollToPosition(selected);
+        binding.recycler.postDelayed(() -> {
+            if (binding == null) return;
+            View focused = binding.getRoot().findFocus();
+            if (focused != null && focused != binding.getRoot()) return;
+            if (!tryFocus(selected)) retryFocus(selected, attempts - 1);
+        }, 50);
     }
 
     @Override

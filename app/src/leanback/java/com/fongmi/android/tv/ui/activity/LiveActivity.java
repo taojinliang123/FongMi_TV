@@ -754,7 +754,13 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
         mBinding.widget.number.setText(mChannel.getNumber());
         mBinding.control.action.line.setText(mChannel.getLine());
         mBinding.widget.line.setVisibility(mChannel.getLineVisible());
-        mBinding.control.action.line.setVisibility(mChannel.getLineVisible());
+        setLineVisible(mChannel.getLineVisible());
+    }
+
+    private void setLineVisible(int visibility) {
+        boolean focused = mBinding.control.action.line.hasFocus();
+        mBinding.control.action.line.setVisibility(visibility);
+        if (visibility != View.VISIBLE && focused && mBinding.control.getRoot().getVisibility() == View.VISIBLE) mBinding.control.action.playPause.requestFocus();
     }
 
     private void onEpgLoaded(Epg epg) {
@@ -901,7 +907,7 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     }
 
     private void resetAdapter() {
-        mBinding.control.action.line.setVisibility(View.GONE);
+        setLineVisible(View.GONE);
         mBinding.widget.title.setText("");
         mBinding.widget.subtitle.setText("");
         mBinding.widget.subtitle.setVisibility(View.GONE);
