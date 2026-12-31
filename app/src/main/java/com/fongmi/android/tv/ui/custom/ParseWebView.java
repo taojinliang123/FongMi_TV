@@ -33,8 +33,10 @@ import com.fongmi.android.tv.utils.Sniffer;
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.github.catvod.crawler.Spider;
 import com.github.catvod.crawler.SpiderDebug;
+import com.github.catvod.net.OkHttp;
 import com.google.common.net.HttpHeaders;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -44,6 +46,11 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
+
+import okhttp3.Call;
+import okhttp3.Callback;
+import okhttp3.Request;
+import okhttp3.Response;
 
 public final class ParseWebView extends WebView implements DialogInterface.OnDismissListener {
 
@@ -72,6 +79,9 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
     private String pendingUrl;
     private int pendingScore = Integer.MIN_VALUE;
     private boolean graceStarted;
+    // 无后缀探活：上限与去重，避免请求风暴
+    private static final int MAX_PROBES = 8;
+    private final LinkedHashSet<String> probed = new LinkedHashSet<>();
     private CloudflareDialog dialog;
     private volatile String userAgent;
     private boolean destroyed;
@@ -166,10 +176,12 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
             if (WebViewCloudflare.isTurnstile(uri)) App.post(ParseWebView.this::showDialog);
             if (detect && PLAYER.matcher(url).find() && addUrl(url)) {
                 onParseAdd(headers, url);
-            } else if (isVideoFormat(url)) {
+            } else if (isVideoFormat(url) || isMediaSignal(headers)) {
                 App.post(() -> {
                     if (!loadFailed) onParseSuccess(headers, url);
                 });
+            } else {
+                probeContentType(headers, url);
             }
             return super.shouldInterceptRequest(view, request);
         }
@@ -250,6 +262,61 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
     public void onDismiss(DialogInterface dialog) {
         this.dialog = null;
         stop(true);
+    }
+
+    // 无后缀直链：浏览器媒体请求自带信号（Sec-Fetch-Dest/Accept），命中即正片
+    private static boolean isMediaSignal(Map<String, String> headers) {
+        if (headers == null) return false;
+        for (Map.Entry<String, String> e : headers.entrySet()) {
+            String name = e.getKey() == null ? "" : e.getKey().toLowerCase();
+            String value = e.getValue() == null ? "" : e.getValue().toLowerCase();
+            if (name.equals("sec-fetch-dest") && (value.equals("video") || value.equals("audio"))) return true;
+            if (name.equals("accept") && (value.contains("video/") || value.contains("mpegurl") || value.contains("dash+xml"))) return true;
+        }
+        return false;
+    }
+
+    private static boolean isSuspicious(String url) {
+        String u = url.toLowerCase();
+        String path = u.split("[?#]")[0];
+        if (path.endsWith(".html") || path.endsWith(".htm") || path.endsWith(".js") || path.endsWith(".css") || path.endsWith(".json") || path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") || path.endsWith(".gif") || path.endsWith(".svg") || path.endsWith(".ico") || path.endsWith(".woff") || path.endsWith(".woff2") || path.endsWith(".ts")) return false;
+        return u.contains("m3u8") || u.contains("/play") || u.contains("stream") || u.contains("/video") || u.contains("/media") || u.contains("/vod") || u.contains("/hls") || u.contains("/dash") || u.contains("/watch") || u.contains("movie") || u.contains("/film");
+    }
+
+    // 可疑无后缀地址异步探响应类型，命中才起播；不阻塞页面与普通源
+    private void probeContentType(Map<String, String> headers, String url) {
+        if (!isSuspicious(url)) return;
+        synchronized (probed) {
+            if (probed.size() >= MAX_PROBES || !probed.add(url)) return;
+        }
+        Map<String, String> resultHeaders = getResultHeaders(headers, url);
+        Request.Builder builder = new Request.Builder().url(url).head();
+        for (Map.Entry<String, String> e : resultHeaders.entrySet()) {
+            if (e.getKey() != null && e.getValue() != null && !e.getKey().equalsIgnoreCase("Range")) builder.header(e.getKey(), e.getValue());
+        }
+        try {
+            OkHttp.client(3000).newCall(builder.build()).enqueue(new Callback() {
+                @Override
+                public void onFailure(@NonNull Call call, @NonNull IOException e) {
+                }
+
+                @Override
+                public void onResponse(@NonNull Call call, @NonNull Response response) {
+                    try (response) {
+                        String type = response.header("Content-Type", "").toLowerCase();
+                        long length = response.body() == null ? -1 : response.body().contentLength();
+                        boolean media = type.startsWith("video/") || type.startsWith("audio/") || type.contains("mpegurl") || type.contains("dash+xml") || (type.contains("octet-stream") && length > 1024 * 1024);
+                        if (media && (response.isSuccessful() || response.code() == 206)) {
+                            SpiderDebug.log(TAG, "probe hit type=%s %s", type, url);
+                            App.post(() -> {
+                                if (!stopped && !loadFailed) onParseSuccess(headers, url);
+                            });
+                        }
+                    }
+                }
+            });
+        } catch (Exception ignored) {
+        }
     }
 
     private boolean isVideoFormat(String url) {
@@ -435,6 +502,9 @@ public final class ParseWebView extends WebView implements DialogInterface.OnDis
         children.clear();
         synchronized (this) {
             urls.clear();
+        }
+        synchronized (probed) {
+            probed.clear();
         }
         if (error && cb != null) cb.onParseError();
     }
