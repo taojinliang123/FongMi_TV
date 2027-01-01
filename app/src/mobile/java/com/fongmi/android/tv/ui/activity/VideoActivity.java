@@ -2144,6 +2144,11 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     }
 
     @Override
+    public void onLockedTap() {
+        onSingleTap();
+    }
+
+    @Override
     public void onDoubleTap() {
         if (isLock()) return;
         if (!isFullscreen()) {

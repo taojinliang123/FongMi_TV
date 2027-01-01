@@ -116,6 +116,11 @@ public abstract class BaseInput<T extends BaseInput.Listener> extends GestureDet
         return true;
     }
 
+    // 锁屏时普通单击/双击一律不接受；只允许锁屏专用单击（仅显隐含解锁按钮的控制栏）
+    protected boolean acceptLockedTap(MotionEvent event) {
+        return false;
+    }
+
     protected void onDoubleTapHandled() {
     }
 
@@ -131,7 +136,7 @@ public abstract class BaseInput<T extends BaseInput.Listener> extends GestureDet
             if (isSeekTapActive(currentDownTime)) {
                 if (!listener.isSeekTapArea(downX)) {
                     cancelSeekTaps();
-                    listener.onDoubleTap();
+                    listener.onDoubleTap(downX);
                 }
                 return true;
             }
@@ -141,7 +146,7 @@ public abstract class BaseInput<T extends BaseInput.Listener> extends GestureDet
                     seekTapUntil = currentDownTime + SEEK_TAP_TIMEOUT_MS;
                 }
             } else {
-                listener.onDoubleTap();
+                listener.onDoubleTap(downX);
             }
         }
         return true;
@@ -150,6 +155,7 @@ public abstract class BaseInput<T extends BaseInput.Listener> extends GestureDet
     @Override
     public final boolean onSingleTapConfirmed(@NonNull MotionEvent event) {
         if (acceptTap(event) && !isSeekTapActive()) listener.onSingleTap(event.getX());
+        else if (acceptLockedTap(event) && !isSeekTapActive()) listener.onLockedTap();
         return true;
     }
 
@@ -162,6 +168,13 @@ public abstract class BaseInput<T extends BaseInput.Listener> extends GestureDet
         }
 
         default void onDoubleTap() {
+        }
+
+        default void onDoubleTap(float x) {
+            onDoubleTap();
+        }
+
+        default void onLockedTap() {
         }
 
         default boolean isSeekTapArea(float x) {

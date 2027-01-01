@@ -94,12 +94,23 @@ public final class TouchInput extends BaseInput<TouchInput.Listener> implements 
         return e.getPointerCount() > 1;
     }
 
+    // 边缘判定按视频视图自身尺寸与视图内坐标：旋转/分屏时 raw 坐标与屏幕宽高
+    // 口径不一致会判错边；视图尺寸未就绪时才回退屏幕口径
     private boolean isEdgeTouch(MotionEvent e) {
-        return ResUtil.isEdge(activity, e, ResUtil.dp2px(24));
+        int edge = ResUtil.dp2px(24);
+        int width = videoView.getWidth();
+        int height = videoView.getHeight();
+        if (width <= 0 || height <= 0) return ResUtil.isEdge(activity, e, edge);
+        return e.getX() < edge || e.getX() > width - edge || e.getY() < edge || e.getY() > height - edge;
+    }
+
+    private int viewWidth() {
+        int width = videoView.getWidth();
+        return width > 0 ? width : ResUtil.getScreenWidth(activity);
     }
 
     private boolean isOuterQuarter(MotionEvent e) {
-        int quarter = ResUtil.getScreenWidth(activity) / 4;
+        int quarter = viewWidth() / 4;
         return e.getX() <= quarter || e.getX() >= quarter * 3;
     }
 
@@ -146,8 +157,16 @@ public final class TouchInput extends BaseInput<TouchInput.Listener> implements 
     }
 
     @Override
+    // 单击/双击不挡边缘 24dp（左边缘单击也要能弹频道列表），边缘只挡滑动/长按/甩动；
+    // 锁屏时不接受普通单击（左半弹列表换台、长按收藏等全部失效），只走锁屏专用单击
+    @Override
     protected boolean acceptTap(MotionEvent e) {
-        return !multiTouch && !isMultiTouch(e) && !isEdgeTouch(e) && !scaling;
+        return !locked && !multiTouch && !isMultiTouch(e) && !scaling;
+    }
+
+    @Override
+    protected boolean acceptLockedTap(MotionEvent e) {
+        return locked && !multiTouch && !isMultiTouch(e) && !scaling;
     }
 
     @Override
@@ -180,7 +199,7 @@ public final class TouchInput extends BaseInput<TouchInput.Listener> implements 
         if ((float) Math.sqrt(distanceX * distanceX + distanceY * distanceY) < ResUtil.dp2px(20)) return ScrollAction.PENDING;
         if (distanceX >= distanceY) return ScrollAction.SEEK;
         if (!isOuterQuarter(event)) return ScrollAction.NONE;
-        return event.getX() > ResUtil.getScreenWidth(activity) / 2 ? ScrollAction.VOLUME : ScrollAction.BRIGHTNESS;
+        return event.getX() > viewWidth() / 2 ? ScrollAction.VOLUME : ScrollAction.BRIGHTNESS;
     }
 
     private void animateVerticalFling(MotionEvent e1, MotionEvent e2) {

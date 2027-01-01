@@ -213,6 +213,33 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
         mBinding.control.action.speed.setOnLongClickListener(view -> onSpeedLong());
         mBinding.control.action.getRoot().setOnTouchListener(this::onActionTouch);
         mBinding.video.setOnTouchListener((view, event) -> mInput.onTouchEvent(event));
+        // 频道列表盖住左半屏时，点列表空白处也能关列表（条目点击由条目自己消费，不经过这里）
+        View.OnTouchListener closeOnEmptyTap = new View.OnTouchListener() {
+            private float downX;
+            private float downY;
+            private long downAt;
+
+            @Override
+            public boolean onTouch(View view, MotionEvent event) {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    downX = event.getX();
+                    downY = event.getY();
+                    downAt = event.getEventTime();
+                } else if (event.getActionMasked() == MotionEvent.ACTION_UP
+                        && event.getEventTime() - downAt < 300
+                        && Math.abs(event.getX() - downX) < ResUtil.dp2px(12)
+                        && Math.abs(event.getY() - downY) < ResUtil.dp2px(12)
+                        && isVisible(mBinding.recycler)) {
+                    hideUI();
+                    return true;
+                }
+                return false;
+            }
+        };
+        mBinding.recycler.setOnTouchListener(closeOnEmptyTap);
+        mBinding.group.setOnTouchListener(closeOnEmptyTap);
+        mBinding.channel.setOnTouchListener(closeOnEmptyTap);
+        mBinding.epgData.setOnTouchListener(closeOnEmptyTap);
     }
 
     private void setRecyclerView() {
@@ -371,6 +398,7 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
     }
 
     private void onLock() {
+        if (!isLock()) hideUI();
         setLock(!isLock());
         setRequestedOrientation(getLockOrient());
         mInput.setLock(isLock());
@@ -470,7 +498,11 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
     }
 
     private void showUI() {
-        if (isVisible(mBinding.recycler) || mGroupAdapter.getItemCount() == 0) return;
+        if (isVisible(mBinding.recycler)) return;
+        if (mGroupAdapter.getItemCount() == 0) {
+            Notify.show(R.string.error_empty);
+            return;
+        }
         mBinding.recycler.setVisibility(View.VISIBLE);
         mBinding.channel.requestFocus();
         setPosition();
@@ -596,6 +628,7 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
     @Override
     public void onItemClick(Group item) {
+        if (isLock()) return;
         mLive.selectGroup(item);
         scrollToPosition(mBinding.channel, Math.max(item.getPosition(), 0));
         if (!item.isKeep() || ++count < 5 || mHides.isEmpty()) return;
@@ -606,13 +639,14 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
     @Override
     public void onItemClick(Channel item) {
+        if (isLock()) return;
         if (!item.getData(mViewModel.getZoneId()).getList().isEmpty() && item.isSelected() && mChannel != null && mChannel.equals(item) && mChannel.getGroup().equals(mGroup)) showEpg(item);
         else if (mGroup != null) mLive.selectChannel(item.group(mGroup));
     }
 
     @Override
     public boolean onLongClick(Channel item) {
-        if (mGroup.isHidden()) return false;
+        if (isLock() || mGroup.isHidden()) return false;
         boolean exist = Keep.exist(item.getName());
         Notify.show(exist ? R.string.keep_del : R.string.keep_add);
         if (exist) delKeep(item);
@@ -623,6 +657,7 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
     @Override
     public void onItemClick(EpgData item) {
+        if (isLock()) return;
         mLive.selectEpg(item, player().getPosition());
     }
 
@@ -1172,13 +1207,25 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
     @Override
     public void onSingleTap(float x) {
+        // 列表打开时点暴露区（哪怕在右半）只关列表，不再关列表+弹控制栏二合一
+        if (isVisible(mBinding.recycler)) {
+            hideUI();
+            hideInfo();
+            return;
+        }
         if (x < mBinding.video.getWidth() / 2f) onToggleChannel();
         else onToggleControl();
     }
 
+    // 双击与单击同分区：左半频道列表、右半控制栏
     @Override
-    public void onDoubleTap() {
-        if (isVisible(mBinding.recycler)) hideUI();
+    public void onDoubleTap(float x) {
+        onSingleTap(x);
+    }
+
+    // 锁屏单击只显隐控制栏（露出解锁按钮），不弹频道列表
+    @Override
+    public void onLockedTap() {
         if (isVisible(mBinding.control.getRoot())) hideControl();
         else showControl();
     }
