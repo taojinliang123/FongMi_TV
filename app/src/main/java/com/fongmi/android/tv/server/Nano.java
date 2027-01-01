@@ -24,6 +24,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import fi.iki.elonen.NanoHTTPD;
 
@@ -44,7 +48,40 @@ public class Nano extends NanoHTTPD {
     Nano(int port, Server owner) {
         super(port);
         this.owner = owner;
+        // DefaultAsyncRunner spawns an unbounded thread per connection; a
+        // paused TV / slow-loris clients could exhaust the process. Bound
+        // it generously (cast proxy + local streams + spiders share it)
+        // and drop connections beyond the cap instead of queueing forever.
+        setAsyncRunner(new BoundedRunner());
         addProcess();
+    }
+
+    private static final class BoundedRunner implements AsyncRunner {
+        private final ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                8, 96, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(128),
+                runnable -> {
+                    Thread thread = new Thread(runnable, "nano-httpd");
+                    thread.setDaemon(true);
+                    return thread;
+                });
+
+        @Override
+        public void exec(ClientHandler clientHandler) {
+            try {
+                executor.execute(clientHandler);
+            } catch (RejectedExecutionException e) {
+                clientHandler.close();
+            }
+        }
+
+        @Override
+        public void closed(ClientHandler clientHandler) {
+        }
+
+        @Override
+        public void closeAll() {
+            executor.shutdownNow();
+        }
     }
 
     private void addProcess() {

@@ -16,7 +16,6 @@ import org.jupnp.model.types.UnsignedIntegerFourBytes;
 import org.jupnp.model.types.UnsignedIntegerTwoBytes;
 import org.jupnp.support.contentdirectory.DIDLParser;
 import org.jupnp.support.model.DIDLContent;
-import org.jupnp.support.model.DIDLObject;
 import org.jupnp.support.model.ProtocolInfo;
 import org.jupnp.support.model.Res;
 import org.jupnp.support.model.item.VideoItem;
@@ -87,6 +86,7 @@ public final class DLNACast {
         };
         pending.watchdog = watchdog;
         App.post(watchdog, timeoutMs);
+        try {
         control.execute(new ActionCallback(invocation) {
             @Override
             public void success(ActionInvocation i) {
@@ -102,6 +102,13 @@ public final class DLNACast {
                 });
             }
         });
+        } catch (RuntimeException e) {
+            // A synchronous throw from the UPnP stack must surface as a
+            // failure callback, not crash the caller (dialog/session).
+            App.post(() -> {
+                if (pending.finish()) result.failure(message(e.getMessage()));
+            });
+        }
         return pending;
     }
 
@@ -121,13 +128,36 @@ public final class DLNACast {
     }
 
     public static Object volumeInput(int volume) {
-        return new UnsignedIntegerTwoBytes(Math.max(0, Math.min(100, volume)));
+        return new UnsignedIntegerTwoBytes(Math.max(0, volume));
+    }
+
+    public static boolean hasAction(RemoteService service, String name) {
+        try {
+            return service != null && service.getAction(name) != null;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Declared Volume range of the renderer (not every TV uses 0-100); defaults to 0-100. */
+    public static int[] volumeRange(RemoteService rendering) {
+        try {
+            org.jupnp.model.meta.StateVariable<?> variable = rendering == null ? null : rendering.getStateVariable("Volume");
+            org.jupnp.model.meta.StateVariableAllowedValueRange range = variable == null ? null : variable.getTypeDetails().getAllowedValueRange();
+            if (range != null) {
+                long min = range.getMinimum();
+                long max = range.getMaximum();
+                if (max > min) return new int[]{(int) Math.max(0, min), (int) Math.min(65535, max)};
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return new int[]{0, 100};
     }
 
     public static String formatMs(long ms) {
-        if (ms <= 0) return "00:00:00";
+        if (ms <= 0) return "00:00:00.000";
         long s = ms / 1000;
-        return String.format(Locale.US, "%02d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60);
+        return String.format(Locale.US, "%02d:%02d:%02d.%03d", s / 3600, (s % 3600) / 60, s % 60, ms % 1000);
     }
 
     /** Parses DLNA REL_TIME / duration values ("H:MM:SS[.fff]", "NOT_IMPLEMENTED", …); -1 when unknown. */
@@ -147,20 +177,21 @@ public final class DLNACast {
      * DIDL metadata for the renderer. protocolInfo carries the real mime
      * type (a hard-coded video/* makes some TVs refuse HLS/DASH), an
      * external subtitle is offered as a second res (best effort: DLNA has
-     * no standard subtitle channel and many TVs ignore it), and the header
-     * JSON stays in description for renderers that understand it — the
-     * reliable header path is the phone-side CastProxy, not this field.
+     * no standard subtitle channel and many TVs ignore it).
      */
     public static String buildMetaData(CastVideo video, String effectiveUrl, String effectiveSubtitleUrl) {
         try {
             DIDLContent content = new DIDLContent();
-            Res res = new Res(new ProtocolInfo(protocolInfo(video, effectiveUrl)), 0L, effectiveUrl);
+            Res res = new Res(new ProtocolInfo(protocolInfo(video, effectiveUrl)), Math.max(0, video.size()), effectiveUrl);
             if (video.duration() > 0) res.setDuration(formatMs(video.duration()));
             VideoItem item = new VideoItem("0", "-1", video.name(), "", res);
             if (effectiveSubtitleUrl != null && !effectiveSubtitleUrl.isEmpty()) {
                 item.addResource(new Res(new ProtocolInfo("http-get:*:" + subtitleMime(video) + ":*"), 0L, effectiveSubtitleUrl));
             }
-            if (!video.headers().isEmpty()) item.addProperty(new DIDLObject.Property.DC.DESCRIPTION(App.gson().toJson(video.headers())));
+            // Headers are deliberately NOT embedded in the DIDL description:
+            // they can carry Cookie/Authorization and DIDL travels in clear
+            // text to (and is often logged by) the renderer. The phone-side
+            // CastProxy is the only header path.
             content.addItem(item);
             return new DIDLParser().generate(content);
         } catch (Exception e) {
@@ -178,8 +209,9 @@ public final class DLNACast {
     }
 
     public static String mimeType(CastVideo video, String url) {
-        String format = video.format();
-        if (format != null && format.contains("/")) return format.split(";")[0].trim();
+        // The URL extension wins over the declared format: sources often
+        // mislabel format (e.g. an .mpd declared video/mp4), and a wrong
+        // mime makes TVs refuse the stream outright.
         String path = url == null ? "" : url.split("[?#]")[0].toLowerCase(Locale.US);
         if (path.endsWith(".m3u8") || path.endsWith(".m3u")) return "application/vnd.apple.mpegurl";
         if (path.endsWith(".mpd")) return "application/dash+xml";
@@ -193,10 +225,24 @@ public final class DLNACast {
         if (path.endsWith(".mp3")) return "audio/mpeg";
         if (path.endsWith(".m4a") || path.endsWith(".aac")) return "audio/mp4";
         if (path.endsWith(".flac")) return "audio/flac";
+        String format = video == null ? null : video.format();
+        if (format != null && format.contains("/")) return format.split(";")[0].trim().toLowerCase(Locale.US);
         return "video/*";
     }
 
+    public static boolean isDash(CastVideo video, String url) {
+        return "application/dash+xml".equals(mimeType(video, url));
+    }
+
+    public static boolean isHls(CastVideo video, String url) {
+        return "application/vnd.apple.mpegurl".equals(mimeType(video, url));
+    }
+
     private static String protocolInfo(CastVideo video, String url) {
-        return "http-get:*:" + mimeType(video, url) + ":DLNA.ORG_OP=01;DLNA.ORG_CI=0";
+        // OP digits are time-seek/range support. Claiming range support for
+        // HLS/DASH/live makes some TVs issue Range requests the playlist
+        // endpoint cannot honour and then refuse to play.
+        String op = video.live() || isHls(video, url) || isDash(video, url) ? "00" : "11";
+        return "http-get:*:" + mimeType(video, url) + ":DLNA.ORG_OP=" + op + ";DLNA.ORG_CI=0";
     }
 }

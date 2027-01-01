@@ -15,9 +15,6 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.CastVideo;
 import com.fongmi.android.tv.databinding.DialogCastControlBinding;
 import com.fongmi.android.tv.dlna.DLNACastSession;
-import com.fongmi.android.tv.player.PlayerManager;
-import com.fongmi.android.tv.server.Server;
-import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.Util;
 
@@ -29,15 +26,25 @@ import com.fongmi.android.tv.utils.Util;
  */
 public class CastControlDialog extends BaseBottomSheetDialog implements DLNACastSession.Listener {
 
+    private static final String TAG = "cast_control";
+    private static boolean showing;
+
     private DialogCastControlBinding binding;
-    private String sourceUrl;
     private boolean seeking;
     private boolean volumeSeeking;
     private boolean ended;
 
     public static void show(FragmentActivity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (activity.getSupportFragmentManager().isStateSaved()) return;
+        if (showing) return;
         for (Fragment f : activity.getSupportFragmentManager().getFragments()) if (f instanceof CastControlDialog) return;
-        new CastControlDialog().show(activity.getSupportFragmentManager(), null);
+        showing = true;
+        try {
+            new CastControlDialog().show(activity.getSupportFragmentManager(), TAG);
+        } catch (IllegalStateException e) {
+            showing = false;
+        }
     }
 
     @Override
@@ -47,9 +54,19 @@ public class CastControlDialog extends BaseBottomSheetDialog implements DLNACast
 
     @Override
     protected void initView() {
+        showing = true;
         DLNACastSession session = DLNACastSession.get();
         CastVideo video = session.getVideo();
-        sourceUrl = video == null ? null : video.url();
+        if (!session.isActive()) {
+            // Session ended while this dialog was being (re)created
+            // (rotation/background): local resume was already handled by
+            // the session; just surface the outcome and close.
+            DLNACastSession.Ended endedRecord = session.consumeEnded();
+            ended = true;
+            if (endedRecord != null && endedRecord.message() != null) Notify.show(endedRecord.message());
+            dismissAllowingStateLoss();
+            return;
+        }
         if (session.getDevice() != null) binding.title.setText(getString(R.string.cast_control_title, session.getDevice().getDisplayName()));
         if (video != null) binding.name.setText(video.name());
         session.addListener(this);
@@ -115,17 +132,17 @@ public class CastControlDialog extends BaseBottomSheetDialog implements DLNACast
                 : session.getState() == DLNACastSession.State.BUFFERING || session.getState() == DLNACastSession.State.STARTING
                 ? R.string.cast_buffering : R.string.cast_playing);
         long duration = session.getDurationMs();
-        boolean seekable = duration > 0;
+        boolean seekable = duration > 0 && session.hasSeekControl();
         binding.seek.setEnabled(seekable);
         if (!seeking) {
             binding.seek.setProgress(seekable ? (int) Math.min(1000, session.getPositionMs() * 1000 / duration) : 0);
             binding.position.setText(Util.timeMs(session.getPositionMs()));
         }
         binding.duration.setText(seekable ? Util.timeMs(duration) : "--:--");
-        boolean volume = session.hasVolumeControl() && session.getVolume() >= 0;
+        boolean volume = session.hasVolumeControl();
         binding.volume.setEnabled(volume);
         binding.volumeLabel.setText(volume ? getString(R.string.cast_volume) : getString(R.string.cast_volume_unsupported));
-        if (volume && !volumeSeeking) binding.volume.setProgress(session.getVolume());
+        if (volume && !volumeSeeking && session.getVolume() >= 0) binding.volume.setProgress(session.getVolume());
     }
 
     @Override
@@ -135,9 +152,11 @@ public class CastControlDialog extends BaseBottomSheetDialog implements DLNACast
 
     @Override
     public void onSessionEnded(boolean resumeLocal, long positionMs, String message) {
+        // Local resume is owned by the session (it must happen even when
+        // this dialog is closed); here we only surface and close.
         ended = true;
+        DLNACastSession.get().consumeEnded();
         if (message != null) Notify.show(message);
-        if (resumeLocal) resumeLocal(positionMs);
         dismissAllowingStateLoss();
     }
 
@@ -147,17 +166,9 @@ public class CastControlDialog extends BaseBottomSheetDialog implements DLNACast
         refresh();
     }
 
-    private void resumeLocal(long positionMs) {
-        PlaybackService service = Server.get().getService();
-        PlayerManager player = service == null ? null : service.player();
-        if (player == null || player.isReleased() || player.isEmpty()) return;
-        if (sourceUrl != null && !sourceUrl.equals(player.getUrl())) return;
-        if (player.isLive()) player.play();
-        else player.replay(positionMs);
-    }
-
     @Override
     public void onDestroyView() {
+        showing = false;
         DLNACastSession.get().removeListener(this);
         super.onDestroyView();
         binding = null;

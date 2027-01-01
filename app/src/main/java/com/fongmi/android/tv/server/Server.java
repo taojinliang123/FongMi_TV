@@ -11,6 +11,8 @@ public class Server {
     private volatile Nano nano;
     private int keepAlive;
     private boolean stopDeferred;
+    private PlaybackService deferredService;
+    private Nano deferredNano;
 
     private static class Loader {
         static volatile Server INSTANCE = new Server();
@@ -73,18 +75,32 @@ public class Server {
     }
 
     public void releaseKeepAlive() {
-        boolean stop;
+        PlaybackService expectedService;
+        Nano expectedNano;
         synchronized (this) {
             if (keepAlive > 0) keepAlive--;
-            stop = keepAlive == 0 && stopDeferred;
+            if (keepAlive > 0 || !stopDeferred) return;
+            expectedService = deferredService;
+            expectedNano = deferredNano;
             stopDeferred = false;
+            deferredService = null;
+            deferredNano = null;
         }
-        if (stop) stop();
+        // The deferred stop belongs to the page that requested it. If a
+        // new playback page has since registered its service (e.g. the
+        // user re-entered and stopped the cast from there), stopping now
+        // would kill the new page's service/server before local resume.
+        synchronized (this) {
+            if (service != expectedService || nano != expectedNano) return;
+        }
+        stop();
     }
 
     public synchronized void stop() {
         if (keepAlive > 0) {
             stopDeferred = true;
+            deferredService = service;
+            deferredNano = nano;
             return;
         }
         LogSession.get().stop();

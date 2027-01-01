@@ -161,8 +161,11 @@ public class Source {
         boolean exit;
         synchronized (this) {
             if (keepAlive > 0) keepAlive--;
-            stop = keepAlive == 0 && stopDeferred && deferredSequence == sequence;
-            exit = keepAlive == 0 && exitDeferred && deferredSequence == sequence;
+            // Only the last holder settles a deferred stop/exit; an
+            // earlier release must not swallow it for other holders.
+            if (keepAlive > 0) return;
+            stop = stopDeferred && deferredSequence == sequence;
+            exit = exitDeferred && deferredSequence == sequence;
             stopDeferred = false;
             exitDeferred = false;
         }

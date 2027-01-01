@@ -719,6 +719,13 @@
     <string name="cast_danmaku_notice">Danmaku cannot be cast and will not show on the TV.</string>
     <string name="cast_speed_notice">Playback speed is not carried over; the TV plays at 1x.</string>
     <string name="cast_episode_changed">The episode changed while searching. Please reopen casting.</string>
+    <string name="cast_tv_offline">The TV went offline; continuing on this device.</string>
+    <string name="cast_stop_unconfirmed">The TV did not confirm stopping and may still be playing.</string>
+    <string name="cast_pause_unsupported">This TV does not support pausing from the phone.</string>
+    <string name="cast_seek_unsupported">This TV does not support seeking from the phone.</string>
+    <string name="cast_local_blocked">Casting to the TV; stop casting to play on this device.</string>
+    <string name="cast_already_casting">Already casting to a device.</string>
+    <string name="cast_app_cancel_unconfirmed">Casting may already have started on the device; local playback stays paused.</string>
     <string name="device_sync_history_title">Sync history</string>
     <string name="device_sync_keep_title">Sync favorites</string>
     <string name="error_mpv_runtime">MPV is unavailable. Using ExoPlayer: %1$s</string>

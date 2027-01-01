@@ -31,7 +31,9 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
     private static final UDAServiceType AVT_TYPE = new UDAServiceType("AVTransport", 1);
     private static final UDAServiceType RENDERING_TYPE = new UDAServiceType("RenderingControl", 1);
     /** Keep discovery warm briefly after the dialog closes so reopening does not cold-search. */
-    private static final long WARM_MS = 60_000;
+    private static final long WARM_MS = 15_000;
+    private static final long BIND_TIMEOUT_MS = 10_000;
+    private static final long SEARCH_MIN_INTERVAL_MS = 2_000;
 
     private final Set<DeviceListener> listeners = new CopyOnWriteArraySet<>();
     private final Runnable warmRelease = this::releaseIfIdle;
@@ -40,6 +42,9 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
     private Context appContext;
     private boolean bound;
     private int sessionHolds;
+    private long lastSearchAt;
+    private int bindAttempt;
+    private final Runnable bindWatchdog = this::onBindTimeout;
 
     public static DLNACastManager get() {
         return Loader.INSTANCE;
@@ -53,6 +58,13 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
 
     @Override
     public void remoteDeviceAdded(Registry registry, RemoteDevice device) {
+        if (isRenderer(device)) notifyAdded(Device.get(device));
+    }
+
+    @Override
+    public void remoteDeviceUpdated(Registry registry, RemoteDevice device) {
+        // Already-registered devices answer a fresh search with an update,
+        // not an add; without this a refresh empties the list for good.
         if (isRenderer(device)) notifyAdded(Device.get(device));
     }
 
@@ -103,22 +115,46 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
         App.removeCallbacks(warmRelease);
         if (bound && upnpService != null) search();
         else if (!bound) bind(appContext);
+        // bound but never connected: the watchdog below rebinds instead of
+        // leaving discovery permanently dead with no error.
     }
 
     public void search() {
-        if (upnpService != null) upnpService.getControlPoint().search(new STAllHeader());
+        if (upnpService == null) return;
+        long now = System.currentTimeMillis();
+        if (now - lastSearchAt < SEARCH_MIN_INTERVAL_MS) return;
+        lastSearchAt = now;
+        try {
+            upnpService.getControlPoint().search(new STAllHeader());
+        } catch (RuntimeException ignored) {
+        }
     }
 
     public List<Device> getRegistered() {
         if (upnpService == null) return List.of();
         return upnpService.getRegistry().getDevices(RENDERER_TYPE).stream()
-                .map(d -> (RemoteDevice) d).filter(DLNACastManager::isRenderer)
+                .filter(RemoteDevice.class::isInstance).map(RemoteDevice.class::cast)
+                .filter(DLNACastManager::isRenderer)
                 .map(Device::get).collect(Collectors.toList());
     }
 
     public RemoteDevice findDevice(Device bean) {
-        if (upnpService == null) return null;
-        return upnpService.getRegistry().getDevices(RENDERER_TYPE).stream().filter(d -> d.getIdentity().getUdn().getIdentifierString().equals(bean.getUuid())).map(d -> (RemoteDevice) d).findFirst().orElse(null);
+        if (upnpService == null || bean == null) return null;
+        return upnpService.getRegistry().getDevices(RENDERER_TYPE).stream()
+                .filter(RemoteDevice.class::isInstance).map(RemoteDevice.class::cast)
+                .filter(d -> d.getIdentity().getUdn().getIdentifierString().equals(bean.getUuid()))
+                .findFirst().orElse(null);
+    }
+
+    /** TV's LAN address from its descriptor URL, for binding the cast proxy to that device. */
+    public String findDeviceIp(Device bean) {
+        RemoteDevice device = findDevice(bean);
+        try {
+            return device == null || device.getIdentity().getDescriptorURL() == null
+                    ? null : device.getIdentity().getDescriptorURL().getHost();
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     public RemoteService findAVTransport(Device bean) {
@@ -158,12 +194,35 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
 
     private void releaseIfIdle() {
         if (!listeners.isEmpty() || sessionHolds > 0 || appContext == null) return;
+        App.removeCallbacks(bindWatchdog);
         detach();
         unbind(appContext);
     }
 
     private void bind(Context context) {
-        bound = context.bindService(new Intent(context, DLNACastService.class), this, Context.BIND_AUTO_CREATE);
+        try {
+            bound = context.bindService(new Intent(context, DLNACastService.class), this, Context.BIND_AUTO_CREATE);
+        } catch (RuntimeException e) {
+            bound = false;
+        }
+        if (bound) {
+            int attempt = ++bindAttempt;
+            App.post(bindWatchdog, BIND_TIMEOUT_MS);
+            // App.post replaces callbacks for the same runnable; the
+            // attempt counter keeps a stale watchdog from rebinding a
+            // healthy newer binding.
+            bindWatchdogAttempt = attempt;
+        }
+    }
+
+    private int bindWatchdogAttempt;
+
+    private void onBindTimeout() {
+        if (upnpService != null || !bound || appContext == null) return;
+        if (bindWatchdogAttempt != bindAttempt) return;
+        // Binding never called back: tear it down and try once more.
+        unbind(appContext);
+        if (!listeners.isEmpty() || sessionHolds > 0) bind(appContext);
     }
 
     private void unbind(Context context) {
@@ -176,6 +235,7 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
     }
 
     private void attach(AndroidUpnpService service) {
+        App.removeCallbacks(bindWatchdog);
         detach();
         upnpService = service;
         upnpService.getRegistry().addListener(this);

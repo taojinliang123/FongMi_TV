@@ -693,6 +693,13 @@
     <string name="cast_danmaku_notice">弹幕无法投屏，电视上不会显示。</string>
     <string name="cast_speed_notice">倍速不会带到电视，电视以 1 倍速播放。</string>
     <string name="cast_episode_changed">搜索期间已切换集数，请重新打开投屏。</string>
+    <string name="cast_tv_offline">电视已离线，继续在本机播放。</string>
+    <string name="cast_stop_unconfirmed">电视未确认停止，可能仍在播放。</string>
+    <string name="cast_pause_unsupported">此电视不支持在手机上暂停。</string>
+    <string name="cast_seek_unsupported">此电视不支持在手机上拖动进度。</string>
+    <string name="cast_local_blocked">正在投屏到电视，停止投屏后才能在本机播放。</string>
+    <string name="cast_already_casting">已在投屏到设备。</string>
+    <string name="cast_app_cancel_unconfirmed">设备可能已开始播放，本机保持暂停。</string>
     <string name="device_sync_history_title">同步历史</string>
     <string name="device_sync_keep_title">同步收藏</string>
     <string name="error_mpv_runtime">MPV 无法使用，改用 ExoPlayer：%1$s</string>

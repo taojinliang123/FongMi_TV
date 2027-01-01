@@ -43,9 +43,15 @@ public abstract class DeviceDialog extends BaseBottomSheetDialog implements Devi
     private boolean networkDenied;
     private boolean scanning;
     private boolean dlnaScanning;
+    private long lastRefreshAt;
     private final Runnable dlnaTimeout = () -> {
         dlnaScanning = false;
-        if (getView() != null) showState();
+        if (getView() == null) return;
+        // Devices that registered silently during the window still count.
+        if (includeDlnaDevices() && !networkDenied) {
+            for (Device device : DLNACastManager.get().getRegistered()) onFind(device);
+        }
+        showState();
     };
 
     protected boolean includeAppDevices() {
@@ -87,10 +93,17 @@ public abstract class DeviceDialog extends BaseBottomSheetDialog implements Devi
     }
 
     private void onRefresh(View view) {
+        long now = System.currentTimeMillis();
+        if (now - lastRefreshAt < 3000) return;
+        lastRefreshAt = now;
         requestLocalNetwork(() -> {
             scanTask.stop();
             devices.clear();
-            discoverDevices(false);
+            // Re-fill from the registry snapshot and the stored app
+            // devices: clearing without refilling made already-found
+            // TVs vanish until their next announcement.
+            devices.addAll(Device.getAll().stream().filter(this::accepts).toList());
+            discoverDevices(true);
         });
     }
 
@@ -105,6 +118,12 @@ public abstract class DeviceDialog extends BaseBottomSheetDialog implements Devi
         if (networkDenied) {
             scanTask.stop();
             scanning = false;
+            dlnaScanning = false;
+            App.removeCallbacks(dlnaTimeout);
+            // Warm/registered DLNA devices must not stay listed (or be
+            // castable) once local-network permission is denied.
+            devices.removeIf(Device::isDLNA);
+            if (adapter != null) adapter.setItems(devices.stream().sorted().toList());
         }
         showState();
         if (allGranted) action.run();
@@ -149,8 +168,6 @@ public abstract class DeviceDialog extends BaseBottomSheetDialog implements Devi
             dlnaScanning = true;
             App.post(dlnaTimeout, 10_000);
             DLNACastManager.get().init(requireActivity());
-            // On refresh only fresh announcements count: re-adding the
-            // registry snapshot resurrects TVs that are already gone.
             if (includeRegistered) for (Device device : DLNACastManager.get().getRegistered()) onFind(device);
             showState();
         }
@@ -212,6 +229,7 @@ public abstract class DeviceDialog extends BaseBottomSheetDialog implements Devi
 
     @Override
     public void onDeviceAdded(Device device) {
+        if (networkDenied) return;
         onFind(device);
     }
 

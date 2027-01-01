@@ -722,8 +722,46 @@ public class PlayerManager implements ParseCallback {
         effects.previewAudioSetting(original);
     }
 
+    // While a DLNA cast session is live the TV owns playback; a local
+    // play (manual tap, episode switch autoplay) would double-play.
+    // The cast layer flips this and resumes through resumeFromCast().
+    private static volatile boolean castActive;
+    private static volatile long castBlockToastAt;
+
+    public static void setCastActive(boolean active) {
+        castActive = active;
+    }
+
+    public static boolean isCastActive() {
+        return castActive;
+    }
+
     public void play() {
+        if (castActive) {
+            long now = System.currentTimeMillis();
+            if (now - castBlockToastAt > 3000) {
+                castBlockToastAt = now;
+                Notify.show(R.string.cast_local_blocked);
+            }
+            return;
+        }
         player.play();
+    }
+
+    /** Local resume when a cast session ends; bypasses the cast guard. */
+    public void resumeFromCast(long positionMs, boolean live, boolean wasPlaying, boolean foreground) {
+        if (live) {
+            if (wasPlaying && foreground) player.play();
+            return;
+        }
+        if (positionMs > 0) {
+            if (timeshift.isActive()) timeshift.seekTo(positionMs);
+            else player.seekTo(positionMs);
+        }
+        // Never start sounding from the background, and never turn a
+        // pre-cast pause into playback: position is restored either way.
+        if (wasPlaying && foreground) player.play();
+        else player.pause();
     }
 
     public void pause() {

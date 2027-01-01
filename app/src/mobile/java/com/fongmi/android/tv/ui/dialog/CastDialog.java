@@ -37,6 +37,11 @@ import okhttp3.Response;
 
 public class CastDialog extends DeviceDialog {
 
+    private static final String TAG = "cast_dialog";
+    private static boolean showing;
+    /** App-device cast has no session object; remember it so a second cast cannot double-play. */
+    private static volatile String appCastUrl;
+
     private final OkHttpClient client;
 
     private CastVideo video;
@@ -73,20 +78,36 @@ public class CastDialog extends DeviceDialog {
         String id = history.getVodId();
         String fd = history.getVodId();
         if (fd.startsWith("/")) fd = Server.get().getAddress() + "/file" + fd.replace(Path.rootPath(), "");
-        if (fd.startsWith("file")) fd = Server.get().getAddress() + "/" + fd.replace(Path.rootPath(), "").replace("://", "");
+        if (fd.startsWith("file")) fd = Server.get().getAddress() + "/" + CastVideo.encodePath(fd.replace(Path.rootPath(), "").replace("://", ""));
         if (fd.contains("127.0.0.1")) fd = fd.replace("127.0.0.1", Util.getIp());
         requireArguments().putString("history", history.toString().replace(id, fd));
         return this;
     }
 
     public void show(FragmentActivity activity) {
-        // A cast session is already running: the cast entry becomes its remote control.
-        if (DLNACastSession.get().isActive() && !DLNACastSession.get().isStarting()) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (activity.getSupportFragmentManager().isStateSaved()) return;
+        // A cast session is already running (including still starting):
+        // the cast entry becomes its remote control, never a second
+        // device list that could start a parallel cast.
+        if (DLNACastSession.get().isActive()) {
             CastControlDialog.show(activity);
             return;
         }
+        if (showing) return;
         for (Fragment f : activity.getSupportFragmentManager().getFragments()) if (f instanceof CastDialog) return;
-        show(activity.getSupportFragmentManager(), null);
+        showing = true;
+        try {
+            show(activity.getSupportFragmentManager(), TAG);
+        } catch (IllegalStateException e) {
+            showing = false;
+        }
+    }
+
+    @Override
+    public void onDestroyView() {
+        showing = false;
+        super.onDestroyView();
     }
 
     @Override
@@ -96,6 +117,7 @@ public class CastDialog extends DeviceDialog {
 
     @Override
     protected void initView() {
+        showing = true;
         Bundle args = requireArguments();
         fm = args.getBoolean("app");
         video = App.gson().fromJson(args.getString("video"), CastVideo.class);
@@ -125,16 +147,35 @@ public class CastDialog extends DeviceDialog {
      * local playback kept going while devices were searched, and may even
      * have advanced to the next episode.
      */
-    private CastVideo freshVideo(PlayerManager player) {
-        if (player == null) return video;
-        return CastVideo.create(player, fm ? player.getPosition() : C.TIME_UNSET);
-    }
-
     private void cast(Device item) {
         if (!accepts(item)) return;
+        if (DLNACastSession.get().isActive()) {
+            dismissAllowingStateLoss();
+            FragmentActivity activity = getActivity();
+            if (activity != null) CastControlDialog.show(activity);
+            return;
+        }
         PlayerManager player = currentPlayer();
-        CastVideo fresh = freshVideo(player);
-        if (!item.isDLNA() && player != null && video != null && !fresh.url().equals(video.url())) {
+        if (player == null) {
+            // Never cast the stale snapshot captured when the dialog opened.
+            Notify.show(R.string.cast_episode_changed);
+            return;
+        }
+        if (fm == player.isLive()) {
+            // Player no longer matches this dialog (vod vs live): it is a
+            // different page/episode than the one that opened casting.
+            Notify.show(R.string.cast_episode_changed);
+            return;
+        }
+        if (appCastUrl != null) {
+            if (appCastUrl.equals(player.getUrl()) && !player.isPlaying()) {
+                Notify.show(R.string.cast_already_casting);
+                return;
+            }
+            appCastUrl = null;
+        }
+        CastVideo fresh = CastVideo.create(player, fm ? player.getPosition() : C.TIME_UNSET);
+        if (!item.isDLNA() && video != null && !fresh.originalUrl().equals(video.originalUrl())) {
             // App casting sends the history captured with the dialog; if the
             // episode changed underneath, that would cast the old episode.
             Notify.show(R.string.cast_episode_changed);
@@ -157,11 +198,18 @@ public class CastDialog extends DeviceDialog {
             @Override
             public void onStarted(List<String> notices) {
                 resumeOnCancel = false;
+                pausedPlayer = null;
                 if (!completeOperation(id)) return;
                 FragmentActivity activity = getActivity();
-                dismiss();
+                dismissAllowingStateLoss();
                 if (!notices.isEmpty()) Notify.show(String.join("\n", notices));
-                if (activity != null) CastControlDialog.show(activity);
+                // Backgrounded/state-saved: showing a dialog now would
+                // crash; the session is live and the cast entry reopens
+                // its control when the user returns.
+                if (activity != null && !activity.isFinishing()
+                        && !activity.getSupportFragmentManager().isStateSaved()) {
+                    CastControlDialog.show(activity);
+                }
             }
 
             @Override
@@ -173,6 +221,11 @@ public class CastDialog extends DeviceDialog {
     }
 
     private void castApp(Device item, int id, PlayerManager player) {
+        // Pause local while pending, like DLNA: otherwise both sides play
+        // until the app device answers.
+        pausedPlayer = player;
+        resumeOnCancel = player != null && player.isPlaying();
+        if (player != null) player.pause();
         Callback callback = getCallback(id, player);
         appCall = OkHttp.newCall(client, item.getIp().concat("/action?do=cast"), buildBody(player));
         appCall.enqueue(callback);
@@ -188,10 +241,20 @@ public class CastDialog extends DeviceDialog {
     protected void onOperationCancelled() {
         // Dialog closed/rotated while pending: cancel the whole chain so
         // it cannot complete behind the user's back (double/half cast).
+        boolean appPending = appCall != null;
         if (appCall != null) appCall.cancel();
         appCall = null;
         DLNACastSession.get().cancelStart();
-        resumeLocal();
+        if (appPending) {
+            // The request may already have reached the app device, which
+            // has no stop endpoint: do not resume local into a double
+            // play; leave it paused and say so.
+            resumeOnCancel = false;
+            pausedPlayer = null;
+            Notify.show(R.string.cast_app_cancel_unconfirmed);
+        } else {
+            resumeLocal();
+        }
     }
 
     private Callback getCallback(int id, PlayerManager player) {
@@ -199,13 +262,18 @@ public class CastDialog extends DeviceDialog {
         return new Callback() {
             @Override
             public void success() {
+                resumeOnCancel = false;
+                pausedPlayer = null;
                 if (!completeOperation(id)) return;
-                if (source != null && !player.isReleased() && source == player.getCurrentMediaItem()) ((CastDialog.Listener) requireActivity()).onCasted();
-                dismiss();
+                appCastUrl = player == null ? null : player.getUrl();
+                if (source != null && !player.isReleased() && source == player.getCurrentMediaItem()
+                        && getActivity() instanceof CastDialog.Listener listener) listener.onCasted();
+                dismissAllowingStateLoss();
             }
 
             @Override
             public void error(String msg) {
+                resumeLocal();
                 if (completeOperation(id)) Notify.show(DLNACast.message(msg));
             }
 
@@ -231,9 +299,13 @@ public class CastDialog extends DeviceDialog {
 
     private FormBody buildBody(PlayerManager player) {
         History history = History.objectFrom(requireArguments().getString("history"));
-        if (player != null) history.setPosition(player.getPosition());
+        if (player != null && history != null) history.setPosition(player.getPosition());
+        // Config captured with the dialog, not whatever is current now:
+        // pairing a fresh config with the captured history casts wrong.
+        String config = requireArguments().getString("config");
         return new FormBody.Builder().add("device", Device.get().toString())
-                .add("config", Config.vod().toString()).add("history", history.toString()).build();
+                .add("config", config == null ? Config.vod().toString() : config)
+                .add("history", history == null ? "" : history.toString()).build();
     }
 
     public interface Listener {
