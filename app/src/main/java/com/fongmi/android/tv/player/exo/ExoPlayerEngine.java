@@ -187,6 +187,15 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
             }
         }
         effect.onCurrentTracksChanged(selectedVideo != null, selectedVideo);
+        // 开关变化时轨道未就绪记的待刷新，轨道到齐补跑
+        if (pendingVideoSelectionRefresh && selectedVideo != null) refreshVideoSelection();
+    }
+
+    // 实际解码器/DRM 会话确知转换跑不了（落 FFmpeg/安全解码/DRM）而当前选的是 HDR 变体时，
+    // 按实际判定重选 SDR 变体——初始选择的预测与实际不一致时在此纠正
+    private void refreshIfConversionActuallyUnavailable() {
+        if (!VideoSetting.isHdrToSdrEnabled() || effect.supportsHdrToSdr()) return;
+        refreshVideoSelection();
     }
 
     // 第二参是 DRM 会话状态、不是轨道类型：只按所属 period 记账，
@@ -194,6 +203,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     @Override
     public void onDrmSessionAcquired(@NonNull EventTime eventTime, int sessionState) {
         effect.onDrmSessionAcquired(periodUidOf(eventTime));
+        if (isCurrentEvent(eventTime)) refreshIfConversionActuallyUnavailable();
     }
 
     @Override
@@ -206,6 +216,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     @Override
     public void onVideoDecoderInitialized(@NonNull EventTime eventTime, @NonNull String decoderName, long initializedTimestampMs, long initializationDurationMs) {
         effect.onVideoDecoderInitialized(periodUidOf(eventTime), decoderName);
+        if (isCurrentEvent(eventTime)) refreshIfConversionActuallyUnavailable();
     }
 
     @Override
@@ -271,27 +282,41 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
      * 4K HDR 只剩低清 SDR 保留 HDR）才重选；不想要 SDR 且当前已选 SDR 时，须存在可解码
      * HDR 变体才重选回官方偏好（显示明确不支持 HDR 时选择器仍会选 SDR，不重选）。
      */
+    // 开关变化时轨道未就绪（起播缓冲/切集间隙）：记待刷新，轨道到齐后补跑，不留变体与开关不一致
+    private boolean pendingVideoSelectionRefresh;
+
     public void refreshVideoSelection() {
         Format selectedHdr = null;
-        boolean selectedSdr = false;
+        Format selectedSdr = null;
         Format supportedHdr = null;
         java.util.List<Format> sdrCandidates = new java.util.ArrayList<>();
         for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
             if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
-            if (player.getTrackSelectionParameters().overrides.containsKey(group.getMediaTrackGroup())) return;
+            // 空 Override 是禁用组、不算手动选轨，不挡重选
+            if (ExoTrackSelector.hasManualOverride(player.getTrackSelectionParameters().overrides.get(group.getMediaTrackGroup()))) return;
             for (int i = 0; i < group.length; i++) {
                 Format format = group.getTrackFormat(i);
                 boolean hdr = HdrFormats.isHdr(format);
-                if (hdr && group.isTrackSupported(i) && (supportedHdr == null || format.bitrate > supportedHdr.bitrate)) supportedHdr = format;
-                if (!hdr && group.isTrackSupported(i)) sdrCandidates.add(format);
-                if (!group.isTrackSelected(i)) continue;
-                if (hdr) {
-                    if (selectedHdr == null || format.bitrate > selectedHdr.bitrate) selectedHdr = format;
-                } else {
-                    selectedSdr = true;
+                if (group.isTrackSelected(i)) {
+                    if (hdr) {
+                        if (selectedHdr == null || ExoTrackSelector.bitrateOf(format) > ExoTrackSelector.bitrateOf(selectedHdr)) selectedHdr = format;
+                    } else if (selectedSdr == null || ExoTrackSelector.bitrateOf(format) > ExoTrackSelector.bitrateOf(selectedSdr)) {
+                        selectedSdr = format;
+                    }
                 }
+                if (!group.isTrackSupported(i)) continue;
+                // 可选 HDR 只认主视频轨：trick-play/备用机位/手语等角色轨不作重选回 HDR 的依据
+                if (hdr && ExoTrackSelector.isSdrCandidateRole(format)) {
+                    if (supportedHdr == null || ExoTrackSelector.bitrateOf(format) > ExoTrackSelector.bitrateOf(supportedHdr)) supportedHdr = format;
+                }
+                if (!hdr) sdrCandidates.add(format);
             }
         }
+        if (selectedHdr == null && selectedSdr == null) {
+            pendingVideoSelectionRefresh = true;
+            return;
+        }
+        pendingVideoSelectionRefresh = false;
         boolean conversion = VideoSetting.isHdrToSdrEnabled();
         if (selectedHdr != null) {
             boolean wantSdr = conversion || Boolean.FALSE.equals(ExoTrackSelector.displaySupportsHdr(selectedHdr));
@@ -303,23 +328,23 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
                 if (!ExoTrackSelector.fitsSdrConstraints(candidate, params, false)
                         && !(params.exceedVideoConstraintsIfNecessary
                         && ExoTrackSelector.fitsSdrConstraints(candidate, params, true))) continue;
-                if (bestSdr == null || pixels(candidate) > pixels(bestSdr)) bestSdr = candidate;
+                if (bestSdr == null || ExoTrackSelector.compareSdr(candidate, bestSdr, params) < 0) bestSdr = candidate;
             }
             if (bestSdr == null) return;
             // 转换真能跑（效果层实际判定）且分辨率落差大时选择器会保留 HDR，重选结果不变，不失效
             boolean conversionAvailable = effect.supportsHdrToSdr() && !OutputSetting.isTunnelingEnabled();
-            if (conversion && conversionAvailable && pixels(selectedHdr) > 0
-                    && pixels(bestSdr) * 2 < pixels(selectedHdr)) return;
+            if (conversion && conversionAvailable
+                    && ExoTrackSelector.resolutionGuardBlocks(selectedHdr, bestSdr)) return;
             session.refreshVideoSelection();
-        } else if (selectedSdr && !conversion && supportedHdr != null
+        } else if (selectedSdr != null && !conversion && supportedHdr != null
+                && (supportedHdr.roleFlags & NON_MAIN_ROLE_FLAGS) == (selectedSdr.roleFlags & NON_MAIN_ROLE_FLAGS)
                 && !Boolean.FALSE.equals(ExoTrackSelector.displaySupportsHdr(supportedHdr))) {
             session.refreshVideoSelection();
         }
     }
 
-    private static long pixels(Format format) {
-        return (long) Math.max(0, format.width) * Math.max(0, format.height);
-    }
+    private static final int NON_MAIN_ROLE_FLAGS = C.ROLE_FLAG_ALTERNATE | C.ROLE_FLAG_SUPPLEMENTARY
+            | C.ROLE_FLAG_COMMENTARY | C.ROLE_FLAG_SIGN | C.ROLE_FLAG_DESCRIBES_VIDEO | C.ROLE_FLAG_AUXILIARY;
 
     @Override
     public Player getPlayer() {

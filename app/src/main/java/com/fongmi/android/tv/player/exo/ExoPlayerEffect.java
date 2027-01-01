@@ -54,8 +54,9 @@ public final class ExoPlayerEffect implements PlayerEffect {
     private final Map<Object, PeriodState> periodStates = new HashMap<>();
     // 解码器/DRM/输入格式变化通知（画质面板刷新灰度与勾选），多播；引擎释放时清除
     private final Set<Runnable> videoEffectListeners = new CopyOnWriteArraySet<>();
-    // 格式是否有平台解码器支持（设备属性，缓存）：起播缓冲期解码器未初始化时预判是否落 FFmpeg 扩展渲染器
-    private final Map<String, Boolean> platformSupportCache = new HashMap<>();
+    // 格式是否有平台解码器支持（设备属性，缓存）：起播缓冲期解码器未初始化时预判是否落 FFmpeg 扩展渲染器。
+    // 可能被不同线程（面板/播放）并发读写，用 ConcurrentHashMap 并设上限
+    private final Map<String, Boolean> platformSupportCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     private static final class PeriodState {
         private int decoderCount;
@@ -294,7 +295,9 @@ public final class ExoPlayerEffect implements PlayerEffect {
     // 查不到确切信息（查询异常/无解码器列表）时不误灰，宁可亮着、落 FFmpeg 后再灰
     private boolean hasPlatformSupport(Format format) {
         String key = format.sampleMimeType + '|' + format.codecs + '|' + format.width + 'x' + format.height
-                + '|' + format.frameRate + '|' + format.cryptoType;
+                + '|' + format.frameRate + '|' + format.bitrate + '|' + format.rotationDegrees
+                + '|' + format.cryptoType + '|' + (format.drmInitData != null)
+                + '|' + (format.colorInfo == null ? "" : format.colorInfo.colorSpace + "/" + format.colorInfo.colorTransfer);
         Boolean cached = platformSupportCache.get(key);
         if (cached != null) return cached;
         boolean supported;
@@ -312,8 +315,9 @@ public final class ExoPlayerEffect implements PlayerEffect {
                 }
             }
         } catch (MediaCodecUtil.DecoderQueryException | RuntimeException e) {
-            supported = true; // 查询失败不误灰，等实际解码器初始化事件判定
+            return true; // 查询失败不误灰也不缓存（瞬时失败不恒判），等实际解码器初始化事件判定
         }
+        if (platformSupportCache.size() >= 256) platformSupportCache.clear();
         platformSupportCache.put(key, supported);
         return supported;
     }
@@ -413,20 +417,33 @@ public final class ExoPlayerEffect implements PlayerEffect {
     @Override
     public boolean isSdrVariantSelected() {
         if (player == null || !VideoSetting.isHdrToSdrEnabled() || hasHdrToSdrContent()) return false;
-        boolean hasHdr = false;
-        boolean selectedSdr = false;
+        Format selectedSdr = null;
         for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
             if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
             for (int i = 0; i < group.length; i++) {
-                boolean hdr = HdrFormats.isHdr(group.getTrackFormat(i));
-                if (hdr) hasHdr = true;
+                if (!group.isTrackSelected(i)) continue;
+                Format format = group.getTrackFormat(i);
                 // 已选自适应集混有 HDR 变体时转换仍在工作（切到 HDR 变体即转），不提示无需转换
-                if (group.isTrackSelected(i) && hdr) return false;
-                if (group.isTrackSelected(i)) selectedSdr = true;
+                if (HdrFormats.isHdr(format)) return false;
+                if (selectedSdr == null || bitrateOf(format) > bitrateOf(selectedSdr)) selectedSdr = format;
             }
         }
-        return hasHdr && selectedSdr;
+        if (selectedSdr == null) return false;
+        // 梯子含 HDR 只认与已选 SDR 同角色、可解码的主视频轨：trick-play/备用组不误提示
+        for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
+            for (int i = 0; i < group.length; i++) {
+                Format format = group.getTrackFormat(i);
+                if (!HdrFormats.isHdr(format) || !group.isTrackSupported(i)) continue;
+                if ((format.roleFlags & C.ROLE_FLAG_TRICK_PLAY) != 0) continue;
+                if ((format.roleFlags & NON_MAIN_ROLE_FLAGS) == (selectedSdr.roleFlags & NON_MAIN_ROLE_FLAGS)) return true;
+            }
+        }
+        return false;
     }
+
+    private static final int NON_MAIN_ROLE_FLAGS = C.ROLE_FLAG_ALTERNATE | C.ROLE_FLAG_SUPPLEMENTARY
+            | C.ROLE_FLAG_COMMENTARY | C.ROLE_FLAG_SIGN | C.ROLE_FLAG_DESCRIBES_VIDEO | C.ROLE_FLAG_AUXILIARY;
 
     // DRM 按实际证据判定，无证据不灰：安全视频解码器 / 样本确为加密（cryptoType）/
     // 已获取 DRM 会话且已选视频轨带 DRM 证据（init data 或加密样本）或视频格式尚未确知。

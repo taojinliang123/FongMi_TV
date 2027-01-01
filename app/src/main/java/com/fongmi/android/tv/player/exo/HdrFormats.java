@@ -25,23 +25,40 @@ final class HdrFormats {
     static boolean isDolbyVision(@Nullable Format format) {
         if (format == null) return false;
         if ("video/dolby-vision".equals(format.sampleMimeType)) return true;
+        if (isExplicitSdr(format)) return false;
         if (format.codecs == null) return false;
-        String codecs = format.codecs.toLowerCase(Locale.ROOT);
-        return codecs.contains("dvhe.") || codecs.contains("dvh1.")
-                || codecs.contains("dva1.") || codecs.contains("dav1.");
+        // HEVC/AV1/AVC 三种杜比视界 codec 串，带 profile 后缀与裸 token 都认
+        for (String codec : format.codecs.toLowerCase(Locale.ROOT).split(",")) {
+            String token = codec.trim();
+            if (token.equals("dvhe") || token.startsWith("dvhe.")
+                    || token.equals("dvh1") || token.startsWith("dvh1.")
+                    || token.equals("dva1") || token.startsWith("dva1.")
+                    || token.equals("dav1") || token.startsWith("dav1.")
+                    || token.equals("dvav") || token.startsWith("dvav.")) return true;
+        }
+        return false;
+    }
+
+    // colorInfo 明确标注 SDR transfer 时以它为准，codecs 串里的 HDR 标记不翻案
+    // （清单/容器元数据冲突时实际解码色彩以 colorInfo 为准；杜比视界 mime 除外）
+    private static boolean isExplicitSdr(Format format) {
+        return format.colorInfo != null && format.colorInfo.colorTransfer == C.COLOR_TRANSFER_SDR;
     }
 
     static boolean isHlg(@Nullable Format format) {
         if (format == null) return false;
         if (format.colorInfo != null && format.colorInfo.colorTransfer == C.COLOR_TRANSFER_HLG) return true;
+        if (isExplicitSdr(format)) return false;
         if (format.codecs == null) return false;
         String codecs = format.codecs.toLowerCase(Locale.ROOT);
-        return codecs.contains("hlg") || hasTransferInCodecString(codecs, 18);
+        // hlg 只认独立 token，不做子串匹配（防编码名里偶然含 hlg 字母组合误判）
+        return codecs.matches(".*(?<![a-z0-9])hlg(?![a-z0-9]).*") || hasTransferInCodecString(codecs, 18);
     }
 
     static boolean isPq(@Nullable Format format) {
         if (format == null) return false;
         if (format.colorInfo != null && format.colorInfo.colorTransfer == C.COLOR_TRANSFER_ST2084) return true;
+        if (isExplicitSdr(format)) return false;
         if (format.codecs == null) return false;
         return hasTransferInCodecString(format.codecs.toLowerCase(Locale.ROOT), 16);
     }

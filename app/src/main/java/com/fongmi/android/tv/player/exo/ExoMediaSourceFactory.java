@@ -211,11 +211,23 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
     private static boolean isAssSubtitle(MediaItem.SubtitleConfiguration subtitle) {
         String mime = subtitle.mimeType == null ? "" : subtitle.mimeType.toLowerCase(java.util.Locale.ROOT);
         mime = mime.split(";", 2)[0].trim();
-        if (mime.equals(MimeTypes.TEXT_SSA) || mime.equals("application/x-ass") || mime.equals("text/x-ass")) return true;
+        if (mime.equals(MimeTypes.TEXT_SSA) || mime.equals("application/x-ass") || mime.equals("text/x-ass")
+                || mime.equals("application/x-ssa") || mime.equals("application/ass")) return true;
+        // 显式 mime 已确知非 ASS 时以 mime 为准，地址后缀不覆盖（通用 mime 除外，靠地址判）
+        if (!mime.isEmpty() && !mime.equals("application/octet-stream") && !mime.equals("text/plain")) return false;
         String uri = subtitle.uri == null ? "" : subtitle.uri.toString().toLowerCase(java.util.Locale.ROOT);
         uri = uri.split("[?#]", 2)[0];
-        return uri.endsWith(".ass") || uri.endsWith(".ssa")
-                || uri.contains(".ass/") || uri.contains(".ssa/");
+        try {
+            uri = java.net.URLDecoder.decode(uri, "UTF-8");
+        } catch (Exception ignored) {
+            // 解码失败按原样判
+        }
+        if (uri.endsWith(".ass") || uri.endsWith(".ssa")
+                || uri.endsWith(".ass.gz") || uri.endsWith(".ssa.gz")) return true;
+        // 后缀后跟无扩展名的路径段（如 /sub.ass/extra）才算，目录名含 .ass/ 而文件是别的字幕不算
+        int slash = uri.lastIndexOf('/');
+        String lastSegment = slash >= 0 ? uri.substring(slash + 1) : uri;
+        return !lastSegment.contains(".") && (uri.contains(".ass/") || uri.contains(".ssa/"));
     }
 
     private MediaSource.Factory createMediaSourceFactory(MediaItem mediaItem) {

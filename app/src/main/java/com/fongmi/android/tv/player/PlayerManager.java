@@ -118,13 +118,16 @@ public class PlayerManager implements ParseCallback {
     private static WeakReference<PlayerManager> activeManager;
     // 播放中偏好被外部改写（备份恢复直写等）时立即解隧道+HDR 双开并同步运行时
     private final SharedPreferences.OnSharedPreferenceChangeListener preferenceListener = (prefs, key) -> {
-        if ("video_hdr_to_sdr".equals(key) || "output_tunnel".equals(key) || "output_render".equals(key)) {
+        if (!"video_hdr_to_sdr".equals(key) && !"output_tunnel".equals(key) && !"output_render".equals(key)) return;
+        // 偏好回调在写偏好线程（备份恢复可能在后台线程）：播放器调用切回主线程，避免跨线程调播放器
+        App.post(() -> {
+            if (isReleased()) return;
             resolveTunnelHdrConflict();
             syncTunnelingRuntime();
             // HDR 转 SDR 开关变化：混合 HDR/SDR 变体组按新偏好重选（开=选 SDR 变体，关=恢复官方偏好）
             if ("video_hdr_to_sdr".equals(key) && isActiveManager() && engine instanceof ExoPlayerEngine exo) exo.refreshVideoSelection();
             refreshVideoSetting();
-        }
+        });
     };
 
     public PlayerManager(Callback callback) {
