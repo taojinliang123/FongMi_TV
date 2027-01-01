@@ -77,9 +77,9 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
 
         @Override
         public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
-            // 新条目事件未到前旧输入格式不能参与 HDR/DRM 判定（误挂/误灰），先清再按新条目已选轨重判
-            effect.resetInputFormat();
-            effect.applyVideoEffect();
+            // 解码器/DRM/输入格式按 period 分桶：旧条目状态不串新条目，
+            // 预热期已记入新条目桶的状态在此生效；已离开时间线的旧桶清理
+            effect.onCurrentItemChanged();
             scheduleEnding();
         }
 
@@ -154,47 +154,76 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
                 + " error=" + message.substring(0, end) + (end < message.length() ? " [truncated]" : ""));
     }
 
-    @Override
-    public void onTracksChanged(@NonNull EventTime eventTime, @NonNull Tracks tracks) {
-        // 无已选视频轨（关视频轨/纯音频）时清输入格式，旧 HDR/DRM 格式不再参与判定
-        boolean hasSelectedVideo = false;
-        for (Tracks.Group group : tracks.getGroups()) {
-            if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
-            for (int i = 0; i < group.length; i++) if (group.isTrackSelected(i)) hasSelectedVideo = true;
-        }
-        if (!hasSelectedVideo) effect.resetInputFormat();
-        effect.applyVideoEffect();
+    // 事件所属 period 的 uid：优先 mediaPeriodId，其次按事件窗口在事件时间线里查首 period；
+    // 都解析不到返回 null（效果层归入当前桶）。预热/预载下一集的事件由此与当前条目分开计数
+    @Nullable
+    private Object periodUidOf(@NonNull EventTime eventTime) {
+        if (eventTime.mediaPeriodId != null) return eventTime.mediaPeriodId.periodUid;
+        Timeline timeline = eventTime.timeline;
+        if (timeline == null || timeline.isEmpty()) return null;
+        if (eventTime.windowIndex < 0 || eventTime.windowIndex >= timeline.getWindowCount()) return null;
+        int periodIndex = timeline.getWindow(eventTime.windowIndex, new Timeline.Window()).firstPeriodIndex;
+        if (periodIndex < 0 || periodIndex >= timeline.getPeriodCount()) return null;
+        return timeline.getPeriod(periodIndex, new Timeline.Period()).uid;
+    }
+
+    private boolean isCurrentEvent(@NonNull EventTime eventTime) {
+        return eventTime.windowIndex == eventTime.currentWindowIndex;
     }
 
     @Override
-    public void onDrmSessionAcquired(@NonNull EventTime eventTime, int sessionType) {
-        effect.onDrmSessionAcquired();
+    public void onTracksChanged(@NonNull EventTime eventTime, @NonNull Tracks tracks) {
+        if (!isCurrentEvent(eventTime)) return;
+        // 无已选视频轨（关视频轨/纯音频）或已选轨编码已变时清输入格式，旧 HDR/DRM 格式不再参与判定
+        Format selectedVideo = null;
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (!group.isTrackSelected(i)) continue;
+                Format format = group.getTrackFormat(i);
+                if (selectedVideo == null || format.bitrate > selectedVideo.bitrate) selectedVideo = format;
+            }
+        }
+        effect.onCurrentTracksChanged(selectedVideo != null, selectedVideo);
+    }
+
+    // 第二参是 DRM 会话状态、不是轨道类型：只按所属 period 记账，
+    // 是否算视频 DRM 由效果层结合已选视频轨证据判定（纯音频 DRM 不误灰清流视频）
+    @Override
+    public void onDrmSessionAcquired(@NonNull EventTime eventTime, int sessionState) {
+        effect.onDrmSessionAcquired(periodUidOf(eventTime));
     }
 
     @Override
     public void onDrmSessionReleased(@NonNull EventTime eventTime) {
-        effect.onDrmSessionReleased();
+        effect.onDrmSessionReleased(periodUidOf(eventTime));
     }
 
-    // 解码器实际类型（FFmpeg 扩展/安全解码）与输入格式晚到时，重新判定效果可用性与 HDR 补挂
+    // 解码器实际类型（FFmpeg 扩展/安全解码）与输入格式晚到时，重新判定效果可用性与 HDR 补挂；
+    // 非当前条目（预热下一集）事件只记入其 period 桶，不影响当前判定
     @Override
     public void onVideoDecoderInitialized(@NonNull EventTime eventTime, @NonNull String decoderName, long initializedTimestampMs, long initializationDurationMs) {
-        effect.onVideoDecoderInitialized(decoderName);
+        effect.onVideoDecoderInitialized(periodUidOf(eventTime), decoderName);
     }
 
     @Override
     public void onVideoDecoderReleased(@NonNull EventTime eventTime, @NonNull String decoderName) {
-        effect.onVideoDecoderReleased(decoderName);
+        effect.onVideoDecoderReleased(periodUidOf(eventTime), decoderName);
     }
 
     @Override
     public void onVideoInputFormatChanged(@NonNull EventTime eventTime, @NonNull Format format, @Nullable DecoderReuseEvaluation decoderReuseEvaluation) {
-        effect.onVideoInputFormatChanged(format);
+        effect.onVideoInputFormatChanged(periodUidOf(eventTime), format);
     }
 
     @Override
     public void onRenderedFirstFrame(@NonNull EventTime eventTime, @NonNull Object output, long renderTimeMs) {
-        effect.applyVideoEffect();
+        if (isCurrentEvent(eventTime)) effect.applyVideoEffect();
+    }
+
+    @Override
+    public void onVideoTrackSwitching() {
+        effect.onVideoTrackSwitching();
     }
 
     @Override
@@ -306,7 +335,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         ffmpegRetried = false;
         decoderInitRetried = false;
         session.clearPreloadAudioPreference();
-        effect.resetInputFormat();
+        effect.resetPeriodStates();
         clearPreloadQueue();
         MediaItem item = MediaItemFactory.from(this.spec);
         MediaSource source = session.createMediaSource(item);
@@ -403,12 +432,15 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         preloadAttached = false;
         session.clearPreload();
         prepareForNewMedia();
-        effect.resetInputFormat();
+        // 预载条目桶（预热期解码器/DRM/输入格式）保留并成为当前判定，旧条目桶清理
+        effect.onCurrentItemChanged();
         effect.applyAudioEffect();
         effect.applyVideoEffect();
         preload.start(player, item);
         int index = player.getCurrentMediaItemIndex();
         if (index > 0) player.removeMediaItems(0, index);
+        // 旧条目移除后再清理其 period 桶，防 periodUid 被后续条目复用时串判定
+        effect.onCurrentItemChanged();
         long startPositionMs = session.getPreloadStartPositionMs();
         if (startPositionMs > 0 && player.getCurrentPosition() < startPositionMs) player.seekTo(startPositionMs);
         scheduleEnding();
@@ -480,7 +512,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     public void stop() {
         clearPreloadQueue();
         preload.stop();
-        effect.resetInputFormat();
+        effect.resetPeriodStates();
         cancelEnding();
         player.stop();
     }

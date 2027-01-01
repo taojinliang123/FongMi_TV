@@ -21,6 +21,7 @@ import com.fongmi.android.tv.setting.VideoSetting;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.SliderUtil;
+import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.utils.Task;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.chip.Chip;
@@ -56,11 +57,12 @@ final class VideoSettingPanel implements Player.Listener {
 
     private final DialogVideoSettingBinding binding;
     private final PlayerManager player;
-    @Nullable private final Player eventSource;
+    // 事件源可更新：面板开着时引擎被替换，格式类事件转绑新播放器（见 refreshEventSource）
+    @Nullable private Player eventSource;
     private int currentTab;
     private boolean previewOriginal;
     private boolean effectsSupported;
-    private int effectsError;
+    private String effectsError;
     private boolean released;
     @Nullable private Runnable stopObservingVideoEffect;
 
@@ -88,6 +90,16 @@ final class VideoSettingPanel implements Player.Listener {
         binding.getRoot().post(() -> {
             if (!released) updateControls();
         });
+    }
+
+    // 引擎替换后把 Player.Listener 转绑到新事件源，tracks/首帧/尺寸事件不丢；
+    // 解码器类事件由 PlayerManager 的效果监听分发转绑，两路在 updateControls 前对齐
+    private void refreshEventSource() {
+        Player current = player.getVideoSettingEventSource();
+        if (current == eventSource) return;
+        if (eventSource != null) eventSource.removeListener(this);
+        eventSource = current;
+        if (eventSource != null && !released) eventSource.addListener(this);
     }
 
     void release() {
@@ -178,6 +190,7 @@ final class VideoSettingPanel implements Player.Listener {
         if (chipId == R.id.dolbyVisionOn) mode = DolbyVisionPolicy.ASSUME_SUPPORTED;
         else if (chipId == R.id.dolbyVisionOff) mode = DolbyVisionPolicy.ASSUME_UNSUPPORTED;
         if (mode == getDisplayedDolbyVisionPolicy()) return;
+        refreshEventSource();
         Futures.addCallback(player.setDolbyVisionPolicy(eventSource, mode), Task.callback(
                 result -> onDolbyVisionFinished(null), this::onDolbyVisionFinished), MoreExecutors.directExecutor());
     }
@@ -239,16 +252,21 @@ final class VideoSettingPanel implements Player.Listener {
         else resetAdjust();
     }
 
-    // 高级页重置：关 HDR 转 SDR、关隧道、杜比视界策略回自动
+    // 高级页重置：关 HDR 转 SDR、关隧道、杜比视界策略回自动（长按全重置共用同一口径）
     private void resetAdvanced() {
+        resetAdvancedSettings();
+        updateDolbyVision();
+        updateControls();
+    }
+
+    private void resetAdvancedSettings() {
         if (VideoSetting.isHdrToSdrEnabled()) player.setHdrToSdrEnabled(false);
         if (OutputSetting.isTunnel()) player.setTunnelingEnabled(false);
         if (OutputSetting.getDolbyVisionPolicy() != DolbyVisionPolicy.AUTO) {
+            refreshEventSource();
             Futures.addCallback(player.setDolbyVisionPolicy(eventSource, DolbyVisionPolicy.AUTO), Task.callback(
                     result -> onDolbyVisionFinished(null), this::onDolbyVisionFinished), MoreExecutors.directExecutor());
         }
-        updateDolbyVision();
-        updateControls();
     }
 
     private void resetPreset() {
@@ -264,9 +282,12 @@ final class VideoSettingPanel implements Player.Listener {
         apply();
     }
 
+    // 长按全重置与高级页重置口径统一：画质+HDR 转 SDR 之外，隧道关、杜比视界策略回自动
     private void resetAll() {
         previewOriginal(false);
         VideoSetting.reset();
+        resetAdvancedSettings();
+        updateDolbyVision();
         syncControls();
         apply();
     }
@@ -328,10 +349,12 @@ final class VideoSettingPanel implements Player.Listener {
     }
 
     private void updateControls() {
+        refreshEventSource();
         boolean sharpnessSupported = supportsSharpness();
         effectsSupported = canSetVideoSetting();
-        if (!effectsSupported) previewOriginal(false);
-        effectsError = effectsSupported ? 0 : getUnsupportedText();
+        // 对比预览按住期间解码器切到不支持状态时不硬取消预览：效果层已自行清效果，
+        // 预览状态保留到松手（compare 保持可用以便收到松手事件），避免画面跳变与预览卡死
+        effectsError = effectsSupported ? null : getUnsupportedText();
         boolean enabled = effectsSupported && VideoSetting.isEnabled();
         updateEffectActions();
         binding.temperature.getRoot().setVisibility(View.VISIBLE);
@@ -340,12 +363,12 @@ final class VideoSettingPanel implements Player.Listener {
         applyEnabled(binding.presetSection, effectsSupported);
         syncSwitches();
         binding.tunnelRow.setVisibility(player.canSetTunneling() ? View.VISIBLE : View.GONE);
-        // IJK 无效果通道、FFmpeg 软解/DRM 转换不生效时灰掉并显示原因；隧道不挡（开转换自动关隧道）
+        // IJK 无效果通道、FFmpeg 软解/DRM 转换不生效时灰掉并显示原因（多因并列）；隧道不挡（开转换自动关隧道）
         boolean hdrSupported = isPlayerAvailable() && player.canSetHdrToSdr();
         applyEnabled(binding.hdrToSdrRow, hdrSupported);
-        int hdrError = hdrSupported ? 0 : player.getHdrToSdrError();
-        binding.hdrToSdrUnsupported.setVisibility(hdrError != 0 ? View.VISIBLE : View.GONE);
-        if (hdrError != 0) binding.hdrToSdrUnsupported.setText(hdrError);
+        String hdrError = hdrSupported ? null : joinErrors(player.getHdrToSdrErrors());
+        binding.hdrToSdrUnsupported.setVisibility(hdrError != null ? View.VISIBLE : View.GONE);
+        if (hdrError != null) binding.hdrToSdrUnsupported.setText(hdrError);
         applyEnabled(binding.saturation.getRoot(), enabled);
         applyEnabled(binding.contrast.getRoot(), enabled);
         applyEnabled(binding.brightness.getRoot(), enabled);
@@ -354,13 +377,67 @@ final class VideoSettingPanel implements Player.Listener {
         applyEnabled(binding.temperature.getRoot(), enabled);
         applyEnabled(binding.sharpness.getRoot(), enabled && sharpnessSupported);
         applyEnabled(binding.shadow.getRoot(), false); // 官方 Media3 无暗部提升等价物，死设置不可选
+        ensureFocusVisible();
+    }
+
+    // 电视焦点回落：解码器事件把当前聚焦行灰掉/隐藏后，焦点移到相邻可用控件，不让遥控器焦点消失
+    private void ensureFocusVisible() {
+        if (!Util.isLeanback() || released) return;
+        View focused = binding.getRoot().findFocus();
+        if (focused == null || (focused.isShown() && focused.isEnabled())) return;
+        List<View> order = focusOrder();
+        int index = order.indexOf(focused);
+        for (int distance = 1; distance < order.size(); distance++) {
+            if (requestFocusIfUsable(order, index + distance)) return;
+            if (requestFocusIfUsable(order, index - distance)) return;
+        }
+        for (View candidate : order) if (requestFocusIfUsable(candidate)) return;
+    }
+
+    private boolean requestFocusIfUsable(List<View> order, int index) {
+        return index >= 0 && index < order.size() && requestFocusIfUsable(order.get(index));
+    }
+
+    private boolean requestFocusIfUsable(View candidate) {
+        if (!candidate.isShown() || !candidate.isEnabled() || !candidate.isFocusable()) return false;
+        return candidate.requestFocus();
+    }
+
+    // 面板内视觉顺序的焦点候选（页眉+标签+当前页控件），回落时按与原焦点距离由近及远找
+    private List<View> focusOrder() {
+        List<View> order = new java.util.ArrayList<>();
+        order.add(binding.compare);
+        order.add(binding.reset);
+        order.add(binding.tabPreset);
+        order.add(binding.tabAdjust);
+        order.add(binding.tabAdvanced);
+        if (currentTab == TAB_ADVANCED) {
+            order.add(binding.tunnel);
+            order.add(binding.hdrToSdr);
+            order.add(binding.dolbyVisionAuto);
+            order.add(binding.dolbyVisionOn);
+            order.add(binding.dolbyVisionOff);
+        } else if (currentTab == 1) {
+            order.add(binding.saturation.slider);
+            order.add(binding.contrast.slider);
+            order.add(binding.brightness.slider);
+            order.add(binding.hue.slider);
+            order.add(binding.temperature.slider);
+        } else {
+            for (int[] preset : PRESETS) {
+                View chip = binding.getRoot().findViewById(preset[1]);
+                if (chip != null) order.add(chip);
+            }
+        }
+        return order;
     }
 
     private void updateEffectActions() {
         boolean effectsTab = currentTab != TAB_ADVANCED;
-        boolean visible = effectsError != 0 && effectsTab;
-        // 对比预览：画质效果开着，或只开 HDR 转 SDR 且当前确为 HDR（按住看原画）时可用，高级页同样可用
-        applyEnabled(binding.compare, (effectsSupported && VideoSetting.isEnabled()) || player.hasHdrToSdrContent());
+        boolean visible = effectsError != null && effectsTab;
+        // 对比预览：画质效果开着，或只开 HDR 转 SDR 且当前确为 HDR（按住看原画）时可用，高级页同样可用；
+        // 预览按住期间保持可用，确保松手事件能结束预览（状态中途变不支持不硬取消）
+        applyEnabled(binding.compare, previewOriginal || (effectsSupported && VideoSetting.isEnabled()) || player.hasHdrToSdrContent());
         // 重置三页都可用（高级页重置关 HDR/隧道/杜比策略）
         applyEnabled(binding.reset, true);
         binding.unsupported.setVisibility(visible ? View.VISIBLE : View.GONE);
@@ -391,9 +468,22 @@ final class VideoSettingPanel implements Player.Listener {
         return player.supportsVideoSharpness();
     }
 
-    private int getUnsupportedText() {
-        int reason = isPlayerAvailable() ? player.getVideoSettingError() : 0;
-        return reason == 0 ? R.string.error_video_effect_unsupported : reason;
+    private String getUnsupportedText() {
+        List<Integer> reasons = isPlayerAvailable() ? player.getVideoSettingErrors() : List.of();
+        String text = joinErrors(reasons);
+        return text != null ? text : ResUtil.getString(R.string.error_video_effect_unsupported);
+    }
+
+    // 多因并列显示（每因一行，三语文案复用现有字符串资源）
+    @Nullable
+    private String joinErrors(List<Integer> errors) {
+        if (errors == null || errors.isEmpty()) return null;
+        StringBuilder builder = new StringBuilder();
+        for (int error : errors) {
+            if (builder.length() > 0) builder.append('\n');
+            builder.append(ResUtil.getString(error));
+        }
+        return builder.toString();
     }
 
     private boolean isPlayerAvailable() {
@@ -406,6 +496,7 @@ final class VideoSettingPanel implements Player.Listener {
         for (int i = 0; i < roots.length; i++) roots[i].setVisibility(index == i ? View.VISIBLE : View.GONE);
         currentTab = index;
         updateEffectActions();
+        ensureFocusVisible();
         int focusId = tabs[index].getId();
         binding.reset.setNextFocusDownId(focusId);
         binding.compare.setNextFocusDownId(focusId);

@@ -6,6 +6,7 @@ import com.fongmi.android.tv.setting.AudioSetting;
 import com.fongmi.android.tv.setting.SpeedSetting;
 import com.fongmi.android.tv.setting.VideoSetting;
 
+import java.util.List;
 import java.util.function.Supplier;
 
 public final class PlayerEffectManager {
@@ -49,16 +50,16 @@ public final class PlayerEffectManager {
         return getEffect().supportsHdrToSdr();
     }
 
-    public int getHdrToSdrError() {
-        return getEffect().getHdrToSdrError();
+    public List<Integer> getHdrToSdrErrors() {
+        return getEffect().getHdrToSdrErrors();
     }
 
     public boolean hasHdrToSdrContent() {
         return getEffect().hasHdrToSdrContent();
     }
 
-    public int getVideoSettingError() {
-        return getEffect().getVideoEffectError();
+    public List<Integer> getVideoSettingErrors() {
+        return getEffect().getVideoEffectErrors();
     }
 
     public boolean supportsVideoSharpness() {

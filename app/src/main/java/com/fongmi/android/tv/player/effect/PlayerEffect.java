@@ -3,6 +3,8 @@ package com.fongmi.android.tv.player.effect;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.player.effect.audio.AudioEffectBands;
 
+import java.util.List;
+
 public interface PlayerEffect {
 
     PlayerEffect NONE = new PlayerEffect() {
@@ -18,9 +20,9 @@ public interface PlayerEffect {
         return supportsVideoEffect();
     }
 
-    // HDR 转 SDR 灰掉原因（高级页显示）；可用时返回 0
-    default int getHdrToSdrError() {
-        return supportsHdrToSdr() ? 0 : R.string.error_hdr_to_sdr_unsupported;
+    // HDR 转 SDR 灰掉原因（高级页显示，多因并列）；可用时返回空表
+    default List<Integer> getHdrToSdrErrors() {
+        return supportsHdrToSdr() ? List.of() : List.of(R.string.error_hdr_to_sdr_unsupported);
     }
 
     // 开关已开且当前视频确为 HDR、转换实际会挂（不计对比预览原画状态）：对比预览可用性判定
@@ -28,8 +30,9 @@ public interface PlayerEffect {
         return false;
     }
 
-    default int getVideoEffectError() {
-        return R.string.error_video_effect_unsupported;
+    // 画质设置灰掉原因（多因并列）；可用时返回空表
+    default List<Integer> getVideoEffectErrors() {
+        return supportsVideoEffect() ? List.of() : List.of(R.string.error_video_effect_unsupported);
     }
 
     default boolean supportsVideoSharpness() {

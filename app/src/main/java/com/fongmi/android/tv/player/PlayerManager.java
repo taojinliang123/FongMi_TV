@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.player;
 
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.text.TextUtils;
 import android.util.Log;
@@ -51,6 +52,7 @@ import com.fongmi.android.tv.setting.VideoSetting;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Util;
+import com.github.catvod.utils.Prefers;
 import com.google.common.net.HttpHeaders;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
@@ -59,11 +61,14 @@ import com.google.gson.JsonObject;
 
 import org.json.JSONException;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArraySet;
 
 public class PlayerManager implements ParseCallback {
 
@@ -103,7 +108,22 @@ public class PlayerManager implements ParseCallback {
     private final List<Track> pendingTrackRestore = new ArrayList<>();
     // 输出设置页改隧道时立即同步运行时（见 OutputSetting 隧道监听）
     private final Runnable tunnelSettingListener = this::syncTunnelingRuntime;
-    @Nullable private Runnable videoEffectListener;
+    // 效果可用性监听多播：多个面板同时打开互不覆盖；引擎只绑一个分发器
+    private final Set<Runnable> videoEffectListeners = new CopyOnWriteArraySet<>();
+    private final Runnable videoEffectDispatcher = () -> {
+        for (Runnable listener : videoEffectListeners) listener.run();
+    };
+    // 当前活跃管理器（最近构造/绑定播放视图者）：隧道运行时同步只由活跃者处理，
+    // 避免多个管理器各同步一份、重复清预载；非活跃者在下次绑定时补同步
+    private static WeakReference<PlayerManager> activeManager;
+    // 播放中偏好被外部改写（备份恢复直写等）时立即解隧道+HDR 双开并同步运行时
+    private final SharedPreferences.OnSharedPreferenceChangeListener preferenceListener = (prefs, key) -> {
+        if ("video_hdr_to_sdr".equals(key) || "output_tunnel".equals(key) || "output_render".equals(key)) {
+            resolveTunnelHdrConflict();
+            syncTunnelingRuntime();
+            refreshVideoSetting();
+        }
+    };
 
     public PlayerManager(Callback callback) {
         this.callback = callback;
@@ -118,6 +138,13 @@ public class PlayerManager implements ParseCallback {
         this.player = engine.getPlayer();
         this.timeshift = new TimeshiftPlayback(this);
         OutputSetting.addTunnelListener(tunnelSettingListener);
+        Prefers.getPrefers().registerOnSharedPreferenceChangeListener(preferenceListener);
+        activeManager = new WeakReference<>(this);
+    }
+
+    private boolean isActiveManager() {
+        PlayerManager active = activeManager == null ? null : activeManager.get();
+        return active == null || active == this;
     }
 
     // 双开解互斥：持久化关隧道，运行时经隧道监听同步选择器（引擎未建时仅清持久化）；
@@ -129,7 +156,7 @@ public class PlayerManager implements ParseCallback {
     // 持久化隧道值同步到运行时选择器（输出设置页后台改隧道、双开解互斥共用）；
     // 与画质面板拨隧道开关同路径：changeDecoder 清预载并通知解码变更
     private void syncTunnelingRuntime() {
-        if (isReleased() || engine == null) return;
+        if (isReleased() || engine == null || !isActiveManager()) return;
         if (engine instanceof ExoPlayerEngine exo && exo.isTunnelingEnabled() != OutputSetting.isTunnelingEnabled()) {
             changeDecoder(() -> exo.setTunnelingEnabled(OutputSetting.isTunnelingEnabled()));
         }
@@ -138,7 +165,9 @@ public class PlayerManager implements ParseCallback {
 
     public void release() {
         OutputSetting.removeTunnelListener(tunnelSettingListener);
-        videoEffectListener = null;
+        Prefers.getPrefers().unregisterOnSharedPreferenceChangeListener(preferenceListener);
+        if (activeManager != null && activeManager.get() == this) activeManager = null;
+        videoEffectListeners.clear();
         timeshift.clear();
         App.removeCallbacks(runnable);
         stopParse();
@@ -400,15 +429,15 @@ public class PlayerManager implements ParseCallback {
         return () -> current.setAudioOutputListener(null);
     }
 
-    // 画质面板订阅效果可用性变化（解码器/DRM/输入格式事件）；引擎替换时自动转绑新引擎
+    // 画质面板订阅效果可用性变化（解码器/DRM/输入格式事件）：多播，后来者不覆盖先来者；
+    // 引擎替换时分发器自动转绑新引擎。返回的 Runnable 只退订自己这一份
     @Nullable
     public Runnable observeVideoEffect(Runnable listener) {
-        videoEffectListener = listener;
-        if (engine != null) engine.setVideoEffectListener(listener);
+        videoEffectListeners.add(listener);
+        if (engine != null) engine.setVideoEffectListener(videoEffectDispatcher);
         return () -> {
-            if (videoEffectListener != listener) return;
-            videoEffectListener = null;
-            if (engine != null) engine.setVideoEffectListener(null);
+            videoEffectListeners.remove(listener);
+            if (videoEffectListeners.isEmpty() && engine != null) engine.setVideoEffectListener(null);
         };
     }
 
@@ -420,8 +449,8 @@ public class PlayerManager implements ParseCallback {
         return effects.canSetHdrToSdr();
     }
 
-    public int getHdrToSdrError() {
-        return effects.getHdrToSdrError();
+    public List<Integer> getHdrToSdrErrors() {
+        return effects.getHdrToSdrErrors();
     }
 
     public boolean hasHdrToSdrContent() {
@@ -435,8 +464,8 @@ public class PlayerManager implements ParseCallback {
         refreshVideoSetting();
     }
 
-    public int getVideoSettingError() {
-        return effects.getVideoSettingError();
+    public List<Integer> getVideoSettingErrors() {
+        return effects.getVideoSettingErrors();
     }
 
     public boolean supportsVideoSharpness() {
@@ -629,6 +658,7 @@ public class PlayerManager implements ParseCallback {
                 ? getSubtitleSelectionState().activeSecondarySelection : null;
         Track promoted = secondary == null ? null : TrackUtil.fromSelection(player.getCurrentTracks(), secondary, Track.ROLE_PRIMARY);
         Track secondaryOff = secondary == null ? null : TrackUtil.fromSelection(player.getCurrentTracks(), secondary, Track.ROLE_SECONDARY);
+        if (track.getType() == C.TRACK_TYPE_VIDEO && engine != null) engine.onVideoTrackSwitching();
         if (!TrackUtil.setTrackSelection(player, track)) return;
         if (promoted != null && secondaryOff != null) {
             secondaryOff.setSelected(false);
@@ -787,7 +817,10 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void bindPlayerView(PlayerView playerView) {
+        activeManager = new WeakReference<>(this);
         resolveTunnelHdrConflict();
+        // 非活跃期间隧道运行时可能已变（同步被去重跳过），成为活跃者时补同步
+        syncTunnelingRuntime();
         if (engine != null) engine.bindPlayerView(playerView);
     }
 
@@ -915,9 +948,9 @@ public class PlayerManager implements ParseCallback {
         old.release();
         engine = replacement;
         setPlayer(engine.getPlayer());
-        if (videoEffectListener != null) {
-            engine.setVideoEffectListener(videoEffectListener);
-            videoEffectListener.run();
+        if (!videoEffectListeners.isEmpty()) {
+            engine.setVideoEffectListener(videoEffectDispatcher);
+            videoEffectDispatcher.run();
         }
     }
 

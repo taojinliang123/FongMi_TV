@@ -109,6 +109,10 @@ public interface PlayerEngine {
     default void onTrackRestoreRequested() {
     }
 
+    // 用户手动换视频轨：旧轨道输入格式在新格式事件到之前不得参与效果判定
+    default void onVideoTrackSwitching() {
+    }
+
     default void bindPlayerView(PlayerView playerView) {
     }
 

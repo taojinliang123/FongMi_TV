@@ -32,6 +32,11 @@ public class VideoSetting {
     }
 
     public static void putHdrToSdrEnabled(boolean enabled) {
+        if (isHdrToSdrEnabled() == enabled) {
+            // 同值不重复写；但双开残留（备份恢复直写偏好）仍要解互斥
+            if (enabled && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
+            return;
+        }
         Prefers.put("video_hdr_to_sdr", enabled);
         // 隧道直通绕过 GL 效果管线，与 HDR 转 SDR 不能同时生效：开转换自动关隧道
         if (enabled) OutputSetting.putTunnel(false);

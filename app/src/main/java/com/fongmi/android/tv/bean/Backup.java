@@ -4,6 +4,8 @@ import androidx.annotation.NonNull;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.db.AppDatabase;
+import com.fongmi.android.tv.setting.OutputSetting;
+import com.fongmi.android.tv.setting.VideoSetting;
 import com.github.catvod.utils.Prefers;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -59,6 +61,9 @@ public class Backup {
         AppDatabase.get().getConfigDao().insertOrUpdate(getConfig());
         AppDatabase.get().getHistoryDao().insertOrUpdate(getHistory());
         for (Map.Entry<String, ?> entry : getPrefers().entrySet()) Prefers.put(entry.getKey(), entry.getValue());
+        // 恢复直写偏好绕过设置入口的互斥：隧道+HDR 转 SDR 双开立即解（以转换为准关隧道），
+        // putTunnel 通知正在播放的 PlayerManager 同步运行时，不等下次绑定/起播
+        if (VideoSetting.isHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
     }
 
     public List<Site> getSite() {

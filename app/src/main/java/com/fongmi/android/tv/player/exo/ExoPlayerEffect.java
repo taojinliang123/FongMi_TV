@@ -4,11 +4,14 @@ import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.Timeline;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil;
 
+import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.player.effect.PlayerEffect;
 import com.fongmi.android.tv.player.effect.audio.AudioEffectBands;
@@ -20,15 +23,26 @@ import com.fongmi.android.tv.setting.VideoSetting;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArraySet;
 
 /**
  * Exo 效果门面（官方 API）。原定制版的 getVideoEffectsSupport/getAudioProcessingSupport 查询不存在于
  * 官方 Media3：视频效果改为默认可用（setVideoEffects 由官方管线处理），音频效果以系统 Equalizer
  * 应用结果为准（失败后标记 audioEffectFailed 并回报错误文案）。
+ *
+ * 解码器/DRM 会话/输入格式按媒体 period（periodUid）分桶计数：预热下一集、预载时段的事件
+ * 只记入其所属 period，不串到当前条目判定；切到该条目时其桶自动成为当前判定依据。
+ * periodUid 无法解析的事件归入当前桶（哨兵键），时间线确知后并入当前 period 桶。
  */
 public final class ExoPlayerEffect implements PlayerEffect {
+
+    private static final Object CURRENT_PERIOD = new Object();
 
     private final ExoAudioEffectController audioEffectController;
     private final ExoVideoEffectController videoEffectController;
@@ -37,15 +51,24 @@ public final class ExoPlayerEffect implements PlayerEffect {
     private boolean previewAudioEffect;
     private boolean audioEffectFailed;
     private ExoPlayer player;
-    // 实际视频解码器状态（AnalyticsListener 回报）：FFmpeg 扩展渲染器 / 安全解码器下视频效果不生效
-    private int ffmpegDecoderCount;
-    private int secureDecoderCount;
-    private int drmSessionCount;
-    @Nullable private Format videoInputFormat;
-    // 解码器/DRM/输入格式变化通知（画质面板刷新灰度与勾选）；引擎释放时清除
-    @Nullable private Runnable videoEffectListener;
-    // 编码是否有平台解码器（设备属性，缓存）：起播缓冲期解码器未初始化时预判是否落 FFmpeg 扩展渲染器
-    private final Map<String, Boolean> platformDecoderCache = new HashMap<>();
+    // 每 period 的实际视频解码器/DRM 会话/输入格式状态（AnalyticsListener 回报）
+    private final Map<Object, PeriodState> periodStates = new HashMap<>();
+    // 解码器/DRM/输入格式变化通知（画质面板刷新灰度与勾选），多播；引擎释放时清除
+    private final Set<Runnable> videoEffectListeners = new CopyOnWriteArraySet<>();
+    // 格式是否有平台解码器支持（设备属性，缓存）：起播缓冲期解码器未初始化时预判是否落 FFmpeg 扩展渲染器
+    private final Map<String, Boolean> platformSupportCache = new HashMap<>();
+
+    private static final class PeriodState {
+        private int decoderCount;
+        private int ffmpegDecoderCount;
+        private int secureDecoderCount;
+        private int drmSessionCount;
+        @Nullable private Format videoInputFormat;
+
+        private boolean isEmpty() {
+            return decoderCount <= 0 && ffmpegDecoderCount <= 0 && secureDecoderCount <= 0 && drmSessionCount <= 0 && videoInputFormat == null;
+        }
+    }
 
     public ExoPlayerEffect() {
         this.audioEffectController = new ExoAudioEffectController();
@@ -57,19 +80,21 @@ public final class ExoPlayerEffect implements PlayerEffect {
     }
 
     public void setVideoEffectListener(@Nullable Runnable listener) {
-        videoEffectListener = listener;
+        if (listener == null) videoEffectListeners.clear();
+        else videoEffectListeners.add(listener);
+    }
+
+    public void removeVideoEffectListener(@Nullable Runnable listener) {
+        if (listener != null) videoEffectListeners.remove(listener);
     }
 
     private void notifyVideoEffectChanged() {
-        if (videoEffectListener != null) videoEffectListener.run();
+        for (Runnable listener : videoEffectListeners) listener.run();
     }
 
     public void setPlayer(ExoPlayer player) {
         this.player = player;
-        ffmpegDecoderCount = 0;
-        secureDecoderCount = 0;
-        drmSessionCount = 0;
-        videoInputFormat = null;
+        periodStates.clear();
         // 不要无条件 setVideoEffects(空)：会激活 GL 视频管线，引擎切换后建 EGL surface 失败；
         // 只在真有效果时由 applyVideoEffect 设置
     }
@@ -77,52 +102,145 @@ public final class ExoPlayerEffect implements PlayerEffect {
     public void release() {
         audioEffectController.release();
         player = null;
-        ffmpegDecoderCount = 0;
-        secureDecoderCount = 0;
-        drmSessionCount = 0;
-        videoInputFormat = null;
+        periodStates.clear();
         previewVideoEffect = false;
         audioEffectFailed = false;
-        videoEffectListener = null;
+        videoEffectListeners.clear();
     }
 
-    public void onVideoDecoderInitialized(String decoderName) {
-        if (isFfmpegDecoder(decoderName)) ffmpegDecoderCount++;
-        if (isSecureDecoder(decoderName)) secureDecoderCount++;
-        applyVideoEffect();
-        notifyVideoEffectChanged();
+    // ---- Analytics 事件入口（periodUid 由引擎按 EventTime 解析，null 表示无法解析、归当前桶） ----
+
+    public void onVideoDecoderInitialized(@Nullable Object periodUid, String decoderName) {
+        PeriodState state = stateFor(periodUid);
+        state.decoderCount++;
+        if (isFfmpegDecoder(decoderName)) state.ffmpegDecoderCount++;
+        if (isSecureDecoder(decoderName)) state.secureDecoderCount++;
+        if (isCurrentPeriod(periodUid)) {
+            applyVideoEffect();
+            notifyVideoEffectChanged();
+        }
     }
 
-    public void onVideoDecoderReleased(String decoderName) {
-        if (isFfmpegDecoder(decoderName)) ffmpegDecoderCount = Math.max(0, ffmpegDecoderCount - 1);
-        if (isSecureDecoder(decoderName)) secureDecoderCount = Math.max(0, secureDecoderCount - 1);
+    public void onVideoDecoderReleased(@Nullable Object periodUid, String decoderName) {
+        PeriodState state = stateFor(periodUid);
+        state.decoderCount = Math.max(0, state.decoderCount - 1);
+        if (isFfmpegDecoder(decoderName)) state.ffmpegDecoderCount = Math.max(0, state.ffmpegDecoderCount - 1);
+        if (isSecureDecoder(decoderName)) state.secureDecoderCount = Math.max(0, state.secureDecoderCount - 1);
+        pruneIfEmpty(periodUid, state);
         // 释放瞬间不立即重挂效果：新解码器/渲染面未就绪时 setVideoEffects 有 EGL 风险，
         // 等初始化/首帧/输入格式事件再 apply（签名缓存防重复）；此处只通知面板刷新灰度
-        notifyVideoEffectChanged();
+        if (isCurrentPeriod(periodUid)) notifyVideoEffectChanged();
     }
 
     // 解码器输入格式晚到（容器没带 colorInfo、轨道变化后才确知）时补挂 HDR 转换
-    public void onVideoInputFormatChanged(@Nullable Format format) {
-        videoInputFormat = format;
-        applyVideoEffect();
-        notifyVideoEffectChanged();
+    public void onVideoInputFormatChanged(@Nullable Object periodUid, @Nullable Format format) {
+        stateFor(periodUid).videoInputFormat = format;
+        if (isCurrentPeriod(periodUid)) {
+            applyVideoEffect();
+            notifyVideoEffectChanged();
+        }
     }
 
-    // 实际 DRM 会话（软件级 Widevine 解码器名不带 .secure 时靠此识别）
-    public void onDrmSessionAcquired() {
-        drmSessionCount++;
-        applyVideoEffect();
-        notifyVideoEffectChanged();
+    // 实际 DRM 会话（软件级 Widevine 解码器名不带 .secure 时靠此识别）。Analytics 的
+    // onDrmSessionAcquired 第二参是会话状态、不是轨道类型，无法区分音/视频轨：
+    // 会话只记入所属 period 桶，是否算视频 DRM 在 isDrmContent 里结合已选视频轨证据判定，
+    // 纯音频 DRM（视频轨确知清流）不误灰
+    public void onDrmSessionAcquired(@Nullable Object periodUid) {
+        stateFor(periodUid).drmSessionCount++;
+        if (isCurrentPeriod(periodUid)) {
+            applyVideoEffect();
+            notifyVideoEffectChanged();
+        }
     }
 
-    public void onDrmSessionReleased() {
-        drmSessionCount = Math.max(0, drmSessionCount - 1);
+    public void onDrmSessionReleased(@Nullable Object periodUid) {
+        PeriodState state = stateFor(periodUid);
+        state.drmSessionCount = Math.max(0, state.drmSessionCount - 1);
+        pruneIfEmpty(periodUid, state);
         // 同解码器释放：不立即重挂，等后续初始化/轨道/首帧事件；只通知面板刷新灰度
+        if (isCurrentPeriod(periodUid)) notifyVideoEffectChanged();
+    }
+
+    // 切集/条目切换：清掉已不在时间线内的旧 period 桶（防 periodUid 复用串判定），
+    // 新当前条目按其桶（预热期已记的解码器/DRM/输入格式）+ 已选轨重新判定
+    public void onCurrentItemChanged() {
+        pruneStalePeriods();
+        applyVideoEffect();
         notifyVideoEffectChanged();
     }
 
-    public void resetInputFormat() {
-        videoInputFormat = null;
+    // 换视频轨：旧输入格式在新格式事件到之前不得参与判定，先清当前桶输入格式再按已选轨重判
+    public void onVideoTrackSwitching() {
+        PeriodState state = currentState(false);
+        if (state != null) state.videoInputFormat = null;
+        applyVideoEffect();
+        notifyVideoEffectChanged();
+    }
+
+    // 无已选视频轨（关视频轨/纯音频）或已选轨编码已变时清当前输入格式，旧 HDR/DRM 格式不再参与判定
+    public void onCurrentTracksChanged(boolean hasSelectedVideo, @Nullable Format selectedVideoFormat) {
+        PeriodState state = currentState(false);
+        if (state != null && state.videoInputFormat != null) {
+            boolean stale = !hasSelectedVideo
+                    || (selectedVideoFormat != null && !sameCodec(state.videoInputFormat, selectedVideoFormat));
+            if (stale) state.videoInputFormat = null;
+        }
+        applyVideoEffect();
+    }
+
+    // 新媒体/停止：旧条目的解码器/DRM/输入格式计数整体作废（periodUid 可能被新时间线复用）
+    public void resetPeriodStates() {
+        periodStates.clear();
+    }
+
+    private PeriodState stateFor(@Nullable Object periodUid) {
+        Object key = periodUid == null ? CURRENT_PERIOD : periodUid;
+        return periodStates.computeIfAbsent(key, ignored -> new PeriodState());
+    }
+
+    @Nullable
+    private PeriodState currentState(boolean create) {
+        Object uid = currentPeriodUid();
+        if (uid != null) {
+            PeriodState state = periodStates.get(uid);
+            if (state == null) {
+                // 时间线确知前归入当前哨兵桶的事件并入当前 period 桶
+                state = periodStates.remove(CURRENT_PERIOD);
+                if (state != null) periodStates.put(uid, state);
+            }
+            if (state == null && create) state = stateFor(uid);
+            return state;
+        }
+        return create ? stateFor(null) : periodStates.get(CURRENT_PERIOD);
+    }
+
+    private boolean isCurrentPeriod(@Nullable Object periodUid) {
+        if (periodUid == null) return true;
+        Object current = currentPeriodUid();
+        return current == null || periodUid.equals(current);
+    }
+
+    @Nullable
+    private Object currentPeriodUid() {
+        if (player == null) return null;
+        Timeline timeline = player.getCurrentTimeline();
+        int periodIndex = player.getCurrentPeriodIndex();
+        if (timeline.isEmpty() || periodIndex < 0 || periodIndex >= timeline.getPeriodCount()) return null;
+        return timeline.getPeriod(periodIndex, new Timeline.Period()).uid;
+    }
+
+    private void pruneIfEmpty(@Nullable Object periodUid, PeriodState state) {
+        if (state.isEmpty()) periodStates.remove(periodUid == null ? CURRENT_PERIOD : periodUid, state);
+    }
+
+    private void pruneStalePeriods() {
+        if (player == null) return;
+        Timeline timeline = player.getCurrentTimeline();
+        if (timeline.isEmpty()) return;
+        Set<Object> alive = new HashSet<>();
+        Timeline.Period period = new Timeline.Period();
+        for (int i = 0; i < timeline.getPeriodCount(); i++) alive.add(timeline.getPeriod(i, period).uid);
+        periodStates.keySet().removeIf(key -> key != CURRENT_PERIOD && !alive.contains(key));
     }
 
     private static boolean isFfmpegDecoder(String decoderName) {
@@ -146,39 +264,59 @@ public final class ExoPlayerEffect implements PlayerEffect {
     }
 
     @Override
-    public int getHdrToSdrError() {
-        if (supportsHdrToSdr()) return 0;
-        if (player != null && isDrmContent()) return R.string.error_hdr_to_sdr_drm;
-        if (player != null && isFfmpegDecoding()) return R.string.error_hdr_to_sdr_ffmpeg;
-        return R.string.error_hdr_to_sdr_unsupported;
+    public List<Integer> getHdrToSdrErrors() {
+        List<Integer> errors = new ArrayList<>(2);
+        if (supportsHdrToSdr()) return errors;
+        if (player != null && isDrmContent()) errors.add(R.string.error_hdr_to_sdr_drm);
+        if (player != null && isFfmpegDecoding()) errors.add(R.string.error_hdr_to_sdr_ffmpeg);
+        if (errors.isEmpty()) errors.add(R.string.error_hdr_to_sdr_unsupported);
+        return errors;
     }
 
-    // 实际已用 FFmpeg 扩展渲染器，或解码器尚未初始化（起播缓冲/预载消费间隙）但已选视频轨
-    // 编码无平台解码器、必然落扩展渲染器时，都按 FFmpeg 软解判定，不等初始化事件才灰
+    // 实际已用 FFmpeg 扩展渲染器，或解码器尚未初始化（起播缓冲/预载消费间隙）但当前条目
+    // 主视频格式无平台解码器支持、必然落扩展渲染器时，都按 FFmpeg 软解判定，不等初始化事件才灰。
+    // 已有平台解码器实际初始化时以实际为准，不再预判误灰
     private boolean isFfmpegDecoding() {
-        if (ffmpegDecoderCount > 0) return true;
-        for (Format format : candidateVideoFormats()) {
-            String mime = format.sampleMimeType;
-            if (mime == null || !mime.startsWith("video/")) continue;
-            if (hasPlatformDecoder(mime)) continue;
-            // 杜比视界无专用解码器时仍可能走 HEVC 平台解码（基础层），不误判 FFmpeg
-            if ("video/dolby-vision".equals(mime) && hasPlatformDecoder("video/hevc")) continue;
-            return true;
-        }
-        return false;
+        PeriodState state = currentState(false);
+        if (state != null && state.ffmpegDecoderCount > 0) return true;
+        if (state != null && state.decoderCount > 0) return false;
+        Format format = primaryVideoFormat();
+        if (format == null) return false;
+        String mime = format.sampleMimeType;
+        if (mime == null || !mime.startsWith("video/")) return false;
+        // 杜比视界无专用解码器时仍可能走 HEVC 平台解码（基础层），且未知 DV profile 的
+        // isFormatSupported 一律为假，预判会误灰：DV 不预判，等实际解码器事件判定
+        if ("video/dolby-vision".equals(mime)) return false;
+        return !hasPlatformSupport(format);
     }
 
-    private boolean hasPlatformDecoder(String mime) {
-        Boolean cached = platformDecoderCache.get(mime);
+    // 按格式查平台支持（编码+profile/level+分辨率/帧率），不只看 mime：
+    // 平台有该编码解码器但不支持当前 profile/尺寸时同样落 FFmpeg。
+    // 查不到确切信息（查询异常/无解码器列表）时不误灰，宁可亮着、落 FFmpeg 后再灰
+    private boolean hasPlatformSupport(Format format) {
+        String key = format.sampleMimeType + '|' + format.codecs + '|' + format.width + 'x' + format.height
+                + '|' + format.frameRate + '|' + format.cryptoType;
+        Boolean cached = platformSupportCache.get(key);
         if (cached != null) return cached;
-        boolean has;
+        boolean supported;
         try {
-            has = !MediaCodecUtil.getDecoderInfos(mime, false, false).isEmpty();
-        } catch (MediaCodecUtil.DecoderQueryException e) {
-            has = true; // 查询失败不误灰，等实际解码器初始化事件判定
+            List<MediaCodecInfo> infos = new ArrayList<>(MediaCodecUtil.getDecoderInfos(format.sampleMimeType, false, false));
+            // 加密样本可能只走安全解码器：安全列表一并查，避免把安全解码误判 FFmpeg
+            if (format.cryptoType != C.CRYPTO_TYPE_NONE || format.drmInitData != null) {
+                infos.addAll(MediaCodecUtil.getDecoderInfos(format.sampleMimeType, true, false));
+            }
+            supported = false;
+            for (MediaCodecInfo info : infos) {
+                if (info.isFormatSupported(App.get(), format)) {
+                    supported = true;
+                    break;
+                }
+            }
+        } catch (MediaCodecUtil.DecoderQueryException | RuntimeException e) {
+            supported = true; // 查询失败不误灰，等实际解码器初始化事件判定
         }
-        platformDecoderCache.put(mime, has);
-        return has;
+        platformSupportCache.put(key, supported);
+        return supported;
     }
 
     @Override
@@ -188,12 +326,14 @@ public final class ExoPlayerEffect implements PlayerEffect {
     }
 
     @Override
-    public int getVideoEffectError() {
-        if (supportsVideoEffect()) return 0;
-        if (player != null && isDrmContent()) return R.string.error_video_effect_drm;
-        if (player != null && isFfmpegDecoding()) return R.string.error_video_effect_ffmpeg;
-        if (player != null && OutputSetting.isTunnelingEnabled()) return R.string.error_video_effect_tunnel;
-        return R.string.error_video_effect_unsupported;
+    public List<Integer> getVideoEffectErrors() {
+        List<Integer> errors = new ArrayList<>(3);
+        if (supportsVideoEffect()) return errors;
+        if (player != null && isDrmContent()) errors.add(R.string.error_video_effect_drm);
+        if (player != null && isFfmpegDecoding()) errors.add(R.string.error_video_effect_ffmpeg);
+        if (player != null && OutputSetting.isTunnelingEnabled()) errors.add(R.string.error_video_effect_tunnel);
+        if (errors.isEmpty()) errors.add(R.string.error_video_effect_unsupported);
+        return errors;
     }
 
     @Override
@@ -255,7 +395,7 @@ public final class ExoPlayerEffect implements PlayerEffect {
     }
 
     // 实验开关开且当前视频确为 HDR 才挂转换，SDR 不白走 GL 管线；预览原画时不转换。
-    // 判定汇集解码器输入格式、当前视频格式与已选视频轨格式，任一确知 HDR 即挂；
+    // 判定汇集当前 period 输入格式、当前视频格式与已选视频轨主变体，任一确知 HDR 即挂；
     // 轨道/输入格式/解码器/首帧变化都会重新 apply，格式晚到也能补挂
     private boolean isHdrToSdrActive() {
         return !previewVideoEffect && hasHdrToSdrContent();
@@ -269,46 +409,118 @@ public final class ExoPlayerEffect implements PlayerEffect {
         return false;
     }
 
+    // HDR 证据：杜比视界（mime/codecs）、PQ/HLG transfer、codec string 里的
+    // av01/vp09 传输特性字段（16=PQ、18=HLG）或 hlg 标记。
+    // 静态元数据单独存在不判 HDR（BT.2020 SDR 也可能带），BT.2020 色域本身也不判；
+    // HLG 但 transfer 未标注、codec string 也无标记的源认不出，属已知边界（不误转优先）
     private static boolean isHdrFormat(@Nullable Format format) {
         if (format == null) return false;
         if ("video/dolby-vision".equals(format.sampleMimeType)) return true;
-        if (format.codecs != null && (format.codecs.contains("dvhe.") || format.codecs.contains("dvh1."))) return true;
+        if (format.codecs != null) {
+            String codecs = format.codecs.toLowerCase(Locale.ROOT);
+            if (codecs.contains("dvhe.") || codecs.contains("dvh1.") || codecs.contains("hlg")) return true;
+            if (hasHdrTransferInCodecString(codecs)) return true;
+        }
         if (format.colorInfo == null) return false;
         int transfer = format.colorInfo.colorTransfer;
-        if (transfer == C.COLOR_TRANSFER_ST2084 || transfer == C.COLOR_TRANSFER_HLG) return true;
-        // 静态元数据单独存在不算 HDR（SDR 也可能带）：需配合 BT.2020 色域才判定
-        return format.colorInfo.hdrStaticInfo != null && format.colorInfo.colorSpace == C.COLOR_SPACE_BT2020;
+        return transfer == C.COLOR_TRANSFER_ST2084 || transfer == C.COLOR_TRANSFER_HLG;
     }
 
-    // DRM 按实际证据判定，无证据不灰：安全解码器 / 已获取 DRM 会话 / 样本确为加密（cryptoType）。
-    // drmInitData 单独存在只是清单带保护描述，样本未加密（如清流）时效果照常生效，不灰；
-    // 已配置 DRM 会话时与 init data 互证，或格式尚未确知（起播缓冲）时保守判定，
-    // 已确知清流格式（cryptoType 为 NONE 且无 init data）则不灰
+    // av01.P.LLT.DD.M.CCC.cp.tc.mc.F / vp09.PP.LL.DD.CC.cp.tc.mc.F：cp/tc/mc 为
+    // 色域/传输/矩阵（ISO 23091-2），tc 16=PQ、18=HLG；字段数不足或非数字时不判
+    private static boolean hasHdrTransferInCodecString(String codecs) {
+        for (String codec : codecs.split(",")) {
+            String[] parts = codec.trim().split("\\.");
+            int transferIndex;
+            if (parts.length >= 8 && parts[0].equals("av01")) transferIndex = 7;
+            else if (parts.length >= 8 && parts[0].equals("vp09")) transferIndex = 6;
+            else continue;
+            try {
+                int transfer = Integer.parseInt(parts[transferIndex]);
+                if (transfer == 16 || transfer == 18) return true;
+            } catch (NumberFormatException ignored) {
+                // 字段非数字不作证据
+            }
+        }
+        return false;
+    }
+
+    // DRM 按实际证据判定，无证据不灰：安全视频解码器 / 样本确为加密（cryptoType）/
+    // 已获取 DRM 会话且已选视频轨带 DRM 证据（init data 或加密样本）或视频格式尚未确知。
+    // drmInitData 单独存在只是清单带保护描述，样本未加密（如清流）且无会话时不灰；
+    // 纯音频 DRM 时视频轨确知清流，会话不算视频 DRM、不误灰；
+    // 已配置 DRM 会话时与 init data 互证，或格式尚未确知（起播缓冲）时保守判定
     private boolean isDrmContent() {
-        if (secureDecoderCount > 0 || drmSessionCount > 0) return true;
+        PeriodState state = currentState(false);
+        if (state != null && state.secureDecoderCount > 0) return true;
         List<Format> formats = candidateVideoFormats();
         boolean hasDrmInitData = false;
         for (Format format : formats) {
             if (format.cryptoType != C.CRYPTO_TYPE_NONE) return true;
             if (format.drmInitData != null) hasDrmInitData = true;
         }
+        if (state != null && state.drmSessionCount > 0 && (hasDrmInitData || formats.isEmpty())) return true;
         MediaItem item = player.getCurrentMediaItem();
         boolean drmConfigured = item != null && item.localConfiguration != null && item.localConfiguration.drmConfiguration != null;
         if (!drmConfigured) return false;
         return hasDrmInitData || formats.isEmpty();
     }
 
+    // 当前条目候选格式：当前 period 输入格式 + 与已选轨对得上的当前视频格式 + 每组已选主变体。
+    // 旧条目/旧轨道的输入格式按 period 分桶隔离；getVideoFormat 与已选轨对不上（切集/换轨
+    // 瞬间残留的旧格式）时不参与判定；自适应组只取最高码率已选变体，低变体不误判
     private List<Format> candidateVideoFormats() {
         List<Format> formats = new ArrayList<>(3);
         if (player == null) return formats;
-        if (videoInputFormat != null) formats.add(videoInputFormat);
+        PeriodState state = currentState(false);
+        if (state != null && state.videoInputFormat != null) formats.add(state.videoInputFormat);
+        List<Format> selected = selectedVideoFormats();
         Format videoFormat = player.getVideoFormat();
-        if (videoFormat != null) formats.add(videoFormat);
+        if (videoFormat != null && matchesAny(videoFormat, selected)) formats.add(videoFormat);
+        formats.addAll(selected);
+        return formats;
+    }
+
+    // FFmpeg 预判口径：实际输入格式优先，否则已选主变体（最高码率）
+    @Nullable
+    private Format primaryVideoFormat() {
+        if (player == null) return null;
+        PeriodState state = currentState(false);
+        if (state != null && state.videoInputFormat != null) return state.videoInputFormat;
+        List<Format> selected = selectedVideoFormats();
+        return selected.isEmpty() ? null : selected.get(0);
+    }
+
+    private List<Format> selectedVideoFormats() {
+        List<Format> selected = new ArrayList<>(1);
+        if (player == null) return selected;
         for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
             if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
-            for (int i = 0; i < group.length; i++) if (group.isTrackSelected(i)) formats.add(group.getTrackFormat(i));
+            Format best = null;
+            for (int i = 0; i < group.length; i++) {
+                if (!group.isTrackSelected(i)) continue;
+                Format format = group.getTrackFormat(i);
+                if (best == null || bitrateOf(format) > bitrateOf(best)) best = format;
+            }
+            if (best != null) selected.add(best);
         }
-        return formats;
+        return selected;
+    }
+
+    private static int bitrateOf(Format format) {
+        return format.bitrate == Format.NO_VALUE ? 0 : format.bitrate;
+    }
+
+    private static boolean matchesAny(Format format, List<Format> candidates) {
+        for (Format candidate : candidates) {
+            if (format.id != null && format.id.equals(candidate.id)) return true;
+            if (sameCodec(format, candidate)) return true;
+        }
+        return false;
+    }
+
+    private static boolean sameCodec(Format a, Format b) {
+        return Objects.equals(a.sampleMimeType, b.sampleMimeType) && Objects.equals(a.codecs, b.codecs);
     }
 
     private VideoEffectProfile getVideoProfile() {
