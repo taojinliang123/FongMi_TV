@@ -7,10 +7,10 @@ import com.fongmi.android.tv.utils.ResUtil;
 
 import org.jupnp.controlpoint.ActionCallback;
 import org.jupnp.controlpoint.ControlPoint;
-import org.jupnp.model.action.Action;
 import org.jupnp.model.action.ActionArgumentValue;
 import org.jupnp.model.action.ActionInvocation;
 import org.jupnp.model.message.UpnpResponse;
+import org.jupnp.model.meta.Action;
 import org.jupnp.model.meta.RemoteService;
 import org.jupnp.model.types.UnsignedIntegerFourBytes;
 import org.jupnp.model.types.UnsignedIntegerTwoBytes;
