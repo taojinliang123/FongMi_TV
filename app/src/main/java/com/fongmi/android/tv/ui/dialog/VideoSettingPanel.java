@@ -65,6 +65,11 @@ final class VideoSettingPanel implements Player.Listener {
     private String effectsError;
     private boolean released;
     @Nullable private Runnable stopObservingVideoEffect;
+    private List<Integer> lastEffectsErrors = List.of();
+    private List<Integer> lastHdrErrors = List.of();
+    private boolean decoderRefreshScheduled;
+    // 面板开着时每秒刷新灰掉原因里的解码器名/fps 快照（缓冲期打开看到的低 fps 不再冻住）
+    private final Runnable decoderRefresh = this::refreshDecoderText;
 
     VideoSettingPanel(DialogVideoSettingBinding binding, PlayerManager player) {
         this.binding = binding;
@@ -84,6 +89,25 @@ final class VideoSettingPanel implements Player.Listener {
         if (eventSource != null) eventSource.addListener(this);
         // 解码器切 FFmpeg/安全解码、DRM 会话、输入格式变化时刷新灰度与勾选，不等重开面板
         stopObservingVideoEffect = player.observeVideoEffect(this::onVideoEffectChanged);
+        scheduleDecoderRefresh();
+    }
+
+    private void scheduleDecoderRefresh() {
+        if (released || decoderRefreshScheduled) return;
+        decoderRefreshScheduled = true;
+        binding.getRoot().postDelayed(decoderRefresh, 1000);
+    }
+
+    private void refreshDecoderText() {
+        decoderRefreshScheduled = false;
+        if (released) return;
+        if (binding.unsupported.getVisibility() == View.VISIBLE && !lastEffectsErrors.isEmpty()) {
+            binding.unsupported.setText(joinErrors(lastEffectsErrors));
+        }
+        if (binding.hdrToSdrUnsupported.getVisibility() == View.VISIBLE && !lastHdrErrors.isEmpty()) {
+            binding.hdrToSdrUnsupported.setText(joinErrors(lastHdrErrors));
+        }
+        scheduleDecoderRefresh();
     }
 
     private void onVideoEffectChanged() {
@@ -104,6 +128,8 @@ final class VideoSettingPanel implements Player.Listener {
 
     void release() {
         released = true;
+        binding.getRoot().removeCallbacks(decoderRefresh);
+        decoderRefreshScheduled = false;
         if (stopObservingVideoEffect != null) stopObservingVideoEffect.run();
         stopObservingVideoEffect = null;
         if (eventSource != null) eventSource.removeListener(this);
@@ -371,7 +397,8 @@ final class VideoSettingPanel implements Player.Listener {
         // IJK 无效果通道、FFmpeg 软解/DRM 转换不生效时灰掉并显示原因（多因并列）；隧道不挡（开转换自动关隧道）
         boolean hdrSupported = isPlayerAvailable() && player.canSetHdrToSdr();
         applyEnabled(binding.hdrToSdrRow, hdrSupported);
-        String hdrError = hdrSupported ? null : joinErrors(player.getHdrToSdrErrors());
+        lastHdrErrors = hdrSupported ? List.of() : player.getHdrToSdrErrors();
+        String hdrError = hdrSupported ? null : joinErrors(lastHdrErrors);
         // 已选 SDR 变体时转换无事可做，提示已选 SDR 变体，避免以为开关没生效
         if (hdrError == null && player.isHdrToSdrEnabled() && player.isSdrVariantSelected()) {
             hdrError = binding.getRoot().getContext().getString(R.string.player_hdr_to_sdr_sdr_variant);
@@ -478,13 +505,14 @@ final class VideoSettingPanel implements Player.Listener {
     }
 
     private String getUnsupportedText() {
-        List<Integer> reasons = isPlayerAvailable() ? player.getVideoSettingErrors() : List.of();
-        String text = joinErrors(reasons);
+        lastEffectsErrors = isPlayerAvailable() ? player.getVideoSettingErrors() : List.of();
+        String text = joinErrors(lastEffectsErrors);
         return text != null ? text : ResUtil.getString(R.string.error_video_effect_unsupported);
     }
 
     // 多因并列显示（每因一行，三语文案复用现有字符串资源）；
-    // 灰掉时附实际解码器名，真机可分辨误判、真落软解还是 IJK 静默回退 avcodec
+    // 只在解码器相关原因（FFmpeg 软解 / IJK 无效果通道的通用不支持）时附实际解码器名，
+    // 隧道/DRM/杜比直通灰掉与解码器无关，不附以免误导
     @Nullable
     private String joinErrors(List<Integer> errors) {
         if (errors == null || errors.isEmpty()) return null;
@@ -493,7 +521,11 @@ final class VideoSettingPanel implements Player.Listener {
             if (builder.length() > 0) builder.append('\n');
             builder.append(ResUtil.getString(error));
         }
-        String decoderName = isPlayerAvailable() ? player.getVideoDecoderName() : null;
+        boolean decoderRelated = errors.contains(R.string.error_video_effect_ffmpeg)
+                || errors.contains(R.string.error_hdr_to_sdr_ffmpeg)
+                || errors.contains(R.string.error_video_effect_unsupported)
+                || errors.contains(R.string.error_hdr_to_sdr_unsupported);
+        String decoderName = decoderRelated && isPlayerAvailable() ? player.getVideoDecoderName() : null;
         // 预判/已释放/未知等标注名自带说明，不再加「当前解码器」前缀冒充正在跑的解码器
         if (decoderName != null && !decoderName.isEmpty()) builder.append('\n').append(decoderName.contains("(") || decoderName.contains("（")
                 ? decoderName : ResUtil.getString(R.string.player_video_decoder_name, decoderName));

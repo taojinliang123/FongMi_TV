@@ -122,7 +122,19 @@ public class PlayerManager implements ParseCallback {
     // 避免多个管理器各同步一份、重复清预载；非活跃者在下次绑定时补同步
     private static WeakReference<PlayerManager> activeManager;
     // 播放中偏好被外部改写（备份恢复直写等）时立即解隧道+HDR 双开并同步运行时
+    private int lastBuffer = PlayerSetting.getBuffer();
     private final SharedPreferences.OnSharedPreferenceChangeListener preferenceListener = (prefs, key) -> {
+        if ("buffer".equals(key)) {
+            // 缓冲倍数播放中改了立即生效：EXO 经会话设置变更检测重建 LoadControl，
+            // IJK 重开流重读缓冲参数；值没变（取消对话框回写同值）不重启
+            int buffer = PlayerSetting.getBuffer();
+            if (buffer == lastBuffer) return;
+            lastBuffer = buffer;
+            App.post(() -> {
+                if (!isReleased() && isActiveManager() && !isEmpty()) restartCurrent();
+            });
+            return;
+        }
         if (!"video_hdr_to_sdr".equals(key) && !"video_hdr_to_sdr_vod".equals(key) && !"video_hdr_to_sdr_live".equals(key) && !"output_tunnel".equals(key) && !"output_render".equals(key)) return;
         // 偏好回调在写偏好线程（备份恢复可能在后台线程）：播放器调用切回主线程，避免跨线程调播放器
         App.post(() -> {

@@ -53,6 +53,7 @@ final class ExoPlayerSession {
     private @DolbyVisionPolicy.Mode int dolbyVisionPolicy;
     private final DecodeMode appliedAudioMode;
     private final DecodeMode appliedVideoMode;
+    private final int appliedBuffer;
 
     @Nullable
     private PreloadRequest preloadRequest;
@@ -63,6 +64,7 @@ final class ExoPlayerSession {
         this.decoderPrewarmingEnabled = PreloadSetting.shouldPrewarmDecoder();
         this.appliedAudioMode = PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_EXO, C.TRACK_TYPE_AUDIO);
         this.appliedVideoMode = PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_EXO, C.TRACK_TYPE_VIDEO);
+        this.appliedBuffer = PlayerSetting.getBuffer();
         DefaultPreloadManager.Builder builder = createPreloadManagerBuilder(audioProcessor);
         this.preloadManager = builder.build();
         this.preloadManager.addListener(new PreloadListener());
@@ -82,7 +84,8 @@ final class ExoPlayerSession {
                 || audioPassThrough != OutputSetting.isAudioPassThrough()
                 || dolbyVisionPolicy != OutputSetting.getDolbyVisionPolicy()
                 || effective(appliedAudioMode) != effective(PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_EXO, C.TRACK_TYPE_AUDIO))
-                || effective(appliedVideoMode) != effective(PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_EXO, C.TRACK_TYPE_VIDEO));
+                || effective(appliedVideoMode) != effective(PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_EXO, C.TRACK_TYPE_VIDEO))
+                || appliedBuffer != PlayerSetting.getBuffer();
     }
 
     void setDolbyVisionOutputPolicy(@DolbyVisionPolicy.Mode int policy) {

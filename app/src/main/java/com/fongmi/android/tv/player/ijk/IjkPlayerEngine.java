@@ -38,6 +38,10 @@ public final class IjkPlayerEngine implements PlayerEngine {
     private boolean appliedHardware;
     private int appliedMaxFps;
     private int appliedMaxCachedDurationMs;
+    private int appliedMaxBufferSizeBytes;
+    private int appliedDecoderThreads;
+    @Nullable private String cachedDecoderName;
+    private long cachedDecoderNameAtMs;
 
     // IJK 无画质效果通道，但要把实际解码器暴露给画质面板：选了硬解却静默回退
     // avcodec 软解时，面板能直接看出来，不再只剩一句泛化的“不支持”
@@ -75,8 +79,10 @@ public final class IjkPlayerEngine implements PlayerEngine {
         body.addProperty("optionsApplied", optionsApplied);
         body.addProperty("hardwareRequested", appliedHardware);
         body.addProperty("maxFps", appliedMaxFps);
-        body.addProperty("maxBufferSizeBytes", 15 * 1024 * 1024);
+        // 请求值：官方 ijk 的 AVOption 上限为 15MB 时原生层会钳制，定制构建上限更高时才真正扩容
+        body.addProperty("requestedMaxBufferSizeBytes", appliedMaxBufferSizeBytes);
         body.addProperty("maxCachedDurationMs", appliedMaxCachedDurationMs);
+        body.addProperty("decoderThreads", appliedDecoderThreads);
         if (!player.isPrepared() || player.isReleased()) return body;
         try {
             IjkMediaPlayer ijk = player.getIjk();
@@ -108,12 +114,25 @@ public final class IjkPlayerEngine implements PlayerEngine {
         if (!player.isPrepared() || player.isReleased() || player.getPlaybackState() == Player.STATE_IDLE) {
             return ResUtil.getString(R.string.player_ijk_decoder_unknown);
         }
+        // 面板每秒刷新 fps 时不反复打原生 getMediaInfo：500ms 内复用上次结果
+        long now = System.currentTimeMillis();
+        if (cachedDecoderName != null && now - cachedDecoderNameAtMs < 500) return cachedDecoderName;
+        String name = readActualVideoDecoderName();
+        cachedDecoderName = name;
+        cachedDecoderNameAtMs = now;
+        return name;
+    }
+
+    @Nullable
+    private String readActualVideoDecoderName() {
         try {
             IjkMediaPlayer ijk = player.getIjk();
             int decoder = ijk.getVideoDecoder();
             String name = switch (decoder) {
                 case IjkMediaPlayer.FFP_PROPV_DECODER_MEDIACODEC -> ResUtil.getString(R.string.player_ijk_decoder_hardware);
-                case IjkMediaPlayer.FFP_PROPV_DECODER_AVCODEC -> ResUtil.getString(R.string.player_ijk_decoder_software);
+                // 选了硬解却落 avcodec 是静默回退，文案明说，避免误以为硬解在跑
+                case IjkMediaPlayer.FFP_PROPV_DECODER_AVCODEC -> ResUtil.getString(appliedHardware
+                        ? R.string.player_ijk_decoder_software_fallback : R.string.player_ijk_decoder_software);
                 case IjkMediaPlayer.FFP_PROPV_DECODER_VIDEOTOOLBOX -> "VideoToolbox";
                 default -> ResUtil.getString(R.string.player_ijk_decoder_unknown);
             };
@@ -150,6 +169,7 @@ public final class IjkPlayerEngine implements PlayerEngine {
 
     @Override
     public boolean setMediaItem(PlaySpec spec, long startPositionMs) {
+        resetAppliedOptions();
         this.spec = spec;
         player.setHeaders(spec.getHeaders());
         player.setMediaItem(MediaItemFactory.from(spec), startPositionMs);
@@ -190,16 +210,26 @@ public final class IjkPlayerEngine implements PlayerEngine {
         // BUFFERING_END 不发），TVBoxOS 默认用的就是软解码组。故 AUTO 也按软解处理，
         // 只有显式选「硬件」才开 mediacodec
         boolean hardware = mode == DecodeMode.HARDWARE;
+        int buffer = PlayerSetting.getBuffer();
         optionsApplied = true;
         appliedHardware = hardware;
         // max-fps 不是单纯的渲染上限：源帧率超过它会被 ijk 判为高帧率并开启
         // skip_frame/skip_loop_filter/skip_idct 降质。50/59.94fps 的 4K 直播在旧值 30 下
-        // 正好被压帧降质、画面一卡一卡；硬解放宽到 60，软解保留 30 控 CPU
-        appliedMaxFps = hardware ? 60 : 30;
-        // 缓冲时长跟随播放设置的缓冲倍数（此前 IJK 完全不读该设置），且至少 10 秒：
-        // 旧值 3 秒对 4K 高码率直播太短，网络一抖就再缓冲。max-buffer-size 已是原生
-        // MAX_QUEUE_SIZE 上限 15MB，写更大只会被钳制，故不靠它扩容
-        appliedMaxCachedDurationMs = Math.clamp(3000 * PlayerSetting.getBuffer(), 10000, 30000);
+        // 正好被压帧降质、画面一卡一卡；硬解放宽到 120（60/120fps 源也不压），
+        // 软解保留 30 控 CPU（AUTO=软解播高帧率源仍会压帧，面板会显示 avcodec 软解）
+        appliedMaxFps = hardware ? 120 : 30;
+        // 缓冲时长跟随播放设置的缓冲倍数（此前 IJK 完全不读该设置）。不设 10 秒下限：
+        // max_cached_duration 同时参与缓冲结束判定，阈值高于包队列实际能装的时长
+        // （15MB 对 30Mbps 的 4K 只够约 4 秒）会让起播/换台转圈更久、直播延迟变大；
+        // 默认倍数保持旧值 3 秒，用户调大缓冲倍数才同步抬高，上限 15 秒
+        appliedMaxCachedDurationMs = Math.clamp(3000 * buffer, 3000, 15000);
+        // 包队列字节数同步按缓冲倍数请求扩容（默认请求 48MB、最高 128MB）：
+        // 官方 ijk 的 max-buffer-size AVOption 上限是 MAX_QUEUE_SIZE 15MB，原生层会钳制；
+        // TVBox 定制构建若抬高了上限则真正生效，钳制时行为与旧版一致、不更差
+        appliedMaxBufferSizeBytes = Math.clamp(16 * 1024 * 1024 * buffer, 48 * 1024 * 1024, 128 * 1024 * 1024);
+        // 解码线程按核数给（旧值写死 2）：硬解被静默回退 avcodec 时软解不至于只有 2 线程硬扛 4K，
+        // mediacodec 路径不吃该参数；上限 4 控发热与内存
+        appliedDecoderThreads = Math.clamp(Runtime.getRuntime().availableProcessors() - 2, 2, 4);
         // 选项与 TVBoxOS 的默认 IJK 预设（软/硬解码组）+ 固定项逐项对齐：
         // 同一 ijk 构建在 TVBox 上靠 BUFFERING_END 正常收尾，选项不一致会让它漏发该事件、界面一直转圈
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", hardware ? 1 : 0);
@@ -215,7 +245,7 @@ public final class IjkPlayerEngine implements PlayerEngine {
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 0);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "reconnect", 1);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "enable-accurate-seek", 0);
-        ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max-buffer-size", 15 * 1024 * 1024);
+        ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max-buffer-size", appliedMaxBufferSizeBytes);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max-fps", appliedMaxFps);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "subtitle", 1);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max_cached_duration", appliedMaxCachedDurationMs);
@@ -227,7 +257,7 @@ public final class IjkPlayerEngine implements PlayerEngine {
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "infbuf", 0);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "protocol_whitelist", "ijkio,ffio,async,cache,crypto,file,dash,http,https,ijkhttphook,ijkinject,ijklivehook,ijklongurl,ijksegment,ijktcphook,pipe,rtp,tcp,tls,udp,ijkurlhook,data");
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_loop_filter", 48);
-        ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "threads", "2");
+        ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "threads", String.valueOf(appliedDecoderThreads));
         // 与 TVBoxOS 同款处理：UA 单独走 user_agent 选项，比 headers 大串更可靠
         if (spec != null) for (var entry : spec.getHeaders().entrySet()) {
             if ("User-Agent".equalsIgnoreCase(entry.getKey()) && entry.getValue() != null && !entry.getValue().isEmpty()) {
@@ -237,14 +267,28 @@ public final class IjkPlayerEngine implements PlayerEngine {
         }
     }
 
+    // 停播/释放/换条目后清掉已应用参数，日志不再残留上一条目的值冒充当前
+    private void resetAppliedOptions() {
+        optionsApplied = false;
+        appliedHardware = false;
+        appliedMaxFps = 0;
+        appliedMaxCachedDurationMs = 0;
+        appliedMaxBufferSizeBytes = 0;
+        appliedDecoderThreads = 0;
+        cachedDecoderName = null;
+        cachedDecoderNameAtMs = 0;
+    }
+
     @Override
     public void stop() {
         player.stop();
+        resetAppliedOptions();
     }
 
     @Override
     public void release() {
         player.release();
+        resetAppliedOptions();
     }
 
     @Override

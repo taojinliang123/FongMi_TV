@@ -508,6 +508,7 @@
     <string name="player_video_decoder_name">当前解码器：%1$s</string>
     <string name="player_ijk_decoder_hardware">MediaCodec 硬解</string>
     <string name="player_ijk_decoder_software">FFmpeg avcodec 软解</string>
+    <string name="player_ijk_decoder_software_fallback">FFmpeg avcodec 软解（硬解不可用，已回退）</string>
     <string name="player_ijk_decoder_unknown">IJK（解码器未知）</string>
     <string name="player_ijk_decoder_output_fps">%1$s · 输出 %2$.1f fps</string>
     <string name="error_play_tvbus">错误代码：<xliff:g name="name">%s</xliff:g></string>
