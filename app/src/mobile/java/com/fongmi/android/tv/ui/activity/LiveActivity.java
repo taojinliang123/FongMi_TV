@@ -562,10 +562,17 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
         App.post(mR3, Constant.INTERVAL_HIDE);
     }
 
-    private void onToggle() {
-        if (isVisible(mBinding.control.getRoot())) hideControl();
-        else if (isVisible(mBinding.recycler)) hideUI();
+    private void onToggleChannel() {
+        hideControl();
+        if (isVisible(mBinding.recycler)) hideUI();
         else showUI();
+        hideInfo();
+    }
+
+    private void onToggleControl() {
+        hideUI();
+        if (isVisible(mBinding.control.getRoot())) hideControl();
+        else showControl();
         hideInfo();
     }
 
@@ -1160,7 +1167,13 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
     @Override
     public void onSingleTap() {
-        onToggle();
+        onToggleChannel();
+    }
+
+    @Override
+    public void onSingleTap(float x) {
+        if (x < mBinding.video.getWidth() / 2f) onToggleChannel();
+        else onToggleControl();
     }
 
     @Override

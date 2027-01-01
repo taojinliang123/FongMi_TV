@@ -149,13 +149,17 @@ public abstract class BaseInput<T extends BaseInput.Listener> extends GestureDet
 
     @Override
     public final boolean onSingleTapConfirmed(@NonNull MotionEvent event) {
-        if (acceptTap(event) && !isSeekTapActive()) listener.onSingleTap();
+        if (acceptTap(event) && !isSeekTapActive()) listener.onSingleTap(event.getX());
         return true;
     }
 
     public interface Listener {
 
         void onSingleTap();
+
+        default void onSingleTap(float x) {
+            onSingleTap();
+        }
 
         default void onDoubleTap() {
         }
