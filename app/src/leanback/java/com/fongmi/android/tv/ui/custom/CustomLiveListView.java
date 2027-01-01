@@ -46,7 +46,8 @@ public class CustomLiveListView extends VerticalGridView {
     public boolean dispatchKeyEvent(@NonNull KeyEvent event) {
         if (getVisibility() == View.GONE || event.getAction() != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event);
         if (listener != null) listener.setUITimer();
-        // Only D-pad up/down wrap the selection; channel/page/media keys fall through to channel switching.
+        // Only D-pad up/down wrap the selection; channel/page/media keys are intercepted by
+        // LiveActivity.dispatchKeyEvent for channel switching and never reach this view.
         if (getAdapter() == null || getAdapter().getItemCount() == 0) return super.dispatchKeyEvent(event);
         if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN) return onKeyDown();
         if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP) return onKeyUp();

@@ -628,7 +628,10 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
         mInput.cancelSeek();
         mBinding.control.getRoot().setVisibility(View.VISIBLE);
         mBinding.widget.top.setVisibility(View.VISIBLE);
-        App.post(() -> { if (!view.requestFocus()) mBinding.control.action.config.requestFocus(); }, 25);
+        App.post(() -> {
+            if (!isVisible(mBinding.control.getRoot())) return;
+            if (!view.requestFocus()) mBinding.control.action.config.requestFocus();
+        }, 25);
         setR1Callback();
         hideInfo();
     }
@@ -1066,6 +1069,21 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
         if (isVisible(mBinding.control.getRoot())) setR1Callback();
         if (isVisible(mBinding.control.getRoot())) mFocus2 = getCurrentFocus();
         if (service() != null && mInput.onKeyEvent(playbackEvent)) return true;
+        // Channel/page/media keys switch channels even while the list or control bar is open;
+        // LiveInput only handles them when both are hidden, so without this they are dead keys.
+        if (KeyUtil.isActionDown(event) && (isVisible(mBinding.recycler) || isVisible(mBinding.control.getRoot()))) {
+            int keyCode = event.getKeyCode();
+            if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP || keyCode == KeyEvent.KEYCODE_PAGE_UP || keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS) {
+                setUITimer();
+                onKeyUp();
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN || keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_MEDIA_NEXT) {
+                setUITimer();
+                onKeyDown();
+                return true;
+            }
+        }
         if (KeyUtil.isMenuKey(event)) return true;
         return super.dispatchKeyEvent(event);
     }

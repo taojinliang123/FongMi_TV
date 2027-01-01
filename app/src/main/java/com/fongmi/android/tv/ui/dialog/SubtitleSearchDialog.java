@@ -158,10 +158,13 @@ public final class SubtitleSearchDialog extends BaseBottomSheetDialog implements
     }
 
     private void showResults(boolean empty) {
+        boolean inList = binding.recycler.hasFocus();
         binding.progress.setVisibility(GONE);
         binding.recycler.setVisibility(empty ? GONE : VISIBLE);
-        if (empty) binding.keyword.requestFocus();
-        else binding.recycler.requestFocus();
+        if (empty) {
+            // Only pull focus back to the input when it was in the list being hidden or lost entirely.
+            if (inList || binding.getRoot().findFocus() == null) binding.keyword.requestFocus();
+        } else binding.recycler.requestFocus();
         updateBackCallback();
     }
 

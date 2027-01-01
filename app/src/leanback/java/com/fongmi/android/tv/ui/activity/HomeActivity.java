@@ -541,8 +541,9 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (KeyUtil.isMenuKey(event)) { showDialog(); return true; }
         if (KeyUtil.isActionDown(event) && KeyUtil.isDownKey(event) && getCurrentFocus() == mBinding.title) {
-            View child = mBinding.recycler.getChildAt(0);
-            if (child != null) return child.requestFocus();
+            for (int i = 0; i < mBinding.recycler.getChildCount(); i++) if (mBinding.recycler.getChildAt(i).requestFocus()) return true;
+            if (mBinding.recycler.requestFocus()) return true;
+            // Nothing below took focus; fall through to geometric focus search instead of swallowing the key.
         }
         return super.dispatchKeyEvent(event);
     }

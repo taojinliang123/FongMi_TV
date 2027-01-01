@@ -95,7 +95,8 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.autoSwitch.setNextFocusUpId(adblock ? R.id.adblockEnhance : R.id.adblock);
         mBinding.autoSwitch.setNextFocusDownId(R.id.magnetEngine);
         mBinding.magnetEngine.setNextFocusUpId(R.id.autoSwitch);
-        mBinding.ua.setNextFocusUpId(exo ? R.id.buffer : View.NO_ID);
+        // ua/buffer up-chain is owned by updateMagnet(); do not overwrite it here, or
+        // returning from a sub-page / toggling adblock under IJK clears it to NO_ID.
     }
 
     // 选迅雷时收起 Tracker 订阅/代理，选 torrent 或迅雷+torrent 时展开，焦点链随之切换

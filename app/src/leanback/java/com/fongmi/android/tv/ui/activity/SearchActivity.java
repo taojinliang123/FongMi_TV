@@ -162,10 +162,12 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
 
     @Override
     public void onDataChanged(int size) {
-        mBinding.recordLayout.setVisibility(size == 0 ? View.GONE : View.VISIBLE);
+        // Capture focus before hiding: once recordLayout is GONE the focused record
+        // item loses focus, so checking afterwards can never see it was in the list.
         View current = getCurrentFocus();
         boolean inRecord = current != null && mBinding.recordRecycler.findContainingItemView(current) != null;
-        if (size == 0 && (inRecord || current == null)) focusFirst(mBinding.wordRecycler);
+        mBinding.recordLayout.setVisibility(size == 0 ? View.GONE : View.VISIBLE);
+        if (size == 0 && (inRecord || current == null) && !focusFirst(mBinding.wordRecycler)) mBinding.keyword.requestFocus();
     }
 
     @Override
@@ -296,9 +298,7 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
 
     private boolean focusFirst(RecyclerView rv) {
         View child = rv.getChildAt(0);
-        if (child == null) return false;
-        child.requestFocus();
-        return true;
+        return child != null && child.requestFocus();
     }
 
     @Override

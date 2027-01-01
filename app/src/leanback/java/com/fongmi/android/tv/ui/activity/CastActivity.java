@@ -456,7 +456,7 @@ public class CastActivity extends PlaybackActivity implements VodInput.Listener 
     public boolean dispatchKeyEvent(KeyEvent event) {
         KeyEvent playbackEvent = pairPlaybackKeyRelease(event);
         if (event.getKeyCode() == KeyEvent.KEYCODE_MENU && KeyUtil.isActionDown(event)) mInput.cancelSeek();
-        if (KeyUtil.isMenuKey(event)) onToggle();
+        if (KeyUtil.isMenuKey(event)) { onToggle(); return true; }
         if (isVisible(mBinding.control.getRoot())) setR1Callback();
         if (isGone(mBinding.control.getRoot()) && service() != null && mInput.onKeyEvent(playbackEvent)) return true;
         return super.dispatchKeyEvent(event);

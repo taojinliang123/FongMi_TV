@@ -3,6 +3,7 @@ package com.fongmi.android.tv.ui.fragment;
 import android.annotation.SuppressLint;
 import android.os.Bundle;
 import android.view.LayoutInflater;
+import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
@@ -228,11 +229,22 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
     }
 
     private void hideFilter() {
-        boolean focused = mBinding.recycler.hasFocus() && mBinding.recycler.getSelectedPosition() < mFilters.size();
+        int selected = mBinding.recycler.getSelectedPosition();
+        boolean focused = mBinding.recycler.hasFocus() && selected >= 0 && selected < mFilters.size();
         mAdapter.removeItems(0, mFilters.size());
-        if (focused && mAdapter.size() > 0) mBinding.recycler.post(() -> {
-            mBinding.recycler.setSelectedPosition(0);
-            mBinding.recycler.requestFocus();
+        if (!focused) return;
+        mBinding.recycler.post(() -> {
+            if (!isAdded() || isHidden() || filterVisible || getActivity() == null) return;
+            View current = getActivity().getCurrentFocus();
+            if (current != null && !mBinding.recycler.hasFocus()) return;
+            if (mAdapter.size() > 0) {
+                mBinding.recycler.setSelectedPosition(0);
+                mBinding.recycler.requestFocus();
+            } else {
+                mBinding.recycler.showHeader();
+                View header = getActivity().findViewById(R.id.recycler);
+                if (header == null || header == mBinding.recycler || !header.requestFocus()) mBinding.recycler.requestFocus();
+            }
         });
     }
 
