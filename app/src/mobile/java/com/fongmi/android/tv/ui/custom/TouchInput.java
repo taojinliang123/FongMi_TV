@@ -156,7 +156,6 @@ public final class TouchInput extends BaseInput<TouchInput.Listener> implements 
         return true;
     }
 
-    @Override
     // 单击/双击不挡边缘 24dp（左边缘单击也要能弹频道列表），边缘只挡滑动/长按/甩动；
     // 锁屏时不接受普通单击（左半弹列表换台、长按收藏等全部失效），只走锁屏专用单击
     @Override
@@ -375,9 +374,6 @@ public final class TouchInput extends BaseInput<TouchInput.Listener> implements 
     }
 
     public interface Listener extends BaseInput.Listener {
-
-        @Override
-        void onDoubleTap();
 
         void onSeeking(long time);
 
