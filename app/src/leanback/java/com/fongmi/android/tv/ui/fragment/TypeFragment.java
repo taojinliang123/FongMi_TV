@@ -228,7 +228,12 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
     }
 
     private void hideFilter() {
+        boolean focused = mBinding.recycler.hasFocus() && mBinding.recycler.getSelectedPosition() < mFilters.size();
         mAdapter.removeItems(0, mFilters.size());
+        if (focused && mAdapter.size() > 0) mBinding.recycler.post(() -> {
+            mBinding.recycler.setSelectedPosition(0);
+            mBinding.recycler.requestFocus();
+        });
     }
 
     public void toggleFilter(boolean visible) {

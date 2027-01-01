@@ -160,7 +160,8 @@ public final class SubtitleSearchDialog extends BaseBottomSheetDialog implements
     private void showResults(boolean empty) {
         binding.progress.setVisibility(GONE);
         binding.recycler.setVisibility(empty ? GONE : VISIBLE);
-        if (!empty) binding.recycler.requestFocus();
+        if (empty) binding.keyword.requestFocus();
+        else binding.recycler.requestFocus();
         updateBackCallback();
     }
 

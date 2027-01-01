@@ -36,7 +36,7 @@ public class SettingOutputActivity extends BaseActivity {
     protected void initView(Bundle savedInstanceState) {
         renderModes = ResUtil.getStringArray(R.array.select_render);
         setVisible();
-        mBinding.render.requestFocus();
+        mBinding.audioPassThrough.requestFocus();
         refresh();
     }
 
@@ -60,6 +60,8 @@ public class SettingOutputActivity extends BaseActivity {
         // 渲染面/杜比视界策略/运动补偿官方 Media3 无等价物，死设置不可选
         for (View dead : new View[]{mBinding.render, mBinding.dolbyVisionOutput, mBinding.motion}) {
             dead.setEnabled(false);
+            dead.setFocusable(false);
+            dead.setFocusableInTouchMode(false);
             dead.setAlpha(0.4f);
         }
         mBinding.tunnel.setVisibility(exo ? View.VISIBLE : View.GONE);

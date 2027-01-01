@@ -628,7 +628,7 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
         mInput.cancelSeek();
         mBinding.control.getRoot().setVisibility(View.VISIBLE);
         mBinding.widget.top.setVisibility(View.VISIBLE);
-        App.post(view::requestFocus, 25);
+        App.post(() -> { if (!view.requestFocus()) mBinding.control.action.config.requestFocus(); }, 25);
         setR1Callback();
         hideInfo();
     }
@@ -1056,7 +1056,7 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     }
 
     private View getFocus2() {
-        return mFocus2 == null || mFocus2.getVisibility() != View.VISIBLE ? mBinding.control.action.config : mFocus2;
+        return mFocus2 == null || !mFocus2.isAttachedToWindow() || mFocus2.getVisibility() != View.VISIBLE ? mBinding.control.action.config : mFocus2;
     }
 
     @Override
@@ -1066,6 +1066,7 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
         if (isVisible(mBinding.control.getRoot())) setR1Callback();
         if (isVisible(mBinding.control.getRoot())) mFocus2 = getCurrentFocus();
         if (service() != null && mInput.onKeyEvent(playbackEvent)) return true;
+        if (KeyUtil.isMenuKey(event)) return true;
         return super.dispatchKeyEvent(event);
     }
 

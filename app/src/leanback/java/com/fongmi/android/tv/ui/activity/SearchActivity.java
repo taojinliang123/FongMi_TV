@@ -163,7 +163,9 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
     @Override
     public void onDataChanged(int size) {
         mBinding.recordLayout.setVisibility(size == 0 ? View.GONE : View.VISIBLE);
-        if (size == 0) focusFirst(mBinding.wordRecycler);
+        View current = getCurrentFocus();
+        boolean inRecord = current != null && mBinding.recordRecycler.findContainingItemView(current) != null;
+        if (size == 0 && (inRecord || current == null)) focusFirst(mBinding.wordRecycler);
     }
 
     @Override
@@ -187,7 +189,7 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (KeyUtil.isMenuKey(event)) showDialog();
+        if (KeyUtil.isMenuKey(event)) { showDialog(); return true; }
         if (KeyUtil.isActionDown(event) && findFocus(event)) return true;
         return super.dispatchKeyEvent(event);
     }
@@ -309,7 +311,7 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
     protected void onResume() {
         super.onResume();
         mBinding.mic.setFocusable(true);
-        mBinding.keyword.requestFocus();
+        if (getCurrentFocus() == null) mBinding.keyword.requestFocus();
     }
 
     @Override

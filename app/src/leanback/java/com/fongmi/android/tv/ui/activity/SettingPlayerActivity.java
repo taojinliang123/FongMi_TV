@@ -86,7 +86,6 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.mpvConf.setVisibility(View.GONE);
         mBinding.decode.setNextFocusDownId(exo ? R.id.parallel : R.id.output);
         mBinding.output.setNextFocusUpId(exo ? R.id.parallel : R.id.decode);
-        int nextFocusDownId = exo ? R.id.buffer : R.id.ua;
         boolean adblock = Setting.isAdblock();
         mBinding.adblockEnhance.setVisibility(adblock ? View.VISIBLE : View.GONE);
         mBinding.adblock.setNextFocusDownId(adblock ? R.id.adblockEnhance : R.id.autoSwitch);
@@ -137,7 +136,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.magnetDownloadIdle.setNextFocusUpId(R.id.magnetParseIdle);
         mBinding.magnetDownloadIdle.setNextFocusDownId(below);
         mBinding.buffer.setNextFocusUpId(torrent ? R.id.magnetDownloadIdle : R.id.magnetEngine);
-        mBinding.ua.setNextFocusUpId(torrent ? R.id.magnetDownloadIdle : R.id.magnetEngine);
+        mBinding.ua.setNextFocusUpId(PlayerSetting.isExo() ? R.id.buffer : torrent ? R.id.magnetDownloadIdle : R.id.magnetEngine);
     }
 
     private void setEngine(View view) {
@@ -145,6 +144,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         updateEngine();
         updateDecode();
         setVisible();
+        updateMagnet();
     }
 
     private void updateEngine() {

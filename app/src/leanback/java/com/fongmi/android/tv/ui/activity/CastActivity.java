@@ -321,9 +321,17 @@ public class CastActivity extends PlaybackActivity implements VodInput.Listener 
     }
 
     private void setTrackVisible() {
-        mBinding.control.action.text.setVisibility(player().haveTrack(C.TRACK_TYPE_TEXT) || player().isVod() ? View.VISIBLE : View.GONE);
-        mBinding.control.action.audio.setVisibility(player().haveTrack(C.TRACK_TYPE_AUDIO) ? View.VISIBLE : View.GONE);
-        mBinding.control.action.video.setVisibility(player().haveTrack(C.TRACK_TYPE_VIDEO) ? View.VISIBLE : View.GONE);
+        View[] buttons = {mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video};
+        boolean focused = false;
+        for (View view : buttons) focused |= view.hasFocus();
+        buttons[0].setVisibility(player().haveTrack(C.TRACK_TYPE_TEXT) || player().isVod() ? View.VISIBLE : View.GONE);
+        buttons[1].setVisibility(player().haveTrack(C.TRACK_TYPE_AUDIO) ? View.VISIBLE : View.GONE);
+        buttons[2].setVisibility(player().haveTrack(C.TRACK_TYPE_VIDEO) ? View.VISIBLE : View.GONE);
+        if (focused && mBinding.control.getRoot().getVisibility() == View.VISIBLE) {
+            boolean lost = true;
+            for (View view : buttons) lost &= !view.hasFocus();
+            if (lost) mBinding.control.action.reset.requestFocus();
+        }
     }
 
     private MediaMetadata buildMetadata() {

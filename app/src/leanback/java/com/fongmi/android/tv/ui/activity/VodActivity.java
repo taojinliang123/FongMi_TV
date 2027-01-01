@@ -210,7 +210,7 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (KeyUtil.isMenuKey(event) && hasCategories()) updateFilter(getType());
+        if (KeyUtil.isMenuKey(event) && hasCategories()) { updateFilter(getType()); return true; }
         return super.dispatchKeyEvent(event);
     }
 

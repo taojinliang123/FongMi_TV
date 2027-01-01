@@ -9,7 +9,6 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.leanback.widget.VerticalGridView;
 
-import com.fongmi.android.tv.utils.KeyUtil;
 
 public class CustomLiveListView extends VerticalGridView {
 
@@ -46,9 +45,11 @@ public class CustomLiveListView extends VerticalGridView {
     @Override
     public boolean dispatchKeyEvent(@NonNull KeyEvent event) {
         if (getVisibility() == View.GONE || event.getAction() != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event);
-        if (getVisibility() == View.VISIBLE && listener != null) listener.setUITimer();
-        if (KeyUtil.isDownKey(event)) return onKeyDown();
-        if (KeyUtil.isUpKey(event)) return onKeyUp();
+        if (listener != null) listener.setUITimer();
+        // Only D-pad up/down wrap the selection; channel/page/media keys fall through to channel switching.
+        if (getAdapter() == null || getAdapter().getItemCount() == 0) return super.dispatchKeyEvent(event);
+        if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN) return onKeyDown();
+        if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP) return onKeyUp();
         return super.dispatchKeyEvent(event);
     }
 
