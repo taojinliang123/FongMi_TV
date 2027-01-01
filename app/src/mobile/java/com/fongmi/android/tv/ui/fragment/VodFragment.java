@@ -86,7 +86,7 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
 
     @Override
     protected void initView() {
-        EventBus.getDefault().register(this);
+        if (!EventBus.getDefault().isRegistered(this)) EventBus.getDefault().register(this);
         mBinding.title.setSelected(true);
         setRecyclerView();
         setViewModel();

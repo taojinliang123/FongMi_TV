@@ -87,7 +87,7 @@ public class SubtitleApiDialog extends BaseAlertDialog {
     public void onStart() {
         super.onStart();
         setWidth(0.55f);
-        EventBus.getDefault().register(this);
+        if (!EventBus.getDefault().isRegistered(this)) EventBus.getDefault().register(this);
     }
 
     @Override

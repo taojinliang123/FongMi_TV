@@ -132,7 +132,7 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         library = new BrowseLibrary(session);
         liveMetadata = new LiveMetadata(player, library);
         session.setSessionActivity(buildDefaultIntent());
-        EventBus.getDefault().register(this);
+        if (!EventBus.getDefault().isRegistered(this)) EventBus.getDefault().register(this);
         Server.get().setService(this);
         setupNotification();
         addSession(session);
