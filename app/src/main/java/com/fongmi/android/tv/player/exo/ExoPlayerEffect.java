@@ -25,7 +25,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -405,44 +404,26 @@ public final class ExoPlayerEffect implements PlayerEffect {
     public boolean hasHdrToSdrContent() {
         if (!VideoSetting.isHdrToSdrEnabled()) return false;
         if (!supportsHdrToSdr() || OutputSetting.isTunnelingEnabled()) return false;
-        for (Format format : candidateVideoFormats()) if (isHdrFormat(format)) return true;
+        for (Format format : candidateVideoFormats()) if (HdrFormats.isHdr(format)) return true;
         return false;
     }
 
-    // HDR 证据：杜比视界（mime/codecs）、PQ/HLG transfer、codec string 里的
-    // av01/vp09 传输特性字段（16=PQ、18=HLG）或 hlg 标记。
-    // 静态元数据单独存在不判 HDR（BT.2020 SDR 也可能带），BT.2020 色域本身也不判；
-    // HLG 但 transfer 未标注、codec string 也无标记的源认不出，属已知边界（不误转优先）
-    private static boolean isHdrFormat(@Nullable Format format) {
-        if (format == null) return false;
-        if ("video/dolby-vision".equals(format.sampleMimeType)) return true;
-        if (format.codecs != null) {
-            String codecs = format.codecs.toLowerCase(Locale.ROOT);
-            if (codecs.contains("dvhe.") || codecs.contains("dvh1.") || codecs.contains("hlg")) return true;
-            if (hasHdrTransferInCodecString(codecs)) return true;
-        }
-        if (format.colorInfo == null) return false;
-        int transfer = format.colorInfo.colorTransfer;
-        return transfer == C.COLOR_TRANSFER_ST2084 || transfer == C.COLOR_TRANSFER_HLG;
-    }
-
-    // av01.P.LLT.DD.M.CCC.cp.tc.mc.F / vp09.PP.LL.DD.CC.cp.tc.mc.F：cp/tc/mc 为
-    // 色域/传输/矩阵（ISO 23091-2），tc 16=PQ、18=HLG；字段数不足或非数字时不判
-    private static boolean hasHdrTransferInCodecString(String codecs) {
-        for (String codec : codecs.split(",")) {
-            String[] parts = codec.trim().split("\\.");
-            int transferIndex;
-            if (parts.length >= 8 && parts[0].equals("av01")) transferIndex = 7;
-            else if (parts.length >= 8 && parts[0].equals("vp09")) transferIndex = 6;
-            else continue;
-            try {
-                int transfer = Integer.parseInt(parts[transferIndex]);
-                if (transfer == 16 || transfer == 18) return true;
-            } catch (NumberFormatException ignored) {
-                // 字段非数字不作证据
+    // 开关已开、梯子含 HDR 变体但当前已选 SDR 变体：转换无事可做，面板提示已选 SDR 变体，
+    // 避免用户以为开关没生效。已选 HDR 时 hasHdrToSdrContent 为真，不走此提示
+    @Override
+    public boolean isSdrVariantSelected() {
+        if (player == null || !VideoSetting.isHdrToSdrEnabled() || hasHdrToSdrContent()) return false;
+        boolean hasHdr = false;
+        boolean selectedSdr = false;
+        for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
+            for (int i = 0; i < group.length; i++) {
+                boolean hdr = HdrFormats.isHdr(group.getTrackFormat(i));
+                if (hdr) hasHdr = true;
+                else if (group.isTrackSelected(i)) selectedSdr = true;
             }
         }
-        return false;
+        return hasHdr && selectedSdr;
     }
 
     // DRM 按实际证据判定，无证据不灰：安全视频解码器 / 样本确为加密（cryptoType）/

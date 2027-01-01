@@ -367,6 +367,10 @@ final class VideoSettingPanel implements Player.Listener {
         boolean hdrSupported = isPlayerAvailable() && player.canSetHdrToSdr();
         applyEnabled(binding.hdrToSdrRow, hdrSupported);
         String hdrError = hdrSupported ? null : joinErrors(player.getHdrToSdrErrors());
+        // 已选 SDR 变体时转换无事可做，提示已选 SDR 变体，避免以为开关没生效
+        if (hdrError == null && VideoSetting.isHdrToSdrEnabled() && player.isSdrVariantSelected()) {
+            hdrError = binding.getRoot().getContext().getString(R.string.player_hdr_to_sdr_sdr_variant);
+        }
         binding.hdrToSdrUnsupported.setVisibility(hdrError != null ? View.VISIBLE : View.GONE);
         if (hdrError != null) binding.hdrToSdrUnsupported.setText(hdrError);
         applyEnabled(binding.saturation.getRoot(), enabled);

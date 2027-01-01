@@ -459,6 +459,10 @@ public class PlayerManager implements ParseCallback {
         return effects.hasHdrToSdrContent();
     }
 
+    public boolean isSdrVariantSelected() {
+        return effects.isSdrVariantSelected();
+    }
+
     public void setHdrToSdrEnabled(boolean enabled) {
         // 与隧道互斥：开转换先关隧道（运行时+持久化），再开转换并立即挂效果
         if (enabled && OutputSetting.isTunnelingEnabled()) setTunnelingEnabled(false);

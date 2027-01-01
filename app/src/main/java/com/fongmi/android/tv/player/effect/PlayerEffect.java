@@ -30,6 +30,11 @@ public interface PlayerEffect {
         return false;
     }
 
+    // 开关已开、梯子含 HDR 变体但当前已选 SDR 变体（转换无事可做）：面板提示用
+    default boolean isSdrVariantSelected() {
+        return false;
+    }
+
     // 画质设置灰掉原因（多因并列）；可用时返回空表
     default List<Integer> getVideoEffectErrors() {
         return supportsVideoEffect() ? List.of() : List.of(R.string.error_video_effect_unsupported);

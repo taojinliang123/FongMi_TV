@@ -6,7 +6,6 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
-import androidx.media3.common.ColorInfo;
 import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
@@ -263,22 +262,29 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     }
 
     /**
-     * HDR 转 SDR 开关变化后重选视频变体：仅当当前视频组 HDR/SDR 混合且无手动 Override 时才重选，
-     * 避免无变体可换时无谓失效选择导致重新缓冲，也不动用户手动选的轨。
+     * HDR 转 SDR 开关变化后重选视频变体：当前已选 HDR 且存在可解码的 SDR 变体
+     * （同组或跨组）、且已选组无手动 Override 时才重选，避免无变体可换/SDR 不可解时
+     * 无谓失效选择导致重新缓冲，也不动用户手动选的轨。关开关时已选 SDR 同理重选回官方偏好。
      */
     public void refreshVideoSelection() {
+        boolean selectedHdr = false;
+        boolean selectedSdr = false;
+        boolean hasHdr = false;
+        boolean hasSupportedSdr = false;
         for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
-            if (group.getType() != C.TRACK_TYPE_VIDEO || !group.isSelected()) continue;
-            if (player.getTrackSelectionParameters().overrides.containsKey(group.getMediaTrackGroup())) return;
-            boolean hasHdr = false;
-            boolean hasSdr = false;
+            if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
+            if (group.isSelected() && player.getTrackSelectionParameters().overrides.containsKey(group.getMediaTrackGroup())) return;
             for (int i = 0; i < group.length; i++) {
-                if (ColorInfo.isTransferHdr(group.getTrackFormat(i).colorInfo)) hasHdr = true;
-                else hasSdr = true;
+                boolean hdr = HdrFormats.isHdr(group.getTrackFormat(i));
+                if (hdr) hasHdr = true;
+                else if (group.isTrackSupported(i)) hasSupportedSdr = true;
+                if (group.isTrackSelected(i)) {
+                    if (hdr) selectedHdr = true;
+                    else selectedSdr = true;
+                }
             }
-            if (hasHdr && hasSdr) session.refreshVideoSelection();
-            return;
         }
+        if ((selectedHdr && hasSupportedSdr) || (selectedSdr && hasHdr)) session.refreshVideoSelection();
     }
 
     @Override

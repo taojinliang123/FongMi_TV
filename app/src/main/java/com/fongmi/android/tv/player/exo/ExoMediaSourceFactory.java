@@ -24,6 +24,7 @@ import androidx.media3.exoplayer.source.MergingMediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaExtractor;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.exoplayer.source.preload.MediaSourceFactorySupplier;
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy;
 import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.extractor.ts.TsExtractor;
@@ -193,14 +194,26 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
         DefaultSubtitleParserFactory parsers = new DefaultSubtitleParserFactory();
         if (mediaItem.localConfiguration != null) {
             for (MediaItem.SubtitleConfiguration subtitle : mediaItem.localConfiguration.subtitleConfigurations) {
-                boolean ass = MimeTypes.TEXT_SSA.equals(subtitle.mimeType);
-                sources.add(FfmpegSubtitleSourceKt.createSidecarSource(subtitle, dataSourceFactory, ass, null, parsers, null));
+                // createSidecarSource/withPublicMediaItem 是 NextLib 内部接口（无公开等价物），
+                // 升级 NextLib 时需核对签名；DRM 参数传 null 因兜底入口已排除 DRM 条目，
+                // 加载错误策略与主链 DefaultMediaSourceFactory 默认一致，不传 null
+                sources.add(FfmpegSubtitleSourceKt.createSidecarSource(subtitle, dataSourceFactory, isAssSubtitle(subtitle), null, parsers, new DefaultLoadErrorHandlingPolicy()));
             }
         }
         MediaSource merged = sources.size() == 1 ? video : new MergingMediaSource(sources.toArray(new MediaSource[0]));
         MediaSource clipped = mediaItem.clippingConfiguration.equals(MediaItem.ClippingConfiguration.UNSET) ? merged
                 : new ClippingMediaSource.Builder(merged).setClippingConfiguration(mediaItem.clippingConfiguration).build();
         return FfmpegSubtitleSourceKt.withPublicMediaItem(clipped, mediaItem);
+    }
+
+    // ASS 判定不只认 text/x-ssa 精确匹配：常见别名 mime 与 .ass/.ssa 后缀都算
+    private static boolean isAssSubtitle(MediaItem.SubtitleConfiguration subtitle) {
+        String mime = subtitle.mimeType == null ? "" : subtitle.mimeType.toLowerCase(java.util.Locale.ROOT);
+        if (mime.equals(MimeTypes.TEXT_SSA) || mime.equals("application/x-ass") || mime.equals("text/x-ass")) return true;
+        String path = subtitle.uri == null ? "" : subtitle.uri.getPath();
+        if (path == null) return false;
+        path = path.toLowerCase(java.util.Locale.ROOT);
+        return path.endsWith(".ass") || path.endsWith(".ssa");
     }
 
     private MediaSource.Factory createMediaSourceFactory(MediaItem mediaItem) {

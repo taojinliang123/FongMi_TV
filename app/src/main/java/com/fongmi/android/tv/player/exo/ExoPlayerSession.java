@@ -98,9 +98,20 @@ final class ExoPlayerSession {
         for (ExoTrackSelector selector : trackSelectors) selector.setParameters(selector.buildUponParameters().setTunnelingEnabled(enabled).build());
     }
 
-    /** HDR 转 SDR 开关变化后重跑视频轨选择（预载选择器一并刷新，下次预载即按新偏好选变体）。 */
+    /**
+     * HDR 转 SDR 开关变化后重跑视频轨选择：只失效主播放器的选择器，不动预载选择器
+     * （预载中途重选变体会浪费已缓冲数据；下次预载选择时偏好按开关实时读取）。
+     * 主选择器以参数对象与播放器当前参数同一实例识别，识别不到时全部刷新兜底。
+     */
     void refreshVideoSelection() {
-        for (ExoTrackSelector selector : trackSelectors) selector.refreshVideoSelection();
+        boolean refreshed = false;
+        for (ExoTrackSelector selector : trackSelectors) {
+            if (selector.getParameters() == player.getTrackSelectionParameters()) {
+                selector.refreshVideoSelection();
+                refreshed = true;
+            }
+        }
+        if (!refreshed) for (ExoTrackSelector selector : trackSelectors) selector.refreshVideoSelection();
     }
 
     boolean isTunnelingEnabled() {

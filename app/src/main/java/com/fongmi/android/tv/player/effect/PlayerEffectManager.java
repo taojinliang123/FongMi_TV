@@ -58,6 +58,10 @@ public final class PlayerEffectManager {
         return getEffect().hasHdrToSdrContent();
     }
 
+    public boolean isSdrVariantSelected() {
+        return getEffect().isSdrVariantSelected();
+    }
+
     public List<Integer> getVideoSettingErrors() {
         return getEffect().getVideoEffectErrors();
     }
