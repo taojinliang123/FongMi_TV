@@ -6,6 +6,8 @@ import com.fongmi.android.tv.setting.AudioSetting;
 import com.fongmi.android.tv.setting.SpeedSetting;
 import com.fongmi.android.tv.setting.VideoSetting;
 
+import androidx.annotation.Nullable;
+
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -64,6 +66,11 @@ public final class PlayerEffectManager {
 
     public List<Integer> getVideoSettingErrors() {
         return getEffect().getVideoEffectErrors();
+    }
+
+    @Nullable
+    public String getVideoDecoderName() {
+        return getEffect().getVideoDecoderName();
     }
 
     public boolean supportsVideoSharpness() {

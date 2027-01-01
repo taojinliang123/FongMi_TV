@@ -235,7 +235,10 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
 
     @Override
     public void onVideoInputFormatChanged(@NonNull EventTime eventTime, @NonNull Format format, @Nullable DecoderReuseEvaluation decoderReuseEvaluation) {
-        effect.onVideoInputFormatChanged(periodUidOf(eventTime), format);
+        // 解码器复用不发初始化事件：复用确知的解码器名传给效果层记为活跃解码器
+        String reusedDecoderName = decoderReuseEvaluation != null && decoderReuseEvaluation.result != DecoderReuseEvaluation.REUSE_RESULT_NO
+                ? decoderReuseEvaluation.decoderName : null;
+        effect.onVideoInputFormatChanged(periodUidOf(eventTime), format, reusedDecoderName);
     }
 
     @Override

@@ -2,6 +2,7 @@ package com.fongmi.android.tv.player.exo;
 
 import android.content.Context;
 import android.os.Bundle;
+import android.os.Handler;
 
 import androidx.annotation.Nullable;
 import androidx.media3.common.AudioAttributes;
@@ -12,6 +13,8 @@ import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.LoadControl;
+import androidx.media3.exoplayer.Renderer;
+import androidx.media3.exoplayer.audio.AudioRendererEventListener;
 import androidx.media3.exoplayer.analytics.PlayerId;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
@@ -20,6 +23,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil;
 import androidx.media3.exoplayer.source.preload.DefaultPreloadManager;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
+import androidx.media3.exoplayer.video.VideoRendererEventListener;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.player.DecodeMode;
@@ -83,7 +87,10 @@ public final class ExoUtil {
     /**
      * NextLib 的 NextRenderersFactory（继承官方 DefaultRenderersFactory）+ 按解码模式过滤的 MediaCodecSelector：
      * HARDWARE 只选硬件解码器（无可用时回退默认列表），SOFTWARE/FFMPEG 只选软件解码器（同上），
-     * AUTO 用默认选择。FFmpeg 软解由 NextLib 扩展渲染器提供（扩展模式 ON，平台解码不支持时兜底）。
+     * AUTO 用默认选择。FFmpeg 软解由 NextLib 扩展渲染器提供（扩展模式 ON，平台解码不支持时兜底）；
+     * HARDWARE 时对应轨道不加入 FFmpeg 扩展渲染器——只过滤 MediaCodec 列表挡不住扩展渲染器，
+     * 平台解码器对当前 profile/尺寸报超能力时轨道选择会优先选报 HANDLED 的 FFmpeg，选了硬解也照样软解。
+     * 不用 NextLib DecoderManager：它只允许一份渲染器集，与预载+主播放器共用工厂冲突。
      * 原定制版的运动补偿、音频直通与 DV 策略开关仍无等价物。
      */
     static DefaultRenderersFactory buildRenderersFactory(@Nullable AudioProcessor audioProcessor, DecodeMode audioMode, DecodeMode videoMode, boolean decoderPrewarmingEnabled) {
@@ -125,14 +132,30 @@ public final class ExoUtil {
     private static final class ExoRenderersFactory extends NextRenderersFactory {
 
         @Nullable private final AudioProcessor audioProcessor;
+        private final DecodeMode audioMode;
+        private final DecodeMode videoMode;
 
         private ExoRenderersFactory(@Nullable AudioProcessor audioProcessor, DecodeMode audioMode, DecodeMode videoMode) {
             super(App.get());
             this.audioProcessor = audioProcessor;
+            this.audioMode = audioMode;
+            this.videoMode = videoMode;
             setEnableDecoderFallback(true);
             // NextLib 的 FFmpeg 扩展渲染器以普通优先级加入：平台解码器不支持的编码自动落到 FFmpeg 软解
             setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON);
             setMediaCodecSelector(new ModeMediaCodecSelector(audioMode, videoMode));
+        }
+
+        // 硬解模式不加入对应轨道的 FFmpeg 扩展渲染器（音/视频分别约束，互不影响）：
+        // 扩展模式传 OFF 时 NextRenderersFactory 只建 MediaCodec 渲染器
+        @Override
+        protected void buildVideoRenderers(Context context, int extensionRendererMode, MediaCodecSelector mediaCodecSelector, boolean enableDecoderFallback, Handler eventHandler, VideoRendererEventListener eventListener, long allowedVideoJoiningTimeMs, ArrayList<Renderer> out) {
+            super.buildVideoRenderers(context, videoMode == DecodeMode.HARDWARE ? EXTENSION_RENDERER_MODE_OFF : extensionRendererMode, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out);
+        }
+
+        @Override
+        protected void buildAudioRenderers(Context context, int extensionRendererMode, MediaCodecSelector mediaCodecSelector, boolean enableDecoderFallback, AudioSink audioSink, Handler eventHandler, AudioRendererEventListener eventListener, ArrayList<Renderer> out) {
+            super.buildAudioRenderers(context, audioMode == DecodeMode.HARDWARE ? EXTENSION_RENDERER_MODE_OFF : extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out);
         }
 
         @Override

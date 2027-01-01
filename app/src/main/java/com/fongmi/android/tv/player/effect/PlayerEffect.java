@@ -3,6 +3,8 @@ package com.fongmi.android.tv.player.effect;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.player.effect.audio.AudioEffectBands;
 
+import androidx.annotation.Nullable;
+
 import java.util.List;
 
 public interface PlayerEffect {
@@ -38,6 +40,12 @@ public interface PlayerEffect {
     // 画质设置灰掉原因（多因并列）；可用时返回空表
     default List<Integer> getVideoEffectErrors() {
         return supportsVideoEffect() ? List.of() : List.of(R.string.error_video_effect_unsupported);
+    }
+
+    // 当前实际视频解码器名（面板灰掉原因附带）；未知返回 null
+    @Nullable
+    default String getVideoDecoderName() {
+        return null;
     }
 
     default boolean supportsVideoSharpness() {

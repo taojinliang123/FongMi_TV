@@ -502,6 +502,7 @@
     <string name="error_hdr_to_sdr_drm">HDR to SDR is unavailable for DRM video</string>
     <string name="error_hdr_to_sdr_ffmpeg">HDR to SDR is unavailable with FFmpeg software decoding</string>
     <string name="player_hdr_to_sdr_sdr_variant">SDR variant selected, no conversion needed</string>
+    <string name="player_video_decoder_name">Current decoder: %1$s</string>
     <string name="error_play_tvbus">Error code: <xliff:g name="name">%s</xliff:g></string>
     <string name="error_detail">No play data</string>
     <string name="error_empty">Nothing here 👀</string>

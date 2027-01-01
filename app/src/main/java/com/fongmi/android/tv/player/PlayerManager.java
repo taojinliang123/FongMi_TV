@@ -499,6 +499,11 @@ public class PlayerManager implements ParseCallback {
         return effects.getVideoSettingErrors();
     }
 
+    @Nullable
+    public String getVideoDecoderName() {
+        return effects.getVideoDecoderName();
+    }
+
     public boolean supportsVideoSharpness() {
         return effects.supportsVideoSharpness();
     }

@@ -18,7 +18,9 @@ import com.fongmi.android.tv.player.effect.audio.AudioEffectBands;
 import com.fongmi.android.tv.player.effect.audio.ExoAudioEffectController;
 import com.fongmi.android.tv.player.effect.video.ExoVideoEffectController;
 import com.fongmi.android.tv.player.effect.video.VideoEffectProfile;
+import com.fongmi.android.tv.player.DecodeMode;
 import com.fongmi.android.tv.setting.OutputSetting;
+import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.VideoSetting;
 
 import java.util.ArrayList;
@@ -59,14 +61,23 @@ public final class ExoPlayerEffect implements PlayerEffect {
     private final Map<String, Boolean> platformSupportCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     private static final class PeriodState {
-        private int decoderCount;
-        private int ffmpegDecoderCount;
-        private int secureDecoderCount;
+        // 当前活跃视频解码器名（最新初始化为准）：同条目先落 FFmpeg 后切硬解时，
+        // 旧 FFmpeg 释放事件即使没记进同一桶，也不再靠计数残留压过正在跑的硬解
+        @Nullable private String activeDecoderName;
+        // 最近一次确知的解码器名：释放后重初始化间隙按它判定，不重新走格式预判误灰
+        @Nullable private String lastDecoderName;
+        private boolean decoderEverInitialized;
         private int drmSessionCount;
         @Nullable private Format videoInputFormat;
 
         private boolean isEmpty() {
-            return decoderCount <= 0 && ffmpegDecoderCount <= 0 && secureDecoderCount <= 0 && drmSessionCount <= 0 && videoInputFormat == null;
+            // decoderEverInitialized 须保留到条目切换/重置：释放间隙靠它阻止重新预判
+            return !decoderEverInitialized && drmSessionCount <= 0 && videoInputFormat == null;
+        }
+
+        @Nullable
+        private String knownDecoderName() {
+            return activeDecoderName != null ? activeDecoderName : lastDecoderName;
         }
     }
 
@@ -112,9 +123,9 @@ public final class ExoPlayerEffect implements PlayerEffect {
 
     public void onVideoDecoderInitialized(@Nullable Object periodUid, String decoderName) {
         PeriodState state = stateFor(periodUid);
-        state.decoderCount++;
-        if (isFfmpegDecoder(decoderName)) state.ffmpegDecoderCount++;
-        if (isSecureDecoder(decoderName)) state.secureDecoderCount++;
+        state.activeDecoderName = decoderName;
+        state.lastDecoderName = decoderName;
+        state.decoderEverInitialized = true;
         if (isCurrentPeriod(periodUid)) {
             applyVideoEffect();
             notifyVideoEffectChanged();
@@ -123,18 +134,24 @@ public final class ExoPlayerEffect implements PlayerEffect {
 
     public void onVideoDecoderReleased(@Nullable Object periodUid, String decoderName) {
         PeriodState state = stateFor(periodUid);
-        state.decoderCount = Math.max(0, state.decoderCount - 1);
-        if (isFfmpegDecoder(decoderName)) state.ffmpegDecoderCount = Math.max(0, state.ffmpegDecoderCount - 1);
-        if (isSecureDecoder(decoderName)) state.secureDecoderCount = Math.max(0, state.secureDecoderCount - 1);
+        // 只清与活跃解码器匹配的释放：迟到的旧解码器释放不误清正在跑的新解码器
+        if (decoderName != null && decoderName.equals(state.activeDecoderName)) state.activeDecoderName = null;
         pruneIfEmpty(periodUid, state);
         // 释放瞬间不立即重挂效果：新解码器/渲染面未就绪时 setVideoEffects 有 EGL 风险，
         // 等初始化/首帧/输入格式事件再 apply（签名缓存防重复）；此处只通知面板刷新灰度
         if (isCurrentPeriod(periodUid)) notifyVideoEffectChanged();
     }
 
-    // 解码器输入格式晚到（容器没带 colorInfo、轨道变化后才确知）时补挂 HDR 转换
-    public void onVideoInputFormatChanged(@Nullable Object periodUid, @Nullable Format format) {
-        stateFor(periodUid).videoInputFormat = format;
+    // 解码器输入格式晚到（容器没带 colorInfo、轨道变化后才确知）时补挂 HDR 转换；
+    // 解码器复用不发初始化事件，复用确知的解码器名一并记为活跃解码器
+    public void onVideoInputFormatChanged(@Nullable Object periodUid, @Nullable Format format, @Nullable String reusedDecoderName) {
+        PeriodState state = stateFor(periodUid);
+        state.videoInputFormat = format;
+        if (reusedDecoderName != null) {
+            state.activeDecoderName = reusedDecoderName;
+            state.lastDecoderName = reusedDecoderName;
+            state.decoderEverInitialized = true;
+        }
         if (isCurrentPeriod(periodUid)) {
             applyVideoEffect();
             notifyVideoEffectChanged();
@@ -278,8 +295,10 @@ public final class ExoPlayerEffect implements PlayerEffect {
     // 已有平台解码器实际初始化时以实际为准，不再预判误灰
     private boolean isFfmpegDecoding() {
         PeriodState state = currentState(false);
-        if (state != null && state.ffmpegDecoderCount > 0) return true;
-        if (state != null && state.decoderCount > 0) return false;
+        // 已确知实际解码器（活跃或释放间隙的最近一次）时以实际为准，不再预判；
+        // 硬解模式已在渲染器工厂关掉 FFmpeg 扩展渲染器，起播期更不能预判误灰
+        if (state != null && state.decoderEverInitialized) return isFfmpegDecoder(state.knownDecoderName());
+        if (PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_EXO, C.TRACK_TYPE_VIDEO) == DecodeMode.HARDWARE) return false;
         Format format = primaryVideoFormat();
         if (format == null) return false;
         String mime = format.sampleMimeType;
@@ -320,6 +339,14 @@ public final class ExoPlayerEffect implements PlayerEffect {
         if (platformSupportCache.size() >= 256) platformSupportCache.clear();
         platformSupportCache.put(key, supported);
         return supported;
+    }
+
+    // 当前实际视频解码器名（面板灰掉原因附带，真机定性误判还是真软解）；未确知返回 null
+    @Override
+    @Nullable
+    public String getVideoDecoderName() {
+        PeriodState state = currentState(false);
+        return state == null ? null : state.knownDecoderName();
     }
 
     @Override
@@ -452,7 +479,7 @@ public final class ExoPlayerEffect implements PlayerEffect {
     // 已配置 DRM 会话时与 init data 互证，或格式尚未确知（起播缓冲）时保守判定
     private boolean isDrmContent() {
         PeriodState state = currentState(false);
-        if (state != null && state.secureDecoderCount > 0) return true;
+        if (state != null && isSecureDecoder(state.knownDecoderName())) return true;
         List<Format> formats = candidateVideoFormats();
         boolean hasDrmInitData = false;
         for (Format format : formats) {
