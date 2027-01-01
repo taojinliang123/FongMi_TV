@@ -125,11 +125,13 @@ final class ExoPlayerSession {
         return selector;
     }
 
+    // 返回本会话实际构建的模式（非实时设置）：切模式后重建完成前，面板/判定
+    // 都应按正在跑的渲染器集说话，不能按刚写下的设置误判
     @Nullable
     DecodeMode decoderMode(@C.TrackType int trackType) {
         return switch (trackType) {
-            case C.TRACK_TYPE_AUDIO -> effective(PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_EXO, C.TRACK_TYPE_AUDIO));
-            case C.TRACK_TYPE_VIDEO -> effective(PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_EXO, C.TRACK_TYPE_VIDEO));
+            case C.TRACK_TYPE_AUDIO -> effective(appliedAudioMode);
+            case C.TRACK_TYPE_VIDEO -> effective(appliedVideoMode);
             default -> null;
         };
     }

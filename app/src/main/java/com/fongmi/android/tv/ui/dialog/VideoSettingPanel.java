@@ -490,7 +490,9 @@ final class VideoSettingPanel implements Player.Listener {
         }
         if (errors.contains(R.string.error_video_effect_ffmpeg) || errors.contains(R.string.error_hdr_to_sdr_ffmpeg)) {
             String decoderName = isPlayerAvailable() ? player.getVideoDecoderName() : null;
-            if (decoderName != null) builder.append('\n').append(ResUtil.getString(R.string.player_video_decoder_name, decoderName));
+            // 预判/已释放的标注名自带说明，不再加「当前解码器」前缀冒充正在跑的解码器
+            if (decoderName != null) builder.append('\n').append(decoderName.contains("(") || decoderName.contains("（")
+                    ? decoderName : ResUtil.getString(R.string.player_video_decoder_name, decoderName));
         }
         return builder.toString();
     }

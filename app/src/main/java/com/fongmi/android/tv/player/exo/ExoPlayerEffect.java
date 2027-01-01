@@ -20,7 +20,7 @@ import com.fongmi.android.tv.player.effect.video.ExoVideoEffectController;
 import com.fongmi.android.tv.player.effect.video.VideoEffectProfile;
 import com.fongmi.android.tv.player.DecodeMode;
 import com.fongmi.android.tv.setting.OutputSetting;
-import com.fongmi.android.tv.setting.PlayerSetting;
+import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.setting.VideoSetting;
 
 import java.util.ArrayList;
@@ -48,6 +48,9 @@ public final class ExoPlayerEffect implements PlayerEffect {
     private final ExoAudioEffectController audioEffectController;
     private final ExoVideoEffectController videoEffectController;
 
+    // 本会话实际构建的视频解码模式（引擎构造时注入）：FFmpeg 预判按它判定，
+    // 不读实时设置——缓冲期切模式在重建完成前不改变正在跑的渲染器集
+    private DecodeMode appliedVideoMode = DecodeMode.AUTO;
     private boolean previewVideoEffect;
     private boolean previewAudioEffect;
     private boolean audioEffectFailed;
@@ -101,6 +104,10 @@ public final class ExoPlayerEffect implements PlayerEffect {
 
     private void notifyVideoEffectChanged() {
         for (Runnable listener : videoEffectListeners) listener.run();
+    }
+
+    public void setAppliedVideoMode(DecodeMode mode) {
+        appliedVideoMode = mode == null ? DecodeMode.AUTO : mode;
     }
 
     public void setPlayer(ExoPlayer player) {
@@ -186,22 +193,33 @@ public final class ExoPlayerEffect implements PlayerEffect {
         notifyVideoEffectChanged();
     }
 
-    // 换视频轨：旧输入格式在新格式事件到之前不得参与判定，先清当前桶输入格式再按已选轨重判
+    // 换视频轨：旧输入格式与旧解码器名在新格式/新解码器事件到之前不得参与判定
+    // （已切硬件仍按旧 FFmpeg 名灰、或该灰不灰），先清当前桶再按已选轨预判
     public void onVideoTrackSwitching() {
         PeriodState state = currentState(false);
-        if (state != null) state.videoInputFormat = null;
+        if (state != null) clearDecoderState(state);
         applyVideoEffect();
         notifyVideoEffectChanged();
     }
 
-    // 无已选视频轨（关视频轨/纯音频）或已选轨编码已变时清当前输入格式，旧 HDR/DRM 格式不再参与判定
-    public void onCurrentTracksChanged(boolean hasSelectedVideo, @Nullable Format selectedVideoFormat) {
+    private static void clearDecoderState(PeriodState state) {
+        state.videoInputFormat = null;
+        state.activeDecoderName = null;
+        state.lastDecoderName = null;
+        state.decoderEverInitialized = false;
+    }
+
+    // 无视频轨（纯音频）/视频轨被禁用/已选轨编码已变时清旧解码器名与输入格式：
+    // 纯音频面板不再显示旧解码器名，换轨后不再按旧解码器判定灰度
+    public void onCurrentTracksChanged(boolean hasVideoGroup, boolean videoDisabled, @Nullable Format selectedVideoFormat) {
         PeriodState state = currentState(false);
-        if (state != null && state.videoInputFormat != null) {
-            boolean stale = !hasSelectedVideo
-                    || (selectedVideoFormat != null && !sameCodec(state.videoInputFormat, selectedVideoFormat));
-            if (stale) state.videoInputFormat = null;
+        if (state != null) {
+            boolean stale = !hasVideoGroup || videoDisabled
+                    || (selectedVideoFormat != null && state.videoInputFormat != null
+                    && !sameCodec(state.videoInputFormat, selectedVideoFormat));
+            if (stale) clearDecoderState(state);
         }
+        if (periodStates.size() > 4) pruneStalePeriods();
         applyVideoEffect();
     }
 
@@ -212,7 +230,15 @@ public final class ExoPlayerEffect implements PlayerEffect {
 
     private PeriodState stateFor(@Nullable Object periodUid) {
         Object key = periodUid == null ? CURRENT_PERIOD : periodUid;
-        return periodStates.computeIfAbsent(key, ignored -> new PeriodState());
+        PeriodState state = periodStates.computeIfAbsent(key, ignored -> new PeriodState());
+        // 长直播 period 桶只增不减：超限时清理已不在时间线内的旧桶，仍超限则
+        // 丢弃非当前桶（其判定在切到该条目时按已选轨重新预判）
+        if (periodStates.size() > 8) {
+            pruneStalePeriods();
+            Object current = currentPeriodUid();
+            periodStates.keySet().removeIf(k -> periodStates.size() > 8 && k != CURRENT_PERIOD && !k.equals(current) && !k.equals(key));
+        }
+        return state;
     }
 
     @Nullable
@@ -298,7 +324,7 @@ public final class ExoPlayerEffect implements PlayerEffect {
         // 已确知实际解码器（活跃或释放间隙的最近一次）时以实际为准，不再预判；
         // 硬解模式已在渲染器工厂关掉 FFmpeg 扩展渲染器，起播期更不能预判误灰
         if (state != null && state.decoderEverInitialized) return isFfmpegDecoder(state.knownDecoderName());
-        if (PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_EXO, C.TRACK_TYPE_VIDEO) == DecodeMode.HARDWARE) return false;
+        if (appliedVideoMode == DecodeMode.HARDWARE) return false;
         Format format = primaryVideoFormat();
         if (format == null) return false;
         String mime = format.sampleMimeType;
@@ -346,7 +372,16 @@ public final class ExoPlayerEffect implements PlayerEffect {
     @Nullable
     public String getVideoDecoderName() {
         PeriodState state = currentState(false);
-        return state == null ? null : state.knownDecoderName();
+        if (state != null && state.activeDecoderName != null) return state.activeDecoderName;
+        // 预判灰掉（解码器未启动）时也要有名字可分辨；已释放的旧名标注为上一个，
+        // 不再冒充「当前解码器」
+        if (isFfmpegDecoding() && (state == null || !state.decoderEverInitialized)) {
+            return ResUtil.getString(R.string.player_video_decoder_predicted);
+        }
+        if (state != null && state.lastDecoderName != null) {
+            return ResUtil.getString(R.string.player_video_decoder_released, state.lastDecoderName);
+        }
+        return null;
     }
 
     @Override

@@ -419,10 +419,15 @@ public class PlayerManager implements ParseCallback {
 
     public void setDecoderMode(@C.TrackType int trackType, DecodeMode mode) {
         if (getDecoderMode(trackType) == null || !getSupportedDecoderModes(trackType).contains(mode)) return;
-        changeDecoder(() -> {
-            engine.setDecoderMode(trackType, mode);
-            PlayerSetting.putDecoderMode(getEngine(), trackType, mode);
-        });
+        if (getDecoderMode(trackType) == mode && PlayerSetting.getDecoderMode(getEngine(), trackType) == mode) return;
+        clearPreload();
+        engine.setDecoderMode(trackType, mode);
+        PlayerSetting.putDecoderMode(getEngine(), trackType, mode);
+        // 切模式立即重建当前播放（EXO 换渲染器集、IJK 重开流读新 mediacodec 开关）：
+        // 直播不换台也生效，出错时切模式自救不再对旧渲染器集 prepare。
+        // 无当前条目时只写设置，下次起播按新模式构建
+        if (!isEmpty() && spec != null && spec.getUrl() != null) restartCurrent();
+        callback.onDecodeChanged();
     }
 
     private void changeDecoder(Runnable change) {
@@ -747,13 +752,17 @@ public class PlayerManager implements ParseCallback {
         return castActive;
     }
 
+    private static void notifyCastBlocked() {
+        long now = System.currentTimeMillis();
+        if (now - castBlockToastAt > 3000) {
+            castBlockToastAt = now;
+            Notify.show(R.string.cast_local_blocked);
+        }
+    }
+
     public void play() {
         if (castActive) {
-            long now = System.currentTimeMillis();
-            if (now - castBlockToastAt > 3000) {
-                castBlockToastAt = now;
-                Notify.show(R.string.cast_local_blocked);
-            }
+            notifyCastBlocked();
             return;
         }
         player.play();
@@ -780,6 +789,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void stop() {
+        App.removeCallbacks(runnable);
         clearStallState();
         timeshift.clear();
         endSpeedPress();
@@ -790,6 +800,8 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void clearMediaItems() {
+        App.removeCallbacks(runnable);
+        clearStallState();
         timeshift.clear();
         endSpeedPress();
         clearPreload();
@@ -818,7 +830,7 @@ public class PlayerManager implements ParseCallback {
         if (timeshift.isActive()) timeshift.seekTo(positionMs);
         else if (positionMs == C.TIME_UNSET) player.seekToDefaultPosition();
         else player.seekTo(positionMs);
-        player.play();
+        play();
     }
 
     public void seekTo(long time) {
@@ -868,6 +880,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void clear() {
+        App.removeCallbacks(runnable);
         clearStallState();
         spec = null;
     }
@@ -909,6 +922,7 @@ public class PlayerManager implements ParseCallback {
 
     public void resetTrack() {
         pendingTrackRestore.clear();
+        fallbackTrackRestore.clear();
         TrackUtil.reset(player);
         refreshPreloadAudioSelection();
     }
@@ -919,7 +933,26 @@ public class PlayerManager implements ParseCallback {
             if (callback.onRefresh()) return;
         }
         // 刷新重解析仍失败：再试引擎兜底（EXO→IJK / IJK→EXO），都不行才报错
-        if (!tryEngineFallback(e)) callback.onError(engine.getErrorMessage(e));
+        if (!tryEngineFallback(e)) callback.onError(errorMessageFor(e));
+    }
+
+    private boolean isDecodingError(PlaybackException e) {
+        return switch (e.errorCode) {
+            case PlaybackException.ERROR_CODE_DECODING_FAILED,
+                 PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                 PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+                 PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+                 PlaybackException.ERROR_CODE_DECODER_INIT_FAILED -> true;
+            default -> false;
+        };
+    }
+
+    private String errorMessageFor(PlaybackException e) {
+        if (engine != null && engine.getType() == PlayerEngine.Type.EXO && isDecodingError(e)) {
+            if (getDecoderMode(C.TRACK_TYPE_VIDEO) == DecodeMode.HARDWARE) return ResUtil.getString(R.string.error_hardware_decoder_unsupported);
+            if (getDecoderMode(C.TRACK_TYPE_VIDEO) == DecodeMode.SOFTWARE) return ResUtil.getString(R.string.error_software_decoder_unsupported);
+        }
+        return engine.getErrorMessage(e);
     }
 
     private void restartCurrent() {
@@ -967,7 +1000,10 @@ public class PlayerManager implements ParseCallback {
     private boolean tryEngineFallback(PlaybackException e) {
         if (spec == null || spec.getUrl() == null || engine == null || timeshift.isActive()) return false;
         if (engine.getType() == PlayerEngine.Type.EXO) {
-            if (parsingFallbackAttempted || spec.getDrm() != null || !isIjkFallbackError(e)) return false;
+            // 已由 IJK 兜底切到 EXO 的不再切回刚失败的 IJK；硬解模式下解码失败
+            // 不切 IJK 绕过硬解意图（提示切模式，见 errorMessageFor）
+            if (exoFallbackActive || parsingFallbackAttempted || spec.getDrm() != null || !isIjkFallbackError(e)) return false;
+            if (getDecoderMode(C.TRACK_TYPE_VIDEO) == DecodeMode.HARDWARE && isDecodingError(e)) return false;
             parsingFallbackAttempted = true;
             ijkFallbackActive = true;
             switchEngineFallback(PlayerEngine.Type.IJK);
@@ -1113,6 +1149,7 @@ public class PlayerManager implements ParseCallback {
         } else if (!browsePreparing && (result == null || browseItemReady) && player.getPlaybackState() == Player.STATE_IDLE) {
             App.post(runnable, Constant.TIMEOUT_PLAY);
             player.prepare();
+            if (castActive) player.setPlayWhenReady(false);
             callback.onPrepare();
         }
     }
@@ -1188,9 +1225,17 @@ public class PlayerManager implements ParseCallback {
         pendingTrackRestore.clear();
         if (!prepare) {
             browseItemReady = engine.setMediaItem(spec, startPositionMs);
-            player.setPlayWhenReady(playWhenReady);
+            player.setPlayWhenReady(castActive ? false : playWhenReady);
         } else if (browsePreparing) {
-            prepareBrowseItem(startPositionMs, playWhenReady);
+            prepareBrowseItem(startPositionMs, castActive ? false : playWhenReady);
+        } else if (castActive) {
+            // 投屏中切集/自动下一集：本机只装载暂停，不出声双播（电视仍播旧集，
+            // 停投后按新条目恢复）；提示与 play() 守卫共用节流
+            if (engine.setMediaItem(spec, startPositionMs)) {
+                player.prepare();
+                player.setPlayWhenReady(false);
+            }
+            notifyCastBlocked();
         } else {
             engine.start(spec, startPositionMs);
         }
@@ -1429,6 +1474,8 @@ public class PlayerManager implements ParseCallback {
 
     private void clearPendingTrackRestore(int type, int role) {
         pendingTrackRestore.removeIf(track -> track.getType() == type && track.getRole() == role);
+        // 手动选轨后，之前捕获的待恢复选轨不得再盖回手动选择
+        fallbackTrackRestore.removeIf(track -> track.getType() == type && track.getRole() == role);
     }
 
     private long getPreviousDuration(int mediaItemIndex) {
@@ -1467,8 +1514,7 @@ public class PlayerManager implements ParseCallback {
             float volume = player.isCommandAvailable(Player.COMMAND_GET_VOLUME) ? player.getVolume() : Float.NaN;
             int repeatMode = player.getRepeatMode();
             // 手动选轨随快照走：切引擎后 TrackGroup 身份已变，靠格式描述在新轨道上重新匹配
-            boolean ijk = manager.engine != null && manager.engine.getType() == PlayerEngine.Type.IJK;
-            List<Track> tracks = TrackUtil.captureSelections(player, ijk);
+            List<Track> tracks = TrackUtil.captureSelections(player, false);
             return new PlaybackSnapshot(manager.getPosition(), player.getPlayWhenReady(), player.getPlaybackParameters(), repeatMode, volume, manager.getAudioOffsetMs(), manager.getSubtitleOffsets(), tracks);
         }
 
@@ -1542,7 +1588,8 @@ public class PlayerManager implements ParseCallback {
             if (spec == null) return;
             clearPreload();
             // 换提取器（FFmpeg）后 TrackGroup 身份变，手动选轨先捕获、轨道到齐后恢复
-            List<Track> capturedTracks = TrackUtil.captureSelections(player, engine.getType() == PlayerEngine.Type.IJK);
+            // IJK 适配层同样保存手动 Override，只捕获手动选轨，自动选轨不钉成手动 Override
+            List<Track> capturedTracks = TrackUtil.captureSelections(player, false);
             PlayerEngine.ErrorAction action = engine.handleError(e);
             App.removeCallbacks(stallRunnable);
             switch (action) {
@@ -1551,10 +1598,18 @@ public class PlayerManager implements ParseCallback {
                     handleRefreshError(e);
                 }
                 case RECOVERED -> {
-                    fallbackTrackRestore.clear();
-                    fallbackTrackRestore.addAll(capturedTracks);
                     if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
-                            || e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED) initTrack = false;
+                            || e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED) {
+                        // 换提取器后轨道身份变，轨道到齐时恢复（手动选轨会清掉对应项）
+                        initTrack = false;
+                        fallbackTrackRestore.clear();
+                        fallbackTrackRestore.addAll(capturedTracks);
+                    } else if (!capturedTracks.isEmpty() && !player.getCurrentTracks().isEmpty()) {
+                        // 同引擎恢复重试：立即把手动选轨盖回当前轨道，不留残留盖后续手动选择；
+                        // 匹配不上的进 pending，轨道变化时重试
+                        pendingTrackRestore.clear();
+                        pendingTrackRestore.addAll(TrackUtil.setTrackSelection(player, capturedTracks));
+                    }
                     // 恢复类重试（换提取器/解码器/IO/落出窗口）后若一直缓冲，起播超时重新布防：
                     // READY 已撤的看门狗在此补回，直播与暂停态也不再无超时挂死
                     App.post(runnable, Constant.TIMEOUT_PLAY);
@@ -1562,7 +1617,7 @@ public class PlayerManager implements ParseCallback {
                 }
                 case FATAL -> {
                     App.removeCallbacks(runnable);
-                    if (!tryEngineFallback(e)) callback.onError(engine.getErrorMessage(e));
+                    if (!tryEngineFallback(e)) callback.onError(errorMessageFor(e));
                 }
             }
         }

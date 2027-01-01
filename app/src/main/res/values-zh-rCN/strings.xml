@@ -607,6 +607,10 @@
     <string name="decoder_mode_ffmpeg">软件</string>
     <string name="decoder_mode_ffmpeg_detail">使用 FFmpeg 软件解码</string>
     <string name="decoder_mode_unavailable">当前播放引擎没有可切换的解码模式。</string>
+    <string name="error_hardware_decoder_unsupported">没有硬件解码器支持此流，请将解码模式切到自动或软解。</string>
+    <string name="error_software_decoder_unsupported">没有软件解码器支持此流，请将解码模式切到自动或硬件。</string>
+    <string name="player_video_decoder_predicted">FFmpeg（预判，解码器尚未启动）</string>
+    <string name="player_video_decoder_released">%1$s（上一个，已释放）</string>
 
     <string name="dialog_action_search_subtitles">搜索字幕</string>
     <string name="dialog_action_load_subtitles">加载字幕</string>

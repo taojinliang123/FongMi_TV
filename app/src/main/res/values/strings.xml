@@ -624,6 +624,10 @@
     <string name="decoder_mode_ffmpeg">Software</string>
     <string name="decoder_mode_ffmpeg_detail">FFmpeg software decoding</string>
     <string name="decoder_mode_unavailable">This engine has no selectable decoder modes.</string>
+    <string name="error_hardware_decoder_unsupported">No hardware decoder supports this stream; switch the decode mode to Auto or Software.</string>
+    <string name="error_software_decoder_unsupported">No software decoder supports this stream; switch the decode mode to Auto or Hardware.</string>
+    <string name="player_video_decoder_predicted">FFmpeg (predicted, decoder not started yet)</string>
+    <string name="player_video_decoder_released">%1$s (previous, already released)</string>
 
     <string name="dialog_action_search_subtitles">Search subtitles</string>
     <string name="dialog_action_load_subtitles">Load subtitles</string>

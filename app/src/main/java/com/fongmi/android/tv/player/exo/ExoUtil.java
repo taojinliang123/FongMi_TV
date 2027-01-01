@@ -86,7 +86,9 @@ public final class ExoUtil {
 
     /**
      * NextLib 的 NextRenderersFactory（继承官方 DefaultRenderersFactory）+ 按解码模式过滤的 MediaCodecSelector：
-     * HARDWARE 只选硬件解码器（无可用时回退默认列表），SOFTWARE/FFMPEG 只选软件解码器（同上），
+     * HARDWARE 只选硬件解码器、SOFTWARE/FFMPEG 只选软件解码器，均不回退默认列表
+     * （只有软件 MediaCodec 时静默软解违背「仅硬件」文案；无可用解码器时轨道报不支持，
+     * 由引擎提示切模式，见 ExoPlayerEngine 的解码器不支持提示），
      * AUTO 用默认选择。FFmpeg 软解由 NextLib 扩展渲染器提供（扩展模式 ON，平台解码不支持时兜底）；
      * HARDWARE 时对应轨道不加入 FFmpeg 扩展渲染器——只过滤 MediaCodec 列表挡不住扩展渲染器，
      * 平台解码器对当前 profile/尺寸报超能力时轨道选择会优先选报 HANDLED 的 FFmpeg，选了硬解也照样软解。
@@ -125,7 +127,7 @@ public final class ExoUtil {
             boolean wantHardware = mode == DecodeMode.HARDWARE;
             List<MediaCodecInfo> filtered = new ArrayList<>();
             for (MediaCodecInfo info : infos) if (info.hardwareAccelerated == wantHardware) filtered.add(info);
-            return filtered.isEmpty() ? infos : filtered;
+            return filtered;
         }
     }
 

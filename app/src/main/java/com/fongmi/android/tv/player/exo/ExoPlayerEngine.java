@@ -62,9 +62,11 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     @Nullable private Runnable audioOutputListener;
     private EventLogger eventLogger;
     private boolean ffmpegRetried;
+    private boolean decoderUnsupportedWarned;
     private boolean decoderInitRetried;
     private boolean ioRetried;
     private int behindLiveWindowRetries;
+    private long readySinceMs;
     // 延迟重试代次：切集/切引擎/停止/释放时递增并取消回调，
     // 迟到回调不得对新条目 prepare+seek 到旧位置或操作已释放播放器
     private int retryGeneration;
@@ -94,8 +96,12 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         @Override
         public void onPlaybackStateChanged(int state) {
             if (state == Player.STATE_READY) {
-                behindLiveWindowRetries = 0;
+                if (readySinceMs == 0) readySinceMs = System.currentTimeMillis();
                 scheduleEnding();
+            } else if (state == Player.STATE_BUFFERING || state == Player.STATE_ENDED || state == Player.STATE_IDLE) {
+                // READY 闪烁不清重试计数：持续 READY 满 15 秒才在下次落窗时清零
+                if (readySinceMs > 0 && System.currentTimeMillis() - readySinceMs >= 15_000) behindLiveWindowRetries = 0;
+                readySinceMs = 0;
             }
         }
     };
@@ -105,6 +111,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         this.preload = new ExoDiskPreload();
         this.provider = new ExoErrorMessageProvider();
         this.session = new ExoPlayerSession(effect.getAudioProcessor());
+        this.effect.setAppliedVideoMode(session.decoderMode(C.TRACK_TYPE_VIDEO));
         this.player = session.player();
         this.subtitles = new ExoSubtitleController(player);
         this.player.addListener(listener);
@@ -195,9 +202,44 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
                 if (selectedVideo == null || format.bitrate > selectedVideo.bitrate) selectedVideo = format;
             }
         }
-        effect.onCurrentTracksChanged(selectedVideo != null, selectedVideo);
+        boolean hasVideoGroup = false;
+        boolean videoDisabled = player.getTrackSelectionParameters().disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO);
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
+            hasVideoGroup = true;
+            TrackSelectionOverride override =
+                    player.getTrackSelectionParameters().overrides.get(group.getMediaTrackGroup());
+            // 空 Override 是禁用该组（关视频轨）
+            if (override != null && override.trackIndices.isEmpty()) videoDisabled = true;
+        }
+        effect.onCurrentTracksChanged(hasVideoGroup, videoDisabled, selectedVideo);
+        warnUnsupportedDecoder(tracks);
         // 开关变化时轨道未就绪记的待刷新，轨道到齐补跑
         if (pendingVideoSelectionRefresh && selectedVideo != null) refreshVideoSelection();
+    }
+
+    // 硬解/软解模式下无可用解码器（选择器不回退）：轨道报不支持、可能黑屏/无声，
+    // 每条目提示一次切模式，不再静默软解或无提示黑屏
+    private void warnUnsupportedDecoder(Tracks tracks) {
+        if (decoderUnsupportedWarned) return;
+        for (int type : new int[]{C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO}) {
+            DecodeMode mode = session.decoderMode(type);
+            if (mode != DecodeMode.HARDWARE && mode != DecodeMode.SOFTWARE) continue;
+            boolean hasGroup = false;
+            boolean anySupported = false;
+            for (Tracks.Group group : tracks.getGroups()) {
+                if (group.getType() != type) continue;
+                hasGroup = true;
+                for (int i = 0; i < group.length; i++) if (group.isTrackSupported(i)) anySupported = true;
+            }
+            if (hasGroup && !anySupported) {
+                decoderUnsupportedWarned = true;
+                com.fongmi.android.tv.utils.Notify.show(mode == DecodeMode.HARDWARE
+                        ? com.fongmi.android.tv.R.string.error_hardware_decoder_unsupported
+                        : com.fongmi.android.tv.R.string.error_software_decoder_unsupported);
+                return;
+            }
+        }
     }
 
     // 实际解码器/DRM 会话确知转换跑不了（落 FFmpeg/安全解码/DRM）而当前选的是 HDR 变体时，
@@ -435,6 +477,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         decoderInitRetried = false;
         ioRetried = false;
         behindLiveWindowRetries = 0;
+        decoderUnsupportedWarned = false;
         session.clearPreloadAudioPreference();
         effect.resetPeriodStates();
         clearPreloadQueue();
@@ -674,9 +717,10 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         if (ioRetried) return ErrorAction.REFRESH;
         ioRetried = true;
         long position = player.getCurrentPosition();
-        boolean playWhenReady = player.getPlayWhenReady();
         boolean live = player.isCurrentMediaItemLive();
         postRetry(1000, () -> {
+            // 延迟期间用户暂停不得被重试盖回播放：按回调时刻的 playWhenReady
+            boolean playWhenReady = player.getPlayWhenReady();
             player.prepare();
             if (!live && position > 0) player.seekTo(position);
             player.setPlayWhenReady(playWhenReady);
@@ -696,8 +740,8 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         if (decoderInitRetried) return ErrorAction.FATAL;
         decoderInitRetried = true;
         long position = player.getCurrentPosition();
-        boolean playWhenReady = player.getPlayWhenReady();
         postRetry(600, () -> {
+            boolean playWhenReady = player.getPlayWhenReady();
             player.prepare();
             if (position > 0) player.seekTo(position);
             player.setPlayWhenReady(playWhenReady);
@@ -724,6 +768,8 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     // 落出直播窗口：seek 回默认位置重试，但设上限——时钟偏差/DVR 窗口异常时
     // 无条件 prepare 会无限循环；超限报 FATAL 交上层换线。READY 后计数清零
     private ErrorAction seekToDefaultPosition() {
+        if (readySinceMs > 0 && System.currentTimeMillis() - readySinceMs >= 15_000) behindLiveWindowRetries = 0;
+        readySinceMs = 0;
         if (++behindLiveWindowRetries > 3) return ErrorAction.FATAL;
         player.seekToDefaultPosition();
         player.prepare();
