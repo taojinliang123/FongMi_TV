@@ -121,6 +121,8 @@ public class PlayerManager implements ParseCallback {
         if ("video_hdr_to_sdr".equals(key) || "output_tunnel".equals(key) || "output_render".equals(key)) {
             resolveTunnelHdrConflict();
             syncTunnelingRuntime();
+            // HDR 转 SDR 开关变化：混合 HDR/SDR 变体组按新偏好重选（开=选 SDR 变体，关=恢复官方偏好）
+            if ("video_hdr_to_sdr".equals(key) && isActiveManager() && engine instanceof ExoPlayerEngine exo) exo.refreshVideoSelection();
             refreshVideoSetting();
         }
     };

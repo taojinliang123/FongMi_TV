@@ -44,7 +44,7 @@ final class ExoPlayerSession {
 
     private final DefaultPreloadManager preloadManager;
     private final AtomicReference<AudioPreloadPreference> preloadAudioPreference = new AtomicReference<>();
-    private final List<DefaultTrackSelector> trackSelectors = new ArrayList<>(2);
+    private final List<ExoTrackSelector> trackSelectors = new ArrayList<>(2);
     private final boolean decoderPrewarmingEnabled;
     private final ExoPlayer player;
 
@@ -95,15 +95,20 @@ final class ExoPlayerSession {
     }
 
     void setTunnelingEnabled(boolean enabled) {
-        for (DefaultTrackSelector selector : trackSelectors) selector.setParameters(selector.buildUponParameters().setTunnelingEnabled(enabled).build());
+        for (ExoTrackSelector selector : trackSelectors) selector.setParameters(selector.buildUponParameters().setTunnelingEnabled(enabled).build());
+    }
+
+    /** HDR 转 SDR 开关变化后重跑视频轨选择（预载选择器一并刷新，下次预载即按新偏好选变体）。 */
+    void refreshVideoSelection() {
+        for (ExoTrackSelector selector : trackSelectors) selector.refreshVideoSelection();
     }
 
     boolean isTunnelingEnabled() {
         return ((DefaultTrackSelector.Parameters) player.getTrackSelectionParameters()).tunnelingEnabled;
     }
 
-    private DefaultTrackSelector createTrackSelector() {
-        DefaultTrackSelector selector = new DefaultTrackSelector(App.get());
+    private ExoTrackSelector createTrackSelector() {
+        ExoTrackSelector selector = new ExoTrackSelector(App.get());
         ExoUtil.configureTrackSelector(selector);
         trackSelectors.add(selector);
         return selector;

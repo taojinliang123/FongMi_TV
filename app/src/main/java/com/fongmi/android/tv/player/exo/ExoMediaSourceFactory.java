@@ -4,6 +4,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.util.Util;
 import androidx.media3.database.StandaloneDatabaseProvider;
 import androidx.media3.datasource.DataSource;
@@ -15,13 +16,18 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
 import androidx.media3.datasource.cache.SimpleCache;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider;
+import androidx.media3.exoplayer.source.ClippingMediaSource;
 import androidx.media3.exoplayer.source.ConcatenatingMediaSource2;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.source.MergingMediaSource;
+import androidx.media3.exoplayer.source.ProgressiveMediaExtractor;
+import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.exoplayer.source.preload.MediaSourceFactorySupplier;
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy;
 import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.extractor.ts.TsExtractor;
+import androidx.media3.extractor.text.DefaultSubtitleParserFactory;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.player.media.ConcatenatingUrl;
@@ -32,9 +38,13 @@ import com.github.catvod.utils.Auth;
 import com.github.catvod.utils.Path;
 import com.github.catvod.utils.UriUtil;
 
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegMediaSourceFactory;
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegProgressiveMediaExtractor;
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegSubtitleSourceKt;
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.ReopeningDataSource;
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.SubtitleRenderingMode;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -143,7 +153,7 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
 
     /**
      * FFmpeg 拆封装兜底：官方提取器不认（CONTAINER_UNSUPPORTED）或解析失败（CONTAINER_MALFORMED）的封装
-     * 改走 NextLib 的 FfmpegMediaSourceFactory（FFmpeg 拆封装、仍用 Media3 的渲染器播放）。
+     * 改走 NextLib 的 FFmpeg 提取器（FFmpeg 拆封装、仍用 Media3 的渲染器播放）。
      * DRM 与多段拼接地址不支持，返回 null 表示不兜底。
      */
     @Nullable
@@ -153,7 +163,44 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
         if (mediaItem.localConfiguration.uri != null && Util.inferContentType(mediaItem.localConfiguration.uri) == C.CONTENT_TYPE_HLS) return null;
         if (!ConcatenatingUrl.parse(mediaItem.localConfiguration.uri.toString()).isEmpty()) return null;
         DataSource.Factory dataSourceFactory = createDataSourceFactory(ExoUtil.extractHeaders(mediaItem), ExoUtil.extractAuth(mediaItem));
-        return new FfmpegMediaSourceFactory(dataSourceFactory).createMediaSource(mediaItem);
+        return createFfmpegMediaSource(mediaItem, dataSourceFactory);
+    }
+
+    /**
+     * 与 NextLib FfmpegMediaSourceFactory 相同的构造（FFmpeg 提取器 + 外挂字幕合并 + 裁剪），
+     * 唯一差别：其工厂不暴露 setLoadOnlySelectedTracks，内部 ProgressiveMediaSource 用 1.12 默认 true，
+     * 多视频轨文件切视轨会重新缓冲；这里显式关掉，与主链行为一致。
+     */
+    private static MediaSource createFfmpegMediaSource(MediaItem mediaItem, DataSource.Factory dataSourceFactory) {
+        // Media3 在同一线程上先建该 period 的 DataSource、紧接着建提取器，ThreadLocal 交接 reader
+        ThreadLocal<ReopeningDataSource> pending = new ThreadLocal<>();
+        DataSource.Factory factory = () -> {
+            if (pending.get() != null) throw new IllegalStateException("Unconsumed FFmpeg source reader");
+            ReopeningDataSource source = new ReopeningDataSource(dataSourceFactory.createDataSource());
+            pending.set(source);
+            return source;
+        };
+        MediaItem primary = mediaItem.buildUpon().setSubtitleConfigurations(List.of()).setClippingConfiguration(MediaItem.ClippingConfiguration.UNSET).build();
+        ProgressiveMediaExtractor.Factory extractorFactory = playerId -> {
+            ReopeningDataSource source = pending.get();
+            if (source == null) throw new IllegalStateException("FFmpeg extractor requires its loader's reader");
+            pending.remove();
+            return new FfmpegProgressiveMediaExtractor(source, SubtitleRenderingMode.FFMPEG);
+        };
+        MediaSource video = new ProgressiveMediaSource.Factory(factory, extractorFactory).setLoadOnlySelectedTracks(false).createMediaSource(primary);
+        List<MediaSource> sources = new ArrayList<>();
+        sources.add(video);
+        DefaultSubtitleParserFactory parsers = new DefaultSubtitleParserFactory();
+        if (mediaItem.localConfiguration != null) {
+            for (MediaItem.SubtitleConfiguration subtitle : mediaItem.localConfiguration.subtitleConfigurations) {
+                boolean ass = MimeTypes.TEXT_SSA.equals(subtitle.mimeType);
+                sources.add(FfmpegSubtitleSourceKt.createSidecarSource(subtitle, dataSourceFactory, ass, null, parsers, null));
+            }
+        }
+        MediaSource merged = sources.size() == 1 ? video : new MergingMediaSource(sources.toArray(new MediaSource[0]));
+        MediaSource clipped = mediaItem.clippingConfiguration.equals(MediaItem.ClippingConfiguration.UNSET) ? merged
+                : new ClippingMediaSource.Builder(merged).setClippingConfiguration(mediaItem.clippingConfiguration).build();
+        return FfmpegSubtitleSourceKt.withPublicMediaItem(clipped, mediaItem);
     }
 
     private MediaSource.Factory createMediaSourceFactory(MediaItem mediaItem) {
