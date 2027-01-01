@@ -82,6 +82,7 @@ public class DLNACastSession {
     private RemoteService rendering;
     private DLNACast.Pending pending;
     private DLNACast.Pending controlPending;
+    private DLNACast.Pending volumePending;
     private int generation;
     private int controlSeq;
     private int volumeSeq;
@@ -390,7 +391,7 @@ public class DLNACastSession {
         // it must never drag the user back to the cast point.
         if (gen != generation || !isActive() || userControlSeq > 0 || desiredPaused) return;
         if (positionSupported && positionUpdatedAt > startedAt && Math.abs(positionMs - target) <= 5000) return;
-        executeSeek(target, new DLNACast.Result() {
+        controlPending = executeSeek(target, new DLNACast.Result() {
             @Override
             public void success(ActionInvocation i) {
                 if (gen != generation || !isActive() || userControlSeq > 0) return;
@@ -584,7 +585,8 @@ public class DLNACastSession {
         volume = clamped;
         notifyChanged();
         int deviceValue = volumeMin + (int) Math.round((volumeMax - volumeMin) * clamped / 100.0);
-        DLNACast.execute(control, rendering, "SetVolume",
+        if (volumePending != null) volumePending.cancel();
+        volumePending = DLNACast.execute(control, rendering, "SetVolume",
                 Map.of("Channel", "Master", "DesiredVolume", DLNACast.volumeInput(deviceValue)),
                 DLNACast.ACTION_TIMEOUT_MS, new DLNACast.Result() {
                     @Override
@@ -708,7 +710,8 @@ public class DLNACastSession {
                 @Override
                 public void success(ActionInvocation i) {
                     if (gen != generation || !isActive()) {
-                        pollInFlight = false;
+                        // 旧代次回调不得清新会话的在途标记（会致重叠轮询）
+                        if (gen == generation) pollInFlight = false;
                         return;
                     }
                     pollFailures = 0;
@@ -720,7 +723,8 @@ public class DLNACastSession {
                 @Override
                 public void failure(String message) {
                     if (gen != generation || !isActive()) {
-                        pollInFlight = false;
+                        // 旧代次回调不得清新会话的在途标记（会致重叠轮询）
+                        if (gen == generation) pollInFlight = false;
                         return;
                     }
                     if (positionSupported) pollPosition(gen, true);
@@ -749,7 +753,7 @@ public class DLNACastSession {
         DLNACast.execute(control, avt, "GetPositionInfo", null, 4000, new DLNACast.Result() {
             @Override
             public void success(ActionInvocation i) {
-                pollInFlight = false;
+                if (gen == generation) pollInFlight = false;
                 if (gen != generation || !isActive()) return;
                 pollFailures = 0;
                 if (System.currentTimeMillis() >= seekSuppressUntil) applyPosition(i);
@@ -759,7 +763,7 @@ public class DLNACastSession {
 
             @Override
             public void failure(String message) {
-                pollInFlight = false;
+                if (gen == generation) pollInFlight = false;
                 if (gen != generation || !isActive()) return;
                 if (!transportFailed) {
                     // Transport answered this round; position alone
@@ -918,6 +922,11 @@ public class DLNACastSession {
 
     private void cleanup() {
         App.removeCallbacks(poll);
+        // 在途控制动作一并取消：离线/结束清理后不得仍在电视上执行旧指令
+        if (pending != null) pending.cancel();
+        if (controlPending != null) controlPending.cancel();
+        if (volumePending != null) volumePending.cancel();
+        volumePending = null;
         PlayerManager.setCastActive(false);
         if (proxyUrl != null) CastProxy.unregister(proxyUrl);
         if (subtitleProxyUrl != null) CastProxy.unregister(subtitleProxyUrl);

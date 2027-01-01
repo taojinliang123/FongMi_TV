@@ -30,7 +30,23 @@ class VodFallbackPolicy {
         this.dataSource = dataSource;
     }
 
+    private long readySinceMs;
+
+    void onPlaybackReady() {
+        if (readySinceMs == 0) readySinceMs = System.currentTimeMillis();
+    }
+
+    // 手动选线/成功持续播放后清已试记录：同片再失败重新试全部线路，
+    // 不跳过已试线直接换源。短暂 READY 后报错不清（防线路间无限轮换）
+    void clearTriedLines() {
+        triedLines.clear();
+        triedLinesKey = "";
+        readySinceMs = 0;
+    }
+
     void playbackError() {
+        if (readySinceMs > 0 && System.currentTimeMillis() - readySinceMs >= 15_000) clearTriedLines();
+        readySinceMs = 0;
         if (Setting.isAutoSwitchSource()) fallbackToNextLineOrSource();
     }
 
@@ -86,7 +102,7 @@ class VodFallbackPolicy {
             if (triedLines.contains(flag.getFlag())) continue;
             triedLines.add(flag.getFlag());
             host.showSwitchLine(flag);
-            controller.selectFlag(flag);
+            controller.selectFlagFromFallback(flag);
             return true;
         }
         return false;

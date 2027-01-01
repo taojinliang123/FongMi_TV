@@ -659,7 +659,9 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
 
         @Override
         protected ListenableFuture<?> handleSetPlayWhenReady(boolean playWhenReady) {
-            if (hasExternalPlayback()) dispatchPlayPause(playWhenReady);
+            // 投屏中媒体会话的 play 不得绕过投屏守卫本机出声双播
+            if (playWhenReady && PlayerManager.isCastActive()) player.play();
+            else if (hasExternalPlayback()) dispatchPlayPause(playWhenReady);
             else getPlayer().setPlayWhenReady(playWhenReady);
             return Futures.immediateVoidFuture();
         }

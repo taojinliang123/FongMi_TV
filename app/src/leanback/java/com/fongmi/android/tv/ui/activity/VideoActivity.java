@@ -1504,6 +1504,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
                 mClock.setCallback(null);
                 break;
             case Player.STATE_READY:
+                mVod.onPlaybackReady();
                 hideProgress();
                 player().reset();
                 mClock.setCallback(this);

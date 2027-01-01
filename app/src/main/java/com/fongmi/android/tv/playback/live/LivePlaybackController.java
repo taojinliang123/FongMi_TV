@@ -25,8 +25,9 @@ public class LivePlaybackController {
     private final LiveDataSource dataSource;
     private final LivePlaybackState state;
     // 自动换线已试线路数：到最后一条回绕第一条继续试，全部线路试过一轮才停；
-    // 成功出画（onPlaybackReady）或手动选台/切线后清零
+    // 持续 READY 满 15 秒（短暂 READY 后报错不清零，防无限轮换）或手动选台/切线后清零
     private int fallbackLineTried;
+    private long readySinceMs;
 
     public LivePlaybackController(LivePlaybackHost host, LiveDataSource dataSource, LivePlaybackState state) {
         this.host = host;
@@ -37,11 +38,12 @@ public class LivePlaybackController {
     public void reset() {
         dataSource.cancelUrl();
         fallbackLineTried = 0;
+        readySinceMs = 0;
         state.reset();
     }
 
     public void onPlaybackReady() {
-        fallbackLineTried = 0;
+        if (readySinceMs == 0) readySinceMs = System.currentTimeMillis();
     }
 
     public void selectGroup(Group group) {
@@ -53,6 +55,7 @@ public class LivePlaybackController {
     public void selectChannel(Channel channel) {
         if (channel == null) return;
         fallbackLineTried = 0;
+        readySinceMs = 0;
         LivePlayRequest activeRequest = state.getActiveRequest();
         boolean restore = activeRequest != null && activeRequest.matches(channel);
         state.setChannel(channel);
@@ -108,6 +111,8 @@ public class LivePlaybackController {
     }
 
     public void playbackError(String msg) {
+        if (readySinceMs > 0 && System.currentTimeMillis() - readySinceMs >= 15_000) fallbackLineTried = 0;
+        readySinceMs = 0;
         if (state.getPendingRequest() != null) return;
         host.resetPlaybackForError(msg);
         fallbackAfterError();
@@ -177,6 +182,7 @@ public class LivePlaybackController {
         Channel channel = state.getChannel();
         if (channel == null || channel.isOnly()) return;
         fallbackLineTried = 0;
+        readySinceMs = 0;
         channel.switchLine(next);
         host.renderLineSelection(channel, show);
         requestLive();

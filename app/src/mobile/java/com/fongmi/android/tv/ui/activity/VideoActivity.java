@@ -1797,6 +1797,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
                 mClock.setCallback(null);
                 break;
             case Player.STATE_READY:
+                mVod.onPlaybackReady();
                 hideProgress();
                 checkControl();
                 player().reset();

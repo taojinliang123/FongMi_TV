@@ -44,6 +44,8 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
     private int sessionHolds;
     private long lastSearchAt;
     private int bindAttempt;
+    private int bindTimeouts;
+    private static final int MAX_BIND_TIMEOUTS = 3;
     private final Runnable bindWatchdog = this::onBindTimeout;
 
     public static DLNACastManager get() {
@@ -111,6 +113,8 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
     }
 
     public void init(Context context) {
+        // 用户重新打开投屏入口时允许再试；看门狗自动重绑不走 init，不重置计数
+        if (!bound && upnpService == null) bindTimeouts = 0;
         appContext = context.getApplicationContext();
         App.removeCallbacks(warmRelease);
         if (bound && upnpService != null) search();
@@ -220,9 +224,10 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
     private void onBindTimeout() {
         if (upnpService != null || !bound || appContext == null) return;
         if (bindWatchdogAttempt != bindAttempt) return;
-        // Binding never called back: tear it down and try once more.
+        // Binding never called back: tear it down and retry, but bounded —
+        // a permanently broken binding must not rebind every 10 seconds forever.
         unbind(appContext);
-        if (!listeners.isEmpty() || sessionHolds > 0) bind(appContext);
+        if (++bindTimeouts < MAX_BIND_TIMEOUTS && (!listeners.isEmpty() || sessionHolds > 0)) bind(appContext);
     }
 
     private void unbind(Context context) {
@@ -235,6 +240,7 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
     }
 
     private void attach(AndroidUpnpService service) {
+        bindTimeouts = 0;
         App.removeCallbacks(bindWatchdog);
         detach();
         upnpService = service;

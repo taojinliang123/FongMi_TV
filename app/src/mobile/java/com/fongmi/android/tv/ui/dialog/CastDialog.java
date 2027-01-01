@@ -46,6 +46,7 @@ public class CastDialog extends DeviceDialog {
 
     private CastVideo video;
     private boolean fm;
+    private boolean live;
     private Call appCall;
     private PlayerManager pausedPlayer;
     private boolean resumeOnCancel;
@@ -55,19 +56,21 @@ public class CastDialog extends DeviceDialog {
     }
 
     public static CastDialog create(PlayerManager player) {
-        return createInternal(player, player.isVod());
+        return createInternal(player, player.isVod(), false);
     }
 
     public static CastDialog createLive(PlayerManager player) {
-        return createInternal(player, false);
+        return createInternal(player, false, true);
     }
 
-    private static CastDialog createInternal(PlayerManager player, boolean app) {
+    private static CastDialog createInternal(PlayerManager player, boolean app, boolean live) {
         CastDialog dialog = new CastDialog();
         dialog.fm = app;
+        dialog.live = live;
         dialog.video = CastVideo.create(player, dialog.fm ? player.getPosition() : C.TIME_UNSET);
         Bundle args = new Bundle();
         args.putBoolean("app", dialog.fm);
+        args.putBoolean("live", dialog.live);
         args.putString("video", App.gson().toJson(dialog.video));
         args.putString("config", Config.vod().toString());
         dialog.setArguments(args);
@@ -120,6 +123,7 @@ public class CastDialog extends DeviceDialog {
         showing = true;
         Bundle args = requireArguments();
         fm = args.getBoolean("app");
+        live = args.getBoolean("live");
         video = App.gson().fromJson(args.getString("video"), CastVideo.class);
         super.initView();
         binding.title.setText(R.string.device_cast_title);
@@ -161,9 +165,10 @@ public class CastDialog extends DeviceDialog {
             Notify.show(R.string.cast_episode_changed);
             return;
         }
-        if (fm == player.isLive()) {
-            // Player no longer matches this dialog (vod vs live): it is a
-            // different page/episode than the one that opened casting.
+        // 普通渐进流直播 isLive()=false（无直播窗口），不能靠它判直播页：
+        // 直播弹窗以显式 live 标记为准，不再误报「已切换集数」；
+        // 点播弹窗下播放器已变成直播流才算页面已切换
+        if (!live && player.isLive()) {
             Notify.show(R.string.cast_episode_changed);
             return;
         }
@@ -175,6 +180,9 @@ public class CastDialog extends DeviceDialog {
             appCastUrl = null;
         }
         CastVideo fresh = CastVideo.create(player, fm ? player.getPosition() : C.TIME_UNSET);
+        if (live && !fresh.live()) fresh = new CastVideo(fresh.name(), fresh.url(), fresh.position(), fresh.headers(),
+                fresh.duration(), fresh.subtitleUrl(), fresh.subtitleMime(), fresh.drm(), fresh.danmaku(),
+                fresh.speed(), fresh.format(), fresh.originalUrl(), true, fresh.wasPlaying(), fresh.size());
         if (!item.isDLNA() && video != null && !fresh.originalUrl().equals(video.originalUrl())) {
             // App casting sends the history captured with the dialog; if the
             // episode changed underneath, that would cast the old episode.

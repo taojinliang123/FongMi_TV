@@ -50,6 +50,7 @@ public class VodPlaybackController {
     }
 
     public void reset() {
+        fallbackPolicy.clearTriedLines();
         dataSource.cancelContent();
         preloader.clear();
         state.reset();
@@ -254,7 +255,16 @@ public class VodPlaybackController {
     }
 
     public void selectFlag(Flag item) {
+        fallbackPolicy.clearTriedLines();
         selectFlag(item, false);
+    }
+
+    void selectFlagFromFallback(Flag item) {
+        selectFlag(item, false);
+    }
+
+    public void onPlaybackReady() {
+        fallbackPolicy.onPlaybackReady();
     }
 
     private void selectFlag(Flag item, boolean force) {
