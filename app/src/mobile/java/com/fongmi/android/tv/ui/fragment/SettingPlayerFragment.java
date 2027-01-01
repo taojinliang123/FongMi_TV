@@ -17,6 +17,7 @@ import com.fongmi.android.tv.player.DecodeMode;
 import com.fongmi.android.tv.setting.MagnetSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
+import com.fongmi.android.tv.setting.VideoSetting;
 import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.fongmi.android.tv.ui.base.BaseFragment;
 import com.fongmi.android.tv.ui.dialog.BufferDialog;
@@ -53,6 +54,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.adblockEnhanceText.setText(Setting.getSwitch(Setting.isAdblockEnhance()));
         mBinding.adblockEnhance.setVisibility(Setting.isAdblock() ? View.VISIBLE : View.GONE);
         mBinding.autoSwitchText.setText(Setting.getSwitch(Setting.isAutoSwitchSource()));
+        mBinding.hdrToSdrText.setText(Setting.getSwitch(VideoSetting.isHdrToSdrEnabled()));
         updateMagnet();
         mBinding.bufferText.setText(String.valueOf(PlayerSetting.getBuffer()));
         mBinding.backgroundText.setText((background = ResUtil.getStringArray(R.array.select_background))[PlayerSetting.getBackground()]);
@@ -67,6 +69,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.adblock.setOnClickListener(this::setAdblock);
         mBinding.adblockEnhance.setOnClickListener(this::setAdblockEnhance);
         mBinding.autoSwitch.setOnClickListener(this::setAutoSwitch);
+        mBinding.hdrToSdr.setOnClickListener(this::setHdrToSdr);
         mBinding.magnetEngine.setOnClickListener(view -> MagnetSettingDialogs.showEngine(requireActivity(), this::updateMagnet));
         mBinding.magnetTrackerSubs.setOnClickListener(view -> MagnetSettingDialogs.showTrackerSubs(requireActivity()));
         mBinding.magnetProxy.setOnClickListener(view -> MagnetSettingDialogs.showProxy(requireActivity()));
@@ -87,6 +90,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.mpvConf.setVisibility(View.GONE);
         mBinding.parallel.setVisibility(exo ? View.VISIBLE : View.GONE);
         mBinding.buffer.setVisibility(exo ? View.VISIBLE : View.GONE);
+        mBinding.hdrToSdr.setVisibility(exo ? View.VISIBLE : View.GONE);
     }
 
     private void setEngine(View view) {
@@ -179,6 +183,12 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     private void setAdblockEnhance(View view) {
         Setting.putAdblockEnhance(!Setting.isAdblockEnhance());
         mBinding.adblockEnhanceText.setText(Setting.getSwitch(Setting.isAdblockEnhance()));
+    }
+
+    // 与画质面板高级页同一开关：开转换自动关隧道（VideoSetting 内互斥），播放中经偏好监听即时生效
+    private void setHdrToSdr(View view) {
+        VideoSetting.putHdrToSdrEnabled(!VideoSetting.isHdrToSdrEnabled());
+        mBinding.hdrToSdrText.setText(Setting.getSwitch(VideoSetting.isHdrToSdrEnabled()));
     }
 
     private void setAutoSwitch(View view) {
