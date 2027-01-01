@@ -16,6 +16,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.viewbinding.ViewBinding;
 
+import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.databinding.DialogDeviceBinding;
@@ -41,6 +42,11 @@ public abstract class DeviceDialog extends BaseBottomSheetDialog implements Devi
     private boolean pending;
     private boolean networkDenied;
     private boolean scanning;
+    private boolean dlnaScanning;
+    private final Runnable dlnaTimeout = () -> {
+        dlnaScanning = false;
+        if (getView() != null) showState();
+    };
 
     protected boolean includeAppDevices() {
         return true;
@@ -66,7 +72,7 @@ public abstract class DeviceDialog extends BaseBottomSheetDialog implements Devi
         binding.recycler.setHasFixedSize(false);
         binding.recycler.setAdapter(adapter = new DeviceAdapter(this));
         binding.recycler.addItemDecoration(new SpaceItemDecoration(1, 16));
-        if (includeDlnaDevices()) DLNACastManager.get().setDeviceListener(this);
+        if (includeDlnaDevices()) DLNACastManager.get().addDeviceListener(this);
         requestLocalNetwork(this::loadDevices);
     }
 
@@ -84,7 +90,7 @@ public abstract class DeviceDialog extends BaseBottomSheetDialog implements Devi
         requestLocalNetwork(() -> {
             scanTask.stop();
             devices.clear();
-            discoverDevices();
+            discoverDevices(false);
         });
     }
 
@@ -113,6 +119,14 @@ public abstract class DeviceDialog extends BaseBottomSheetDialog implements Devi
         return ++operation;
     }
 
+    /** Pending operation aborted because the dialog went away; subclasses cancel their request chain here. */
+    protected void onOperationCancelled() {
+    }
+
+    protected boolean isPending() {
+        return pending;
+    }
+
     protected boolean completeOperation(int id) {
         if (getView() == null || !pending || operation != id) return false;
         pending = false;
@@ -123,17 +137,22 @@ public abstract class DeviceDialog extends BaseBottomSheetDialog implements Devi
     private void loadDevices() {
         devices.clear();
         devices.addAll(Device.getAll().stream().filter(this::accepts).toList());
-        if (includeDlnaDevices() || devices.isEmpty()) discoverDevices();
+        if (includeDlnaDevices() || devices.isEmpty()) discoverDevices(true);
         else showDevices();
     }
 
-    private void discoverDevices() {
+    private void discoverDevices(boolean includeRegistered) {
         scanning = includeAppDevices();
         showDevices();
         if (includeAppDevices()) scanTask.start();
         if (includeDlnaDevices()) {
+            dlnaScanning = true;
+            App.post(dlnaTimeout, 10_000);
             DLNACastManager.get().init(requireActivity());
-            for (Device device : DLNACastManager.get().getRegistered()) onFind(device);
+            // On refresh only fresh announcements count: re-adding the
+            // registry snapshot resurrects TVs that are already gone.
+            if (includeRegistered) for (Device device : DLNACastManager.get().getRegistered()) onFind(device);
+            showState();
         }
     }
 
@@ -143,10 +162,10 @@ public abstract class DeviceDialog extends BaseBottomSheetDialog implements Devi
     }
 
     private void showState() {
-        boolean searching = scanning && devices.isEmpty();
+        boolean searching = (scanning || dlnaScanning) && devices.isEmpty();
         binding.recycler.setVisibility(pending || devices.isEmpty() ? View.GONE : View.VISIBLE);
-        binding.empty.setVisibility(!pending && !scanning && (devices.isEmpty() || networkDenied) ? View.VISIBLE : View.GONE);
-        binding.empty.setText(networkDenied ? R.string.device_network_denied : includeDlnaDevices() ? R.string.device_dlna_searching : R.string.device_empty);
+        binding.empty.setVisibility(!pending && !scanning && !dlnaScanning && (devices.isEmpty() || networkDenied) ? View.VISIBLE : View.GONE);
+        binding.empty.setText(networkDenied ? R.string.device_network_denied : includeDlnaDevices() ? R.string.device_dlna_empty : R.string.device_empty);
         binding.pendingLayout.setVisibility(pending || searching ? View.VISIBLE : View.GONE);
         if (!pending && searching) binding.pendingText.setText(R.string.device_searching);
         binding.mode.setEnabled(!pending);
@@ -210,6 +229,7 @@ public abstract class DeviceDialog extends BaseBottomSheetDialog implements Devi
 
     @Override
     public void onDismiss(@NonNull DialogInterface dialog) {
+        if (pending) onOperationCancelled();
         operation++;
         pending = false;
         super.onDismiss(dialog);
@@ -217,10 +237,13 @@ public abstract class DeviceDialog extends BaseBottomSheetDialog implements Devi
 
     @Override
     public void onDestroyView() {
+        if (pending) onOperationCancelled();
         operation++;
         pending = false;
         networkDenied = false;
         scanning = false;
+        dlnaScanning = false;
+        App.removeCallbacks(dlnaTimeout);
         scanTask.stop();
         if (includeDlnaDevices()) DLNACastManager.get().release(requireActivity(), this);
         super.onDestroyView();

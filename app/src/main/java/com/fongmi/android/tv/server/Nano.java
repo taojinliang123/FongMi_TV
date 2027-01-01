@@ -5,6 +5,7 @@ import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.server.process.Action;
 import com.fongmi.android.tv.server.process.Cache;
+import com.fongmi.android.tv.server.process.CastProxy;
 import com.fongmi.android.tv.server.process.Fetch;
 import com.fongmi.android.tv.server.process.Image;
 import com.fongmi.android.tv.server.process.Local;
@@ -50,6 +51,7 @@ public class Nano extends NanoHTTPD {
         process = new ArrayList<>();
         process.add(new Action());
         process.add(new Cache());
+        process.add(new CastProxy());
         process.add(new Image());
         process.add(new Local());
         process.add(new Log());

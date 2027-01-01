@@ -28,6 +28,10 @@ public class Source {
     private final List<Extractor> extractors;
     private long sequence;
     private int active;
+    private int keepAlive;
+    private boolean stopDeferred;
+    private boolean exitDeferred;
+    private long deferredSequence;
 
     public Source() {
         extractors = List.of(new Push(), new Video(), new WebView(), new Strm(), new Magnet(), new TVBus(), new YouTube());
@@ -143,11 +147,44 @@ public class Source {
         if (SourceUrl.match(id) && result.getResolvedEpisodes().stream().noneMatch(episode -> SourceUrl.same(episode.getUrl(), id))) throw new IllegalArgumentException("Source episode is no longer available");
     }
 
+    /**
+     * While a cast session is serving a local stream (magnet/thunder/proxy)
+     * to the TV, leaving the playback page must not tear the stream down.
+     * stop()/exit() are deferred until the last keep-alive is released.
+     */
+    public synchronized void acquireKeepAlive() {
+        keepAlive++;
+    }
+
+    public void releaseKeepAlive() {
+        boolean stop;
+        boolean exit;
+        synchronized (this) {
+            if (keepAlive > 0) keepAlive--;
+            stop = keepAlive == 0 && stopDeferred && deferredSequence == sequence;
+            exit = keepAlive == 0 && exitDeferred && deferredSequence == sequence;
+            stopDeferred = false;
+            exitDeferred = false;
+        }
+        if (exit) exit();
+        else if (stop) stop();
+    }
+
     public synchronized void stop() {
+        if (keepAlive > 0) {
+            stopDeferred = true;
+            deferredSequence = sequence;
+            return;
+        }
         extractors.forEach(Extractor::stop);
     }
 
     public synchronized void exit() {
+        if (keepAlive > 0) {
+            exitDeferred = true;
+            deferredSequence = sequence;
+            return;
+        }
         long current = sequence;
         Task.execute(() -> exit(current));
     }

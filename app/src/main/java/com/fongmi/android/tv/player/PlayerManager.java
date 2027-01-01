@@ -308,6 +308,22 @@ public class PlayerManager implements ParseCallback {
         return spec == null || spec.getHeaders() == null ? new HashMap<>() : spec.getHeaders();
     }
 
+    public java.util.List<com.fongmi.android.tv.bean.Sub> getSubs() {
+        return spec == null || spec.getSubs() == null ? java.util.List.of() : spec.getSubs();
+    }
+
+    public boolean hasDrm() {
+        return spec != null && spec.getDrm() != null;
+    }
+
+    public String getFormat() {
+        return spec == null ? null : spec.getFormat();
+    }
+
+    public boolean hasDanmaku() {
+        return spec != null && spec.getSelectedDanmaku() != null;
+    }
+
     public float getSpeed() {
         return player.getPlaybackParameters().speed;
     }

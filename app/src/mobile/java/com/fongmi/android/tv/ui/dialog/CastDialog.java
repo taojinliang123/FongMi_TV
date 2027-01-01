@@ -16,6 +16,7 @@ import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.dlna.DLNACast;
+import com.fongmi.android.tv.dlna.DLNACastSession;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.server.Server;
@@ -27,6 +28,7 @@ import com.github.catvod.utils.Path;
 import com.github.catvod.utils.Util;
 
 import java.io.IOException;
+import java.util.List;
 
 import okhttp3.Call;
 import okhttp3.FormBody;
@@ -39,6 +41,9 @@ public class CastDialog extends DeviceDialog {
 
     private CastVideo video;
     private boolean fm;
+    private Call appCall;
+    private PlayerManager pausedPlayer;
+    private boolean resumeOnCancel;
 
     public CastDialog() {
         client = OkHttp.client(Constant.TIMEOUT_SYNC);
@@ -75,6 +80,11 @@ public class CastDialog extends DeviceDialog {
     }
 
     public void show(FragmentActivity activity) {
+        // A cast session is already running: the cast entry becomes its remote control.
+        if (DLNACastSession.get().isActive() && !DLNACastSession.get().isStarting()) {
+            CastControlDialog.show(activity);
+            return;
+        }
         for (Fragment f : activity.getSupportFragmentManager().getFragments()) if (f instanceof CastDialog) return;
         show(activity.getSupportFragmentManager(), null);
     }
@@ -103,24 +113,88 @@ public class CastDialog extends DeviceDialog {
         requestLocalNetwork(() -> cast(item));
     }
 
-    private void cast(Device item) {
-        if (!accepts(item)) return;
-        int id = beginOperation(item, R.string.device_cast_pending);
-        if (id == 0) return;
-        Callback callback = getCallback(id);
-        if (item.isDLNA()) new DLNACast(video, callback).cast(item);
-        else OkHttp.newCall(client, item.getIp().concat("/action?do=cast"), buildBody()).enqueue(callback);
-    }
-
-    private PlayerManager getSourcePlayer() {
+    private PlayerManager currentPlayer() {
         PlaybackService service = Server.get().getService();
         PlayerManager player = service == null ? null : service.player();
         if (player == null || player.isReleased() || player.isEmpty()) return null;
-        return video.equals(CastVideo.create(player, video.position())) ? player : null;
+        return player;
     }
 
-    private Callback getCallback(int id) {
-        PlayerManager player = getSourcePlayer();
+    /**
+     * Snapshot at the moment of casting, not when the dialog opened:
+     * local playback kept going while devices were searched, and may even
+     * have advanced to the next episode.
+     */
+    private CastVideo freshVideo(PlayerManager player) {
+        if (player == null) return video;
+        return CastVideo.create(player, fm ? player.getPosition() : C.TIME_UNSET);
+    }
+
+    private void cast(Device item) {
+        if (!accepts(item)) return;
+        PlayerManager player = currentPlayer();
+        CastVideo fresh = freshVideo(player);
+        if (!item.isDLNA() && player != null && video != null && !fresh.url().equals(video.url())) {
+            // App casting sends the history captured with the dialog; if the
+            // episode changed underneath, that would cast the old episode.
+            Notify.show(R.string.cast_episode_changed);
+            return;
+        }
+        video = fresh;
+        int id = beginOperation(item, R.string.device_cast_pending);
+        if (id == 0) return;
+        if (item.isDLNA()) castDlna(item, id, player);
+        else castApp(item, id, player);
+    }
+
+    private void castDlna(Device item, int id, PlayerManager player) {
+        // Pause local first: if the TV then fails, local resumes; if it
+        // succeeds there is no double playback while confirming.
+        pausedPlayer = player;
+        resumeOnCancel = player != null && player.isPlaying();
+        if (player != null) player.pause();
+        DLNACastSession.get().start(requireActivity(), item, video, new DLNACastSession.StartListener() {
+            @Override
+            public void onStarted(List<String> notices) {
+                resumeOnCancel = false;
+                if (!completeOperation(id)) return;
+                FragmentActivity activity = getActivity();
+                dismiss();
+                if (!notices.isEmpty()) Notify.show(String.join("\n", notices));
+                if (activity != null) CastControlDialog.show(activity);
+            }
+
+            @Override
+            public void onFailed(String message) {
+                resumeLocal();
+                if (completeOperation(id)) Notify.show(DLNACast.message(message));
+            }
+        });
+    }
+
+    private void castApp(Device item, int id, PlayerManager player) {
+        Callback callback = getCallback(id, player);
+        appCall = OkHttp.newCall(client, item.getIp().concat("/action?do=cast"), buildBody(player));
+        appCall.enqueue(callback);
+    }
+
+    private void resumeLocal() {
+        if (resumeOnCancel && pausedPlayer != null && !pausedPlayer.isReleased()) pausedPlayer.play();
+        resumeOnCancel = false;
+        pausedPlayer = null;
+    }
+
+    @Override
+    protected void onOperationCancelled() {
+        // Dialog closed/rotated while pending: cancel the whole chain so
+        // it cannot complete behind the user's back (double/half cast).
+        if (appCall != null) appCall.cancel();
+        appCall = null;
+        DLNACastSession.get().cancelStart();
+        resumeLocal();
+    }
+
+    private Callback getCallback(int id, PlayerManager player) {
         MediaItem source = player == null ? null : player.getCurrentMediaItem();
         return new Callback() {
             @Override
@@ -132,7 +206,7 @@ public class CastDialog extends DeviceDialog {
 
             @Override
             public void error(String msg) {
-                if (completeOperation(id)) Notify.show(msg);
+                if (completeOperation(id)) Notify.show(DLNACast.message(msg));
             }
 
             @Override
@@ -150,22 +224,16 @@ public class CastDialog extends DeviceDialog {
 
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
-                App.post(() -> error(e.getMessage()));
+                if (!call.isCanceled()) App.post(() -> error(e.getMessage()));
             }
         };
     }
 
-    private History getCastHistory() {
+    private FormBody buildBody(PlayerManager player) {
         History history = History.objectFrom(requireArguments().getString("history"));
-        PlayerManager player = getSourcePlayer();
         if (player != null) history.setPosition(player.getPosition());
-        return history;
-    }
-
-    private FormBody buildBody() {
-        History history = getCastHistory();
-        Bundle args = requireArguments();
-        return new FormBody.Builder().add("device", Device.get().toString()).add("config", args.getString("config")).add("history", history.toString()).build();
+        return new FormBody.Builder().add("device", Device.get().toString())
+                .add("config", Config.vod().toString()).add("history", history.toString()).build();
     }
 
     public interface Listener {

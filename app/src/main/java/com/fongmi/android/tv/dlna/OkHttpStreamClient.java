@@ -28,7 +28,7 @@ public class OkHttpStreamClient extends AbstractStreamClient<OkHttpStreamClient.
     public OkHttpStreamClient(Configuration configuration) {
         this.configuration = configuration;
         int timeout = configuration.getTimeoutSeconds() + 5;
-        this.httpClient = new OkHttpClient.Builder().connectTimeout(timeout, TimeUnit.SECONDS).readTimeout(timeout, TimeUnit.SECONDS).build();
+        this.httpClient = new OkHttpClient.Builder().connectTimeout(timeout, TimeUnit.SECONDS).readTimeout(timeout, TimeUnit.SECONDS).writeTimeout(timeout, TimeUnit.SECONDS).callTimeout(timeout + 5L, TimeUnit.SECONDS).build();
     }
 
     private static boolean requiresBody(String method) {

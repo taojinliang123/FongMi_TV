@@ -21,24 +21,39 @@ import org.jupnp.registry.DefaultRegistryListener;
 import org.jupnp.registry.Registry;
 
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.stream.Collectors;
 
 public class DLNACastManager extends DefaultRegistryListener implements ServiceConnection {
 
     private static final UDADeviceType RENDERER_TYPE = new UDADeviceType("MediaRenderer", 1);
     private static final UDAServiceType AVT_TYPE = new UDAServiceType("AVTransport", 1);
+    private static final UDAServiceType RENDERING_TYPE = new UDAServiceType("RenderingControl", 1);
+    /** Keep discovery warm briefly after the dialog closes so reopening does not cold-search. */
+    private static final long WARM_MS = 60_000;
+
+    private final Set<DeviceListener> listeners = new CopyOnWriteArraySet<>();
+    private final Runnable warmRelease = this::releaseIfIdle;
 
     private AndroidUpnpService upnpService;
-    private volatile DeviceListener deviceListener;
+    private Context appContext;
     private boolean bound;
+    private int sessionHolds;
 
     public static DLNACastManager get() {
         return Loader.INSTANCE;
     }
 
+    private static boolean isRenderer(RemoteDevice device) {
+        // A MediaRenderer without AVTransport cannot be cast to; listing it
+        // only produces a dead entry that fails on tap.
+        return device.getType().implementsVersion(RENDERER_TYPE) && device.findService(AVT_TYPE) != null;
+    }
+
     @Override
     public void remoteDeviceAdded(Registry registry, RemoteDevice device) {
-        if (device.getType().implementsVersion(RENDERER_TYPE)) notifyAdded(Device.get(device));
+        if (isRenderer(device)) notifyAdded(Device.get(device));
     }
 
     @Override
@@ -54,30 +69,40 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
 
     @Override
     public void onServiceDisconnected(ComponentName name) {
+        // The binding is gone; without clearing bound, init() would think
+        // it is still connected and discovery would never restart.
         detach();
+        bound = false;
+        if (appContext != null && (!listeners.isEmpty() || sessionHolds > 0)) App.post(() -> init(appContext), 1000);
     }
 
-    public void setDeviceListener(DeviceListener listener) {
-        deviceListener = listener;
+    public void addDeviceListener(DeviceListener listener) {
+        listeners.add(listener);
+        App.removeCallbacks(warmRelease);
+    }
+
+    public void removeDeviceListener(DeviceListener listener) {
+        listeners.remove(listener);
+        scheduleWarmRelease();
     }
 
     private void notifyAdded(Device bean) {
-        DeviceListener listener = deviceListener;
-        if (listener != null) App.post(() -> {
-            if (deviceListener == listener) listener.onDeviceAdded(bean);
+        for (DeviceListener listener : listeners) App.post(() -> {
+            if (listeners.contains(listener)) listener.onDeviceAdded(bean);
         });
     }
 
     private void notifyRemoved(Device bean) {
-        DeviceListener listener = deviceListener;
-        if (listener != null) App.post(() -> {
-            if (deviceListener == listener) listener.onDeviceRemoved(bean);
+        for (DeviceListener listener : listeners) App.post(() -> {
+            if (listeners.contains(listener)) listener.onDeviceRemoved(bean);
         });
     }
 
     public void init(Context context) {
-        if (bound) search();
-        else bind(context.getApplicationContext());
+        appContext = context.getApplicationContext();
+        App.removeCallbacks(warmRelease);
+        if (bound && upnpService != null) search();
+        else if (!bound) bind(appContext);
     }
 
     public void search() {
@@ -86,7 +111,9 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
 
     public List<Device> getRegistered() {
         if (upnpService == null) return List.of();
-        return upnpService.getRegistry().getDevices(RENDERER_TYPE).stream().map(d -> Device.get((RemoteDevice) d)).collect(Collectors.toList());
+        return upnpService.getRegistry().getDevices(RENDERER_TYPE).stream()
+                .map(d -> (RemoteDevice) d).filter(DLNACastManager::isRenderer)
+                .map(Device::get).collect(Collectors.toList());
     }
 
     public RemoteDevice findDevice(Device bean) {
@@ -99,15 +126,40 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
         return rd != null ? rd.findService(AVT_TYPE) : null;
     }
 
+    public RemoteService findRenderingControl(Device bean) {
+        RemoteDevice rd = findDevice(bean);
+        return rd != null ? rd.findService(RENDERING_TYPE) : null;
+    }
+
     public ControlPoint getControlPoint() {
         return upnpService != null ? upnpService.getControlPoint() : null;
     }
 
+    /** A live cast session holds the UPnP service; dialog close must not unbind it. */
+    public void acquireSession(Context context) {
+        sessionHolds++;
+        init(context);
+    }
+
+    public void releaseSession() {
+        if (sessionHolds > 0) sessionHolds--;
+        scheduleWarmRelease();
+    }
+
     public void release(Context context, DeviceListener listener) {
-        if (deviceListener != listener) return;
-        deviceListener = null;
+        appContext = context.getApplicationContext();
+        removeDeviceListener(listener);
+    }
+
+    private void scheduleWarmRelease() {
+        if (!listeners.isEmpty() || sessionHolds > 0) return;
+        App.post(warmRelease, WARM_MS);
+    }
+
+    private void releaseIfIdle() {
+        if (!listeners.isEmpty() || sessionHolds > 0 || appContext == null) return;
         detach();
-        unbind(context.getApplicationContext());
+        unbind(appContext);
     }
 
     private void bind(Context context) {
@@ -116,7 +168,10 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
 
     private void unbind(Context context) {
         if (!bound) return;
-        context.unbindService(this);
+        try {
+            context.unbindService(this);
+        } catch (IllegalArgumentException ignored) {
+        }
         bound = false;
     }
 
@@ -125,6 +180,9 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
         upnpService = service;
         upnpService.getRegistry().addListener(this);
         search();
+        // Devices found before this listener attached are replayed by the
+        // dialog via getRegistered(); also push them to current listeners.
+        for (Device device : getRegistered()) notifyAdded(device);
     }
 
     private void detach() {

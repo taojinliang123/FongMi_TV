@@ -9,6 +9,8 @@ public class Server {
 
     private volatile PlaybackService service;
     private volatile Nano nano;
+    private int keepAlive;
+    private boolean stopDeferred;
 
     private static class Loader {
         static volatile Server INSTANCE = new Server();
@@ -65,7 +67,26 @@ public class Server {
         return nano == current;
     }
 
+    /** A cast session serving local/proxied streams holds the server up. */
+    public synchronized void acquireKeepAlive() {
+        keepAlive++;
+    }
+
+    public void releaseKeepAlive() {
+        boolean stop;
+        synchronized (this) {
+            if (keepAlive > 0) keepAlive--;
+            stop = keepAlive == 0 && stopDeferred;
+            stopDeferred = false;
+        }
+        if (stop) stop();
+    }
+
     public synchronized void stop() {
+        if (keepAlive > 0) {
+            stopDeferred = true;
+            return;
+        }
         LogSession.get().stop();
         Nano current = nano;
         service = null;
