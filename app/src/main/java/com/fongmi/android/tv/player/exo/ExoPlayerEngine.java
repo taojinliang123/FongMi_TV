@@ -16,6 +16,7 @@ import androidx.media3.common.Tracks;
 import androidx.media3.exoplayer.DecoderReuseEvaluation;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.PlayerMessage;
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.source.MediaSource;
@@ -33,6 +34,7 @@ import com.fongmi.android.tv.player.subtitle.SubtitleSelectionSnapshot;
 import com.fongmi.android.tv.server.LogSession;
 import com.fongmi.android.tv.setting.DolbyVisionPolicy;
 import com.fongmi.android.tv.setting.OutputSetting;
+import com.fongmi.android.tv.setting.VideoSetting;
 import com.google.gson.JsonObject;
 
 import java.util.List;
@@ -262,29 +264,61 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     }
 
     /**
-     * HDR 转 SDR 开关变化后重选视频变体：当前已选 HDR 且存在可解码的 SDR 变体
-     * （同组或跨组）、且已选组无手动 Override 时才重选，避免无变体可换/SDR 不可解时
-     * 无谓失效选择导致重新缓冲，也不动用户手动选的轨。关开关时已选 SDR 同理重选回官方偏好。
+     * HDR 转 SDR 开关变化后重选视频变体：只在选择结果真会变时才失效选择，避免无谓重选
+     * 重新缓冲。判定与 ExoTrackSelector 对齐：任一视频组有手动 Override（含未选组）不动；
+     * 想要 SDR（开关开、或显示明确不支持 HDR）且当前已选 HDR 时，须存在合格 SDR 变体
+     * （可解码、非 trick-play、角色一致、过约束）且不被分辨率守卫挡住（转换真能跑时
+     * 4K HDR 只剩低清 SDR 保留 HDR）才重选；不想要 SDR 且当前已选 SDR 时，须存在可解码
+     * HDR 变体才重选回官方偏好（显示明确不支持 HDR 时选择器仍会选 SDR，不重选）。
      */
     public void refreshVideoSelection() {
-        boolean selectedHdr = false;
+        Format selectedHdr = null;
         boolean selectedSdr = false;
-        boolean hasHdr = false;
-        boolean hasSupportedSdr = false;
+        Format supportedHdr = null;
+        java.util.List<Format> sdrCandidates = new java.util.ArrayList<>();
         for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
             if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
-            if (group.isSelected() && player.getTrackSelectionParameters().overrides.containsKey(group.getMediaTrackGroup())) return;
+            if (player.getTrackSelectionParameters().overrides.containsKey(group.getMediaTrackGroup())) return;
             for (int i = 0; i < group.length; i++) {
-                boolean hdr = HdrFormats.isHdr(group.getTrackFormat(i));
-                if (hdr) hasHdr = true;
-                else if (group.isTrackSupported(i)) hasSupportedSdr = true;
-                if (group.isTrackSelected(i)) {
-                    if (hdr) selectedHdr = true;
-                    else selectedSdr = true;
+                Format format = group.getTrackFormat(i);
+                boolean hdr = HdrFormats.isHdr(format);
+                if (hdr && group.isTrackSupported(i) && (supportedHdr == null || format.bitrate > supportedHdr.bitrate)) supportedHdr = format;
+                if (!hdr && group.isTrackSupported(i)) sdrCandidates.add(format);
+                if (!group.isTrackSelected(i)) continue;
+                if (hdr) {
+                    if (selectedHdr == null || format.bitrate > selectedHdr.bitrate) selectedHdr = format;
+                } else {
+                    selectedSdr = true;
                 }
             }
         }
-        if ((selectedHdr && hasSupportedSdr) || (selectedSdr && hasHdr)) session.refreshVideoSelection();
+        boolean conversion = VideoSetting.isHdrToSdrEnabled();
+        if (selectedHdr != null) {
+            boolean wantSdr = conversion || Boolean.FALSE.equals(ExoTrackSelector.displaySupportsHdr(selectedHdr));
+            if (!wantSdr) return;
+            DefaultTrackSelector.Parameters params = (DefaultTrackSelector.Parameters) player.getTrackSelectionParameters();
+            Format bestSdr = null;
+            for (Format candidate : sdrCandidates) {
+                if (!ExoTrackSelector.isSdrCandidate(candidate, selectedHdr)) continue;
+                if (!ExoTrackSelector.fitsSdrConstraints(candidate, params, false)
+                        && !(params.exceedVideoConstraintsIfNecessary
+                        && ExoTrackSelector.fitsSdrConstraints(candidate, params, true))) continue;
+                if (bestSdr == null || pixels(candidate) > pixels(bestSdr)) bestSdr = candidate;
+            }
+            if (bestSdr == null) return;
+            // 转换真能跑（效果层实际判定）且分辨率落差大时选择器会保留 HDR，重选结果不变，不失效
+            boolean conversionAvailable = effect.supportsHdrToSdr() && !OutputSetting.isTunnelingEnabled();
+            if (conversion && conversionAvailable && pixels(selectedHdr) > 0
+                    && pixels(bestSdr) * 2 < pixels(selectedHdr)) return;
+            session.refreshVideoSelection();
+        } else if (selectedSdr && !conversion && supportedHdr != null
+                && !Boolean.FALSE.equals(ExoTrackSelector.displaySupportsHdr(supportedHdr))) {
+            session.refreshVideoSelection();
+        }
+    }
+
+    private static long pixels(Format format) {
+        return (long) Math.max(0, format.width) * Math.max(0, format.height);
     }
 
     @Override

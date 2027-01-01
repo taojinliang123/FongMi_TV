@@ -420,7 +420,9 @@ public final class ExoPlayerEffect implements PlayerEffect {
             for (int i = 0; i < group.length; i++) {
                 boolean hdr = HdrFormats.isHdr(group.getTrackFormat(i));
                 if (hdr) hasHdr = true;
-                else if (group.isTrackSelected(i)) selectedSdr = true;
+                // 已选自适应集混有 HDR 变体时转换仍在工作（切到 HDR 变体即转），不提示无需转换
+                if (group.isTrackSelected(i) && hdr) return false;
+                if (group.isTrackSelected(i)) selectedSdr = true;
             }
         }
         return hasHdr && selectedSdr;

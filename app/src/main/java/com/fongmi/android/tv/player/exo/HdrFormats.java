@@ -27,7 +27,8 @@ final class HdrFormats {
         if ("video/dolby-vision".equals(format.sampleMimeType)) return true;
         if (format.codecs == null) return false;
         String codecs = format.codecs.toLowerCase(Locale.ROOT);
-        return codecs.contains("dvhe.") || codecs.contains("dvh1.");
+        return codecs.contains("dvhe.") || codecs.contains("dvh1.")
+                || codecs.contains("dva1.") || codecs.contains("dav1.");
     }
 
     static boolean isHlg(@Nullable Format format) {
@@ -35,19 +36,20 @@ final class HdrFormats {
         if (format.colorInfo != null && format.colorInfo.colorTransfer == C.COLOR_TRANSFER_HLG) return true;
         if (format.codecs == null) return false;
         String codecs = format.codecs.toLowerCase(Locale.ROOT);
-        return codecs.contains("hlg") || transferInCodecString(codecs) == 18;
+        return codecs.contains("hlg") || hasTransferInCodecString(codecs, 18);
     }
 
     static boolean isPq(@Nullable Format format) {
         if (format == null) return false;
         if (format.colorInfo != null && format.colorInfo.colorTransfer == C.COLOR_TRANSFER_ST2084) return true;
         if (format.codecs == null) return false;
-        return transferInCodecString(format.codecs.toLowerCase(Locale.ROOT)) == 16;
+        return hasTransferInCodecString(format.codecs.toLowerCase(Locale.ROOT), 16);
     }
 
     // av01.P.LLT.DD.M.CCC.cp.tc.mc.F / vp09.PP.LL.DD.CC.cp.tc.mc.F：cp/tc/mc 为
-    // 色域/传输/矩阵（ISO 23091-2），tc 16=PQ、18=HLG；字段数不足或非数字时不判
-    private static int transferInCodecString(String codecs) {
+    // 色域/传输/矩阵（ISO 23091-2），tc 16=PQ、18=HLG；字段数不足或非数字时不判。
+    // 多 codec 串逐个看，任一带目标传输特性即算（前面的 SDR 字段不遮后面的 HDR 信号）
+    private static boolean hasTransferInCodecString(String codecs, int target) {
         for (String codec : codecs.split(",")) {
             String[] parts = codec.trim().split("\\.");
             int transferIndex;
@@ -55,11 +57,11 @@ final class HdrFormats {
             else if (parts.length >= 8 && parts[0].equals("vp09")) transferIndex = 6;
             else continue;
             try {
-                return Integer.parseInt(parts[transferIndex]);
+                if (Integer.parseInt(parts[transferIndex]) == target) return true;
             } catch (NumberFormatException ignored) {
                 // 字段非数字不作证据
             }
         }
-        return Format.NO_VALUE;
+        return false;
     }
 }

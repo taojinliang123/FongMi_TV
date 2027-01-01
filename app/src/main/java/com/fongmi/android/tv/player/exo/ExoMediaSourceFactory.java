@@ -206,14 +206,16 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
         return FfmpegSubtitleSourceKt.withPublicMediaItem(clipped, mediaItem);
     }
 
-    // ASS 判定不只认 text/x-ssa 精确匹配：常见别名 mime 与 .ass/.ssa 后缀都算
+    // ASS 判定不只认 text/x-ssa 精确匹配：带参数 mime（text/x-ssa; charset=...）、
+    // 常见别名 mime 与 .ass/.ssa 后缀（地址带查询/片段或后缀后跟路径段也算）都认
     private static boolean isAssSubtitle(MediaItem.SubtitleConfiguration subtitle) {
         String mime = subtitle.mimeType == null ? "" : subtitle.mimeType.toLowerCase(java.util.Locale.ROOT);
+        mime = mime.split(";", 2)[0].trim();
         if (mime.equals(MimeTypes.TEXT_SSA) || mime.equals("application/x-ass") || mime.equals("text/x-ass")) return true;
-        String path = subtitle.uri == null ? "" : subtitle.uri.getPath();
-        if (path == null) return false;
-        path = path.toLowerCase(java.util.Locale.ROOT);
-        return path.endsWith(".ass") || path.endsWith(".ssa");
+        String uri = subtitle.uri == null ? "" : subtitle.uri.toString().toLowerCase(java.util.Locale.ROOT);
+        uri = uri.split("[?#]", 2)[0];
+        return uri.endsWith(".ass") || uri.endsWith(".ssa")
+                || uri.contains(".ass/") || uri.contains(".ssa/");
     }
 
     private MediaSource.Factory createMediaSourceFactory(MediaItem mediaItem) {
