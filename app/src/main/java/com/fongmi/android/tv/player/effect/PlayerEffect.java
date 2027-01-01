@@ -12,6 +12,12 @@ public interface PlayerEffect {
         return false;
     }
 
+    // HDR 转 SDR 单独判定：隧道模式下画质效果整体不可用，但开转换会自动关隧道，故隧道不挡此开关；
+    // FFmpeg 扩展渲染器 / DRM 下转换本身不生效，仍不可选
+    default boolean supportsHdrToSdr() {
+        return supportsVideoEffect();
+    }
+
     default int getVideoEffectError() {
         return R.string.error_video_effect_unsupported;
     }

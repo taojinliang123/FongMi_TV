@@ -495,6 +495,7 @@
     <string name="error_audio_effect_apply">Unable to apply audio settings</string>
     <string name="error_video_effect_unsupported">Video settings are unavailable for the current playback mode</string>
     <string name="error_video_effect_drm">Video settings are unavailable for DRM video</string>
+    <string name="error_video_effect_ffmpeg">Video settings are unavailable with FFmpeg software decoding</string>
     <string name="error_video_effect_tunnel">Video settings are unavailable in tunnel mode</string>
     <string name="error_video_effect_dolby_vision_passthrough">Video settings are unavailable for Dolby Vision passthrough</string>
     <string name="error_play_tvbus">Error code: <xliff:g name="name">%s</xliff:g></string>

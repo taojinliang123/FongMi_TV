@@ -94,12 +94,15 @@ final class VideoSettingPanel implements Player.Listener {
     @Override
     public void onEvents(Player source, Player.Events events) {
         if (source != player.getVideoSettingEventSource()) return;
-        if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_RENDERED_FIRST_FRAME, Player.EVENT_PLAYBACK_STATE_CHANGED)) {
+        if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_RENDERED_FIRST_FRAME, Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_VIDEO_SIZE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
             updateControls();
         }
     }
 
     private void bindAdvanced() {
+        // 旧版本可同时开隧道与 HDR 转 SDR：打开面板时以转换为准关隧道（互斥），
+        // 转换本身不可用（FFmpeg 软解/DRM）时不触碰隧道
+        if (VideoSetting.isHdrToSdrEnabled() && OutputSetting.isTunnelingEnabled() && player.canSetHdrToSdr()) player.setHdrToSdrEnabled(true);
         bindTunneling();
         bindHdrToSdr();
         bindDolbyVision();
@@ -115,10 +118,23 @@ final class VideoSettingPanel implements Player.Listener {
 
     private void bindHdrToSdr() {
         binding.hdrToSdr.setChecked(VideoSetting.isHdrToSdrEnabled());
-        binding.hdrToSdr.setOnCheckedChangeListener((button, enabled) -> {
-            VideoSetting.putHdrToSdrEnabled(enabled);
-            apply();
-        });
+        binding.hdrToSdr.setOnCheckedChangeListener(this::onHdrToSdrChanged);
+    }
+
+    private void onHdrToSdrChanged(CompoundButton button, boolean enabled) {
+        player.setHdrToSdrEnabled(enabled); // 开转换自动关隧道（互斥）
+        refreshSwitches();
+        updateControls();
+    }
+
+    // 互斥自动关掉另一开关后同步勾选状态（摘监听避免回写触发）
+    private void refreshSwitches() {
+        binding.tunnel.setOnCheckedChangeListener(null);
+        binding.hdrToSdr.setOnCheckedChangeListener(null);
+        binding.tunnel.setChecked(OutputSetting.isTunnelingEnabled());
+        binding.hdrToSdr.setChecked(VideoSetting.isHdrToSdrEnabled());
+        if (player.canSetTunneling()) binding.tunnel.setOnCheckedChangeListener(this::onTunnelChanged);
+        binding.hdrToSdr.setOnCheckedChangeListener(this::onHdrToSdrChanged);
     }
 
     private void bindDolbyVision() {
@@ -145,7 +161,9 @@ final class VideoSettingPanel implements Player.Listener {
     }
 
     private void onTunnelChanged(CompoundButton button, boolean enabled) {
-        player.setTunnelingEnabled(enabled);
+        player.setTunnelingEnabled(enabled); // 开隧道自动关 HDR 转 SDR（互斥）
+        refreshSwitches();
+        updateControls();
     }
 
     private void onDolbyVisionChecked(ChipGroup group, List<Integer> checkedIds) {
@@ -302,7 +320,8 @@ final class VideoSettingPanel implements Player.Listener {
         binding.sharpness.getRoot().setVisibility(sharpnessSupported ? View.VISIBLE : View.GONE);
         binding.shadow.getRoot().setVisibility(View.VISIBLE);
         applyEnabled(binding.presetSection, effectsSupported);
-        applyEnabled(binding.hdrToSdrRow, effectsSupported); // IJK 无效果通道，灰掉不可选
+        // IJK 无效果通道、FFmpeg 软解/DRM 转换不生效时灰掉；隧道不挡（开转换自动关隧道）
+        applyEnabled(binding.hdrToSdrRow, isPlayerAvailable() && player.canSetHdrToSdr());
         applyEnabled(binding.saturation.getRoot(), enabled);
         applyEnabled(binding.contrast.getRoot(), enabled);
         applyEnabled(binding.brightness.getRoot(), enabled);
@@ -327,7 +346,7 @@ final class VideoSettingPanel implements Player.Listener {
     }
 
     private void syncControls() {
-        binding.hdrToSdr.setChecked(VideoSetting.isHdrToSdrEnabled());
+        refreshSwitches();
         updatePresetCheck();
         bindSliders();
         updateControls();

@@ -13,6 +13,7 @@ import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
+import androidx.media3.exoplayer.DecoderReuseEvaluation;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.PlayerMessage;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
@@ -150,6 +151,27 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         effect.applyVideoEffect();
     }
 
+    // 解码器实际类型（FFmpeg 扩展/安全解码）与输入格式晚到时，重新判定效果可用性与 HDR 补挂
+    @Override
+    public void onVideoDecoderInitialized(@NonNull EventTime eventTime, @NonNull String decoderName, long initializedTimestampMs, long initializationDurationMs) {
+        effect.onVideoDecoderInitialized(decoderName);
+    }
+
+    @Override
+    public void onVideoDecoderReleased(@NonNull EventTime eventTime, @NonNull String decoderName) {
+        effect.onVideoDecoderReleased(decoderName);
+    }
+
+    @Override
+    public void onVideoInputFormatChanged(@NonNull EventTime eventTime, @NonNull Format format, @Nullable DecoderReuseEvaluation decoderReuseEvaluation) {
+        effect.onVideoInputFormatChanged(format);
+    }
+
+    @Override
+    public void onRenderedFirstFrame(@NonNull EventTime eventTime, @NonNull Object output, long renderTimeMs) {
+        effect.applyVideoEffect();
+    }
+
     @Override
     public Type getType() {
         return Type.EXO;
@@ -255,6 +277,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         ffmpegRetried = false;
         decoderInitRetried = false;
         session.clearPreloadAudioPreference();
+        effect.resetInputFormat();
         clearPreloadQueue();
         MediaItem item = MediaItemFactory.from(this.spec);
         MediaSource source = session.createMediaSource(item);
@@ -351,7 +374,9 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         preloadAttached = false;
         session.clearPreload();
         prepareForNewMedia();
+        effect.resetInputFormat();
         effect.applyAudioEffect();
+        effect.applyVideoEffect();
         preload.start(player, item);
         int index = player.getCurrentMediaItemIndex();
         if (index > 0) player.removeMediaItems(0, index);

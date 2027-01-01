@@ -47,6 +47,7 @@ import com.fongmi.android.tv.setting.OutputSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.PreloadSetting;
 import com.fongmi.android.tv.setting.SpeedSetting;
+import com.fongmi.android.tv.setting.VideoSetting;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Util;
@@ -378,6 +379,17 @@ public class PlayerManager implements ParseCallback {
         return effects.canSetVideoSetting();
     }
 
+    public boolean canSetHdrToSdr() {
+        return effects.canSetHdrToSdr();
+    }
+
+    public void setHdrToSdrEnabled(boolean enabled) {
+        // 与隧道互斥：开转换先关隧道（运行时+持久化），再开转换并立即挂效果
+        if (enabled && OutputSetting.isTunnelingEnabled()) setTunnelingEnabled(false);
+        VideoSetting.putHdrToSdrEnabled(enabled);
+        refreshVideoSetting();
+    }
+
     public int getVideoSettingError() {
         return effects.getVideoSettingError();
     }
@@ -428,8 +440,9 @@ public class PlayerManager implements ParseCallback {
         ExoPlayerEngine exo = (ExoPlayerEngine) engine;
         changeDecoder(() -> {
             exo.setTunnelingEnabled(enabled);
-            OutputSetting.putTunnel(enabled);
+            OutputSetting.putTunnel(enabled); // 开隧道自动关 HDR 转 SDR（互斥）
         });
+        refreshVideoSetting();
     }
 
     public String getPositionTime(long delta) {

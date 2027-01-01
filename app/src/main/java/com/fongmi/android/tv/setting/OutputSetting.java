@@ -38,7 +38,11 @@ public class OutputSetting {
 
     public static void putTunnel(boolean tunnel) {
         Prefers.put("output_tunnel", tunnel);
-        if (tunnel) putRender(RENDER_SURFACE);
+        if (tunnel) {
+            putRender(RENDER_SURFACE);
+            // 与 HDR 转 SDR 互斥（见 VideoSetting.putHdrToSdrEnabled）：开隧道自动关转换
+            VideoSetting.putHdrToSdrEnabled(false);
+        }
     }
 
     public static boolean isTunnelingEnabled() {
