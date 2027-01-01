@@ -111,6 +111,13 @@ public class SettingPreloadFragment extends BaseFragment {
         mBinding.preloadThreadText.setText(getString(R.string.player_preload_threads_value, PreloadSetting.getThreads()));
     }
 
+    // 分屏/外部改值后回到本页刷新显示，不等隐藏再显示
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (getView() != null && !isHidden()) refresh();
+    }
+
     @Override
     public void onHiddenChanged(boolean hidden) {
         if (!hidden) refresh();

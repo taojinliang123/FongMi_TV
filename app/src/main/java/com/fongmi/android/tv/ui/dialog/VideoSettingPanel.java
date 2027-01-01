@@ -137,7 +137,9 @@ final class VideoSettingPanel implements Player.Listener {
             syncSwitches();
             return;
         }
+        boolean tunnelWasOn = OutputSetting.isTunnel();
         player.setHdrToSdrEnabled(enabled); // 开转换自动关隧道（互斥）
+        if (enabled && tunnelWasOn) Notify.show(R.string.player_hdr_to_sdr_tunnel_off);
         updateControls();
     }
 
@@ -145,7 +147,7 @@ final class VideoSettingPanel implements Player.Listener {
     private void syncSwitches() {
         binding.tunnel.setOnCheckedChangeListener(null);
         binding.hdrToSdr.setOnCheckedChangeListener(null);
-        binding.tunnel.setChecked(OutputSetting.isTunnel());
+        binding.tunnel.setChecked(OutputSetting.isTunnel() && !VideoSetting.isHdrToSdrEnabled()); // 双开残留时按互斥口径显示，不双显开
         binding.hdrToSdr.setChecked(VideoSetting.isHdrToSdrEnabled());
         binding.tunnel.setOnCheckedChangeListener(this::onTunnelChanged);
         binding.hdrToSdr.setOnCheckedChangeListener(this::onHdrToSdrChanged);
@@ -179,7 +181,9 @@ final class VideoSettingPanel implements Player.Listener {
             syncSwitches();
             return;
         }
+        boolean hdrWasOn = VideoSetting.isHdrToSdrEnabled();
         player.setTunnelingEnabled(enabled); // 开隧道自动关 HDR 转 SDR（互斥）
+        if (enabled && hdrWasOn) Notify.show(R.string.player_tunnel_hdr_to_sdr_off);
         updateControls();
     }
 

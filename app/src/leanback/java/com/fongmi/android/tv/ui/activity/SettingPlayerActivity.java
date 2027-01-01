@@ -16,7 +16,9 @@ import com.fongmi.android.tv.player.DecodeMode;
 import com.fongmi.android.tv.setting.MagnetSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
+import com.fongmi.android.tv.setting.OutputSetting;
 import com.fongmi.android.tv.setting.VideoSetting;
+import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.dialog.BufferDialog;
 import com.fongmi.android.tv.ui.dialog.MagnetSettingDialogs;
@@ -42,6 +44,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
 
     @Override
     protected void initView(Bundle savedInstanceState) {
+        if (VideoSetting.isHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
         setVisible();
         updateEngine();
         updateDecode();
@@ -79,6 +82,23 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.buffer.setOnClickListener(this::onBuffer);
         mBinding.preload.setOnClickListener(this::onPreloadSetting);
         mBinding.ua.setOnClickListener(this::onUa);
+        // 双列行回程对称：从右列（预载/后台）下行到整行后，上行回到来时的右列，
+        // 不再固定回左列多走一步
+        mBinding.output.setOnFocusChangeListener((view, hasFocus) -> {
+            if (hasFocus) mBinding.hdrToSdr.setNextFocusUpId(R.id.output);
+        });
+        mBinding.preload.setOnFocusChangeListener((view, hasFocus) -> {
+            if (hasFocus) mBinding.hdrToSdr.setNextFocusUpId(R.id.preload);
+        });
+        mBinding.adblock.setOnFocusChangeListener((view, hasFocus) -> {
+            if (hasFocus) {
+                mBinding.adblockEnhance.setNextFocusUpId(R.id.adblock);
+                mBinding.autoSwitch.setNextFocusUpId(Setting.isAdblock() ? R.id.adblockEnhance : R.id.adblock);
+            }
+        });
+        mBinding.background.setOnFocusChangeListener((view, hasFocus) -> {
+            if (hasFocus) mBinding.autoSwitch.setNextFocusUpId(R.id.background);
+        });
     }
 
     private void setVisible() {
@@ -234,7 +254,9 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
 
     // 与画质面板高级页同一开关：开转换自动关隧道（VideoSetting 内互斥），播放中经偏好监听即时生效
     private void setHdrToSdr(View view) {
+        boolean tunnelWasOn = OutputSetting.isTunnel();
         VideoSetting.putHdrToSdrEnabled(!VideoSetting.isHdrToSdrEnabled());
+        if (VideoSetting.isHdrToSdrEnabled() && tunnelWasOn) Notify.show(R.string.player_hdr_to_sdr_tunnel_off);
         mBinding.hdrToSdrText.setText(Setting.getSwitch(VideoSetting.isHdrToSdrEnabled()));
     }
 
@@ -265,6 +287,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
     protected void onResume() {
         super.onResume();
         if (mBinding != null) {
+            if (VideoSetting.isHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
             updateEngine();
             updateDecode();
             setVisible();

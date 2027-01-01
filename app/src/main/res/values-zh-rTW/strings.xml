@@ -501,6 +501,8 @@
     <string name="error_hdr_to_sdr_drm">DRM 影片不支援 HDR 轉 SDR</string>
     <string name="error_hdr_to_sdr_ffmpeg">FFmpeg 軟解不支援 HDR 轉 SDR</string>
     <string name="player_hdr_to_sdr_sdr_variant">已選 SDR 變體，無需轉換</string>
+    <string name="player_hdr_to_sdr_tunnel_off">已開 HDR 轉 SDR，隧道已自動關閉（兩者不能同時生效）。</string>
+    <string name="player_tunnel_hdr_to_sdr_off">已開隧道，HDR 轉 SDR 已自動關閉（兩者不能同時生效）。</string>
     <string name="player_video_decoder_name">目前解碼器：%1$s</string>
     <string name="error_play_tvbus">錯誤代碼：<xliff:g name="name">%s</xliff:g></string>
     <string name="error_detail">暫無播放資料</string>

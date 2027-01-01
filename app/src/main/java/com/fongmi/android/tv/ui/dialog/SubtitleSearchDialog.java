@@ -164,7 +164,11 @@ public final class SubtitleSearchDialog extends BaseBottomSheetDialog implements
         if (empty) {
             // Only pull focus back to the input when it was in the list being hidden or lost entirely.
             if (inList || binding.getRoot().findFocus() == null) binding.keyword.requestFocus();
-        } else binding.recycler.requestFocus();
+        } else if (inList || binding.getRoot().findFocus() == null) {
+            // 非空结果不抢焦点：用户还在输入框/设置按钮上时保持原焦点，
+            // 电视上按向下键进列表（keyword 已有向下键处理）
+            binding.recycler.requestFocus();
+        }
         updateBackCallback();
     }
 

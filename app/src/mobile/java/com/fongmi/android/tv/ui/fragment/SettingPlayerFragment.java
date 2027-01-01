@@ -17,7 +17,9 @@ import com.fongmi.android.tv.player.DecodeMode;
 import com.fongmi.android.tv.setting.MagnetSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
+import com.fongmi.android.tv.setting.OutputSetting;
 import com.fongmi.android.tv.setting.VideoSetting;
+import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.fongmi.android.tv.ui.base.BaseFragment;
 import com.fongmi.android.tv.ui.dialog.BufferDialog;
@@ -46,6 +48,8 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
 
     @Override
     protected void initView() {
+        // 旧版本/备份双开残留：显示前先解互斥，不再双显「开」等下次构造播放器
+        if (VideoSetting.isHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
         setVisible();
         updateEngine();
         updateDecode();
@@ -187,7 +191,9 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
 
     // 与画质面板高级页同一开关：开转换自动关隧道（VideoSetting 内互斥），播放中经偏好监听即时生效
     private void setHdrToSdr(View view) {
+        boolean tunnelWasOn = OutputSetting.isTunnel();
         VideoSetting.putHdrToSdrEnabled(!VideoSetting.isHdrToSdrEnabled());
+        if (VideoSetting.isHdrToSdrEnabled() && tunnelWasOn) Notify.show(R.string.player_hdr_to_sdr_tunnel_off);
         mBinding.hdrToSdrText.setText(Setting.getSwitch(VideoSetting.isHdrToSdrEnabled()));
     }
 
@@ -232,6 +238,13 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     @Override
     public void setUa(String ua) {
         Setting.putUa(ua);
+    }
+
+    // 分屏/外部改值后回到本页刷新显示，不等隐藏再显示
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (getView() != null && !isHidden()) initView();
     }
 
     @Override

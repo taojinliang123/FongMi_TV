@@ -13,6 +13,7 @@ import androidx.viewbinding.ViewBinding;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.FragmentSettingOutputBinding;
 import com.fongmi.android.tv.setting.OutputSetting;
+import com.fongmi.android.tv.setting.VideoSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.base.BaseFragment;
@@ -86,11 +87,14 @@ public class SettingOutputFragment extends BaseFragment {
     }
 
     private void setTunnel(View view) {
-       OutputSetting.putTunnel(!OutputSetting.isTunnel());
+        boolean hdrWasOn = VideoSetting.isHdrToSdrEnabled();
+        OutputSetting.putTunnel(!OutputSetting.isTunnel());
+        if (OutputSetting.isTunnel() && hdrWasOn) Notify.show(R.string.player_tunnel_hdr_to_sdr_off);
         updateRenderAndTunnel();
     }
 
     private void updateRenderAndTunnel() {
+        if (VideoSetting.isHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
         mBinding.renderText.setText(renderModes[OutputSetting.getRender()]);
         mBinding.tunnelText.setText(Setting.getSwitch(OutputSetting.isTunnel()));
     }
@@ -145,6 +149,13 @@ public class SettingOutputFragment extends BaseFragment {
     private void setAAC(View view) {
         OutputSetting.putPreferAAC(!OutputSetting.isPreferAAC());
         mBinding.aacText.setText(Setting.getSwitch(OutputSetting.isPreferAAC()));
+    }
+
+    // 分屏/外部改值后回到本页刷新显示，不等隐藏再显示
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (getView() != null && !isHidden()) initView();
     }
 
     @Override

@@ -96,6 +96,13 @@ public class SettingDanmakuFragment extends BaseFragment implements DanmakuListe
         mBinding.danmakuSpiderText.setText(Setting.getSwitch(DanmakuSetting.isSpiderFirst()));
     }
 
+    // 分屏/外部改值后回到本页刷新显示，不等隐藏再显示
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (getView() != null && !isHidden()) initView();
+    }
+
     @Override
     public void onHiddenChanged(boolean hidden) {
         if (!hidden) initView();

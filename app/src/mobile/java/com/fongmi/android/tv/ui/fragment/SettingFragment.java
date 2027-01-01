@@ -585,6 +585,13 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         mBinding.wallUrl.setText(WallConfig.getDesc());
     }
 
+    // 分屏/外部改值后回到本页刷新显示，不等隐藏再显示
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (getView() != null && !isHidden()) initView();
+    }
+
     @Override
     public void onHiddenChanged(boolean hidden) {
         if (hidden) return;

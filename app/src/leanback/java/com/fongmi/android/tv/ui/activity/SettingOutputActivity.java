@@ -12,6 +12,7 @@ import androidx.viewbinding.ViewBinding;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.ActivitySettingOutputBinding;
 import com.fongmi.android.tv.setting.OutputSetting;
+import com.fongmi.android.tv.setting.VideoSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.base.BaseActivity;
@@ -87,11 +88,14 @@ public class SettingOutputActivity extends BaseActivity {
     }
 
     private void setTunnel(View view) {
+        boolean hdrWasOn = VideoSetting.isHdrToSdrEnabled();
         OutputSetting.putTunnel(!OutputSetting.isTunnel());
+        if (OutputSetting.isTunnel() && hdrWasOn) Notify.show(R.string.player_tunnel_hdr_to_sdr_off);
         updateRenderAndTunnel();
     }
 
     private void updateRenderAndTunnel() {
+        if (VideoSetting.isHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
         mBinding.renderText.setText(renderModes[OutputSetting.getRender()]);
         mBinding.tunnelText.setText(Setting.getSwitch(OutputSetting.isTunnel()));
     }
