@@ -346,6 +346,10 @@ public final class IjkPlayerAdapter extends BasePlayer {
         return prepared;
     }
 
+    public boolean isReleased() {
+        return released;
+    }
+
     // ---- ijk 事件 ----
 
     private void onPrepared(IMediaPlayer mp) {

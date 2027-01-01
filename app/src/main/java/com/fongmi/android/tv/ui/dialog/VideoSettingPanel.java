@@ -484,7 +484,7 @@ final class VideoSettingPanel implements Player.Listener {
     }
 
     // 多因并列显示（每因一行，三语文案复用现有字符串资源）；
-    // FFmpeg 灰掉时附实际解码器名，真机可分辨误判还是真落了软解
+    // 灰掉时附实际解码器名，真机可分辨误判、真落软解还是 IJK 静默回退 avcodec
     @Nullable
     private String joinErrors(List<Integer> errors) {
         if (errors == null || errors.isEmpty()) return null;
@@ -493,12 +493,10 @@ final class VideoSettingPanel implements Player.Listener {
             if (builder.length() > 0) builder.append('\n');
             builder.append(ResUtil.getString(error));
         }
-        if (errors.contains(R.string.error_video_effect_ffmpeg) || errors.contains(R.string.error_hdr_to_sdr_ffmpeg)) {
-            String decoderName = isPlayerAvailable() ? player.getVideoDecoderName() : null;
-            // 预判/已释放的标注名自带说明，不再加「当前解码器」前缀冒充正在跑的解码器
-            if (decoderName != null) builder.append('\n').append(decoderName.contains("(") || decoderName.contains("（")
-                    ? decoderName : ResUtil.getString(R.string.player_video_decoder_name, decoderName));
-        }
+        String decoderName = isPlayerAvailable() ? player.getVideoDecoderName() : null;
+        // 预判/已释放/未知等标注名自带说明，不再加「当前解码器」前缀冒充正在跑的解码器
+        if (decoderName != null && !decoderName.isEmpty()) builder.append('\n').append(decoderName.contains("(") || decoderName.contains("（")
+                ? decoderName : ResUtil.getString(R.string.player_video_decoder_name, decoderName));
         return builder.toString();
     }
 

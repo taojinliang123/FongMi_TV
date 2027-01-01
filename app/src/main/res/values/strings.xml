@@ -507,6 +507,10 @@
     <string name="player_hdr_to_sdr_tunnel_off">HDR to SDR is on; tunneling has been turned off (they cannot work together).</string>
     <string name="player_tunnel_hdr_to_sdr_off">Tunneling is on; HDR to SDR has been turned off (they cannot work together).</string>
     <string name="player_video_decoder_name">Current decoder: %1$s</string>
+    <string name="player_ijk_decoder_hardware">MediaCodec hardware decoding</string>
+    <string name="player_ijk_decoder_software">FFmpeg avcodec software decoding</string>
+    <string name="player_ijk_decoder_unknown">IJK (decoder unknown)</string>
+    <string name="player_ijk_decoder_output_fps">%1$s · output %2$.1f fps</string>
     <string name="error_play_tvbus">Error code: <xliff:g name="name">%s</xliff:g></string>
     <string name="error_detail">No play data</string>
     <string name="error_empty">Nothing here 👀</string>

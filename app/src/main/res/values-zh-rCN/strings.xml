@@ -506,6 +506,10 @@
     <string name="player_hdr_to_sdr_tunnel_off">已开 HDR 转 SDR，隧道已自动关闭（两者不能同时生效）。</string>
     <string name="player_tunnel_hdr_to_sdr_off">已开隧道，HDR 转 SDR 已自动关闭（两者不能同时生效）。</string>
     <string name="player_video_decoder_name">当前解码器：%1$s</string>
+    <string name="player_ijk_decoder_hardware">MediaCodec 硬解</string>
+    <string name="player_ijk_decoder_software">FFmpeg avcodec 软解</string>
+    <string name="player_ijk_decoder_unknown">IJK（解码器未知）</string>
+    <string name="player_ijk_decoder_output_fps">%1$s · 输出 %2$.1f fps</string>
     <string name="error_play_tvbus">错误代码：<xliff:g name="name">%s</xliff:g></string>
     <string name="error_detail">暂无播放数据</string>
     <string name="error_empty">这里什麽都没有 👀</string>
