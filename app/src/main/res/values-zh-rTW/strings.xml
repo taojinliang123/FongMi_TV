@@ -611,8 +611,10 @@
     <string name="decoder_mode_ffmpeg">軟體</string>
     <string name="decoder_mode_ffmpeg_detail">使用 FFmpeg 軟體解碼</string>
     <string name="decoder_mode_unavailable">目前播放引擎沒有可切換的解碼模式。</string>
-    <string name="error_hardware_decoder_unsupported">沒有硬體解碼器支援此流，請將解碼模式切到自動或軟解。</string>
-    <string name="error_software_decoder_unsupported">沒有軟體解碼器支援此流，請將解碼模式切到自動或硬體。</string>
+    <string name="error_hardware_video_decoder_unsupported">沒有硬體影片解碼器支援此流，請將影片解碼模式切到自動或軟解。</string>
+    <string name="error_software_video_decoder_unsupported">沒有軟體影片解碼器支援此流，請將影片解碼模式切到自動或硬體。</string>
+    <string name="error_hardware_audio_decoder_unsupported">沒有硬體音訊解碼器支援此流，請將音訊解碼模式切到自動或軟解。</string>
+    <string name="error_software_audio_decoder_unsupported">沒有軟體音訊解碼器支援此流，請將音訊解碼模式切到自動或硬體。</string>
     <string name="player_video_decoder_predicted">FFmpeg（預判，解碼器尚未啟動）</string>
     <string name="player_video_decoder_released">%1$s（上一個，已釋放）</string>
 

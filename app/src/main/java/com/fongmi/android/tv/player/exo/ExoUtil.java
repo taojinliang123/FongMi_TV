@@ -90,8 +90,11 @@ public final class ExoUtil {
      * （只有软件 MediaCodec 时静默软解违背「仅硬件」文案；无可用解码器时轨道报不支持，
      * 由引擎提示切模式，见 ExoPlayerEngine 的解码器不支持提示），
      * AUTO 用默认选择。FFmpeg 软解由 NextLib 扩展渲染器提供（扩展模式 ON，平台解码不支持时兜底）；
-     * HARDWARE 时对应轨道不加入 FFmpeg 扩展渲染器——只过滤 MediaCodec 列表挡不住扩展渲染器，
+     * 视频 HARDWARE 时不加入 FFmpeg 扩展渲染器——只过滤 MediaCodec 列表挡不住扩展渲染器，
      * 平台解码器对当前 profile/尺寸报超能力时轨道选择会优先选报 HANDLED 的 FFmpeg，选了硬解也照样软解。
+     * 音频 HARDWARE 只是优先：AC3/EAC3 等编码多数设备没有硬件解码器、AAC 也多为软件解码器，
+     * 严格过滤会让音轨不被选中、静默无声；无硬件解码器时回退软件 MediaCodec，
+     * 且音频 FFmpeg 扩展渲染器恒保留兜底，保证出声。
      * 不用 NextLib DecoderManager：它只允许一份渲染器集，与预载+主播放器共用工厂冲突。
      * 原定制版的运动补偿、音频直通与 DV 策略开关仍无等价物。
      */
@@ -127,6 +130,8 @@ public final class ExoUtil {
             boolean wantHardware = mode == DecodeMode.HARDWARE;
             List<MediaCodecInfo> filtered = new ArrayList<>();
             for (MediaCodecInfo info : infos) if (info.hardwareAccelerated == wantHardware) filtered.add(info);
+            // 音频解码模式只是优先：过滤后无解码器时回退完整列表，不静默无声；视频保持严格
+            if (filtered.isEmpty() && MimeTypes.isAudio(mimeType)) return infos;
             return filtered;
         }
     }
@@ -134,13 +139,11 @@ public final class ExoUtil {
     private static final class ExoRenderersFactory extends NextRenderersFactory {
 
         @Nullable private final AudioProcessor audioProcessor;
-        private final DecodeMode audioMode;
         private final DecodeMode videoMode;
 
         private ExoRenderersFactory(@Nullable AudioProcessor audioProcessor, DecodeMode audioMode, DecodeMode videoMode) {
             super(App.get());
             this.audioProcessor = audioProcessor;
-            this.audioMode = audioMode;
             this.videoMode = videoMode;
             setEnableDecoderFallback(true);
             // NextLib 的 FFmpeg 扩展渲染器以普通优先级加入：平台解码器不支持的编码自动落到 FFmpeg 软解
@@ -148,8 +151,8 @@ public final class ExoUtil {
             setMediaCodecSelector(new ModeMediaCodecSelector(audioMode, videoMode));
         }
 
-        // 硬解模式不加入对应轨道的 FFmpeg 扩展渲染器（音/视频分别约束，互不影响）：
-        // 扩展模式传 OFF 时 NextRenderersFactory 只建 MediaCodec 渲染器
+        // 视频硬解模式不加入 FFmpeg 扩展渲染器：扩展模式传 OFF 时 NextRenderersFactory 只建 MediaCodec 渲染器。
+        // 音频不约束：FFmpeg 音频渲染器恒保留，平台无硬件解码器的编码（AC3/EAC3 等）靠它出声
         @Override
         protected void buildVideoRenderers(Context context, int extensionRendererMode, MediaCodecSelector mediaCodecSelector, boolean enableDecoderFallback, Handler eventHandler, VideoRendererEventListener eventListener, long allowedVideoJoiningTimeMs, ArrayList<Renderer> out) {
             super.buildVideoRenderers(context, videoMode == DecodeMode.HARDWARE ? EXTENSION_RENDERER_MODE_OFF : extensionRendererMode, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out);
@@ -157,7 +160,7 @@ public final class ExoUtil {
 
         @Override
         protected void buildAudioRenderers(Context context, int extensionRendererMode, MediaCodecSelector mediaCodecSelector, boolean enableDecoderFallback, AudioSink audioSink, Handler eventHandler, AudioRendererEventListener eventListener, ArrayList<Renderer> out) {
-            super.buildAudioRenderers(context, audioMode == DecodeMode.HARDWARE ? EXTENSION_RENDERER_MODE_OFF : extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out);
+            super.buildAudioRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out);
         }
 
         @Override

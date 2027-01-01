@@ -960,8 +960,8 @@ public class PlayerManager implements ParseCallback {
 
     private String errorMessageFor(PlaybackException e) {
         if (engine != null && engine.getType() == PlayerEngine.Type.EXO && isDecodingError(e)) {
-            if (getDecoderMode(C.TRACK_TYPE_VIDEO) == DecodeMode.HARDWARE) return ResUtil.getString(R.string.error_hardware_decoder_unsupported);
-            if (getDecoderMode(C.TRACK_TYPE_VIDEO) == DecodeMode.SOFTWARE) return ResUtil.getString(R.string.error_software_decoder_unsupported);
+            if (getDecoderMode(C.TRACK_TYPE_VIDEO) == DecodeMode.HARDWARE) return ResUtil.getString(R.string.error_hardware_video_decoder_unsupported);
+            if (getDecoderMode(C.TRACK_TYPE_VIDEO) == DecodeMode.SOFTWARE) return ResUtil.getString(R.string.error_software_video_decoder_unsupported);
         }
         return engine.getErrorMessage(e);
     }

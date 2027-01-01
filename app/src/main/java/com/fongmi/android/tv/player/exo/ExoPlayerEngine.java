@@ -62,7 +62,8 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     @Nullable private Runnable audioOutputListener;
     private EventLogger eventLogger;
     private boolean ffmpegRetried;
-    private boolean decoderUnsupportedWarned;
+    private boolean videoDecoderUnsupportedWarned;
+    private boolean audioDecoderUnsupportedWarned;
     private boolean decoderInitRetried;
     private boolean ioRetried;
     private int behindLiveWindowRetries;
@@ -219,11 +220,11 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         if (pendingVideoSelectionRefresh && selectedVideo != null) refreshVideoSelection();
     }
 
-    // 硬解/软解模式下无可用解码器（选择器不回退）：轨道报不支持、可能黑屏/无声，
-    // 每条目提示一次切模式，不再静默软解或无提示黑屏
+    // 硬解/软解模式下无可用解码器：轨道报不支持、可能黑屏/无声，
+    // 每条目音/视频各提示一次切模式（音频已回退兜底，一般只剩视频会触发）
     private void warnUnsupportedDecoder(Tracks tracks) {
-        if (decoderUnsupportedWarned) return;
         for (int type : new int[]{C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO}) {
+            if (type == C.TRACK_TYPE_VIDEO ? videoDecoderUnsupportedWarned : audioDecoderUnsupportedWarned) continue;
             DecodeMode mode = session.decoderMode(type);
             if (mode != DecodeMode.HARDWARE && mode != DecodeMode.SOFTWARE) continue;
             boolean hasGroup = false;
@@ -234,13 +235,23 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
                 for (int i = 0; i < group.length; i++) if (group.isTrackSupported(i)) anySupported = true;
             }
             if (hasGroup && !anySupported) {
-                decoderUnsupportedWarned = true;
-                com.fongmi.android.tv.utils.Notify.show(mode == DecodeMode.HARDWARE
-                        ? com.fongmi.android.tv.R.string.error_hardware_decoder_unsupported
-                        : com.fongmi.android.tv.R.string.error_software_decoder_unsupported);
-                return;
+                if (type == C.TRACK_TYPE_VIDEO) videoDecoderUnsupportedWarned = true;
+                else audioDecoderUnsupportedWarned = true;
+                com.fongmi.android.tv.utils.Notify.show(decoderUnsupportedMessage(type, mode));
             }
         }
+    }
+
+    // 提示区分音/视频：用户选的是视频硬解时，音频无解码器的提示不能误导成视频问题，反之亦然
+    private static int decoderUnsupportedMessage(int type, DecodeMode mode) {
+        if (type == C.TRACK_TYPE_AUDIO) {
+            return mode == DecodeMode.HARDWARE
+                    ? com.fongmi.android.tv.R.string.error_hardware_audio_decoder_unsupported
+                    : com.fongmi.android.tv.R.string.error_software_audio_decoder_unsupported;
+        }
+        return mode == DecodeMode.HARDWARE
+                ? com.fongmi.android.tv.R.string.error_hardware_video_decoder_unsupported
+                : com.fongmi.android.tv.R.string.error_software_video_decoder_unsupported;
     }
 
     // 实际解码器/DRM 会话确知转换跑不了（落 FFmpeg/安全解码/DRM）而当前选的是 HDR 变体时，
@@ -486,7 +497,8 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         decoderInitRetried = false;
         ioRetried = false;
         behindLiveWindowRetries = 0;
-        decoderUnsupportedWarned = false;
+        videoDecoderUnsupportedWarned = false;
+        audioDecoderUnsupportedWarned = false;
         session.clearPreloadAudioPreference();
         effect.resetPeriodStates();
         clearPreloadQueue();
