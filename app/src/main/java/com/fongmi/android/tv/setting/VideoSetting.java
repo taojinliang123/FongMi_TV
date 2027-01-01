@@ -27,6 +27,14 @@ public class VideoSetting {
         return Prefers.getBoolean("video_enabled");
     }
 
+    public static boolean isHdrToSdrEnabled() {
+        return Prefers.getBoolean("video_hdr_to_sdr");
+    }
+
+    public static void putHdrToSdrEnabled(boolean enabled) {
+        Prefers.put("video_hdr_to_sdr", enabled);
+    }
+
     public static int getPreset() {
         return VideoEffectPreset.clamp(Prefers.getInt("video_preset", VideoEffectPreset.NATURAL));
     }
@@ -128,6 +136,7 @@ public class VideoSetting {
     public static void reset() {
         putCustomProfile(VideoEffectProfile.off());
         Prefers.put("video_enabled", false);
+        Prefers.put("video_hdr_to_sdr", false);
         Prefers.put("video_preset", VideoEffectPreset.NATURAL);
     }
 }

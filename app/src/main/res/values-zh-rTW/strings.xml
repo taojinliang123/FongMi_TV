@@ -418,6 +418,7 @@
     <string name="player_magnet_unlimited">不限</string>
     <string name="player_magnet_param_hint">範圍 %1$d-%2$d</string>
     <string name="player_tunnel">隧道模式</string>
+    <string name="player_hdr_to_sdr">HDR 轉 SDR（實驗）</string>
     <string name="player_buffer">緩衝時間</string>
     <string name="player_output_setting">輸出設定</string>
     <string name="player_preload_setting">預載設定</string>

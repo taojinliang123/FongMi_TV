@@ -1,5 +1,7 @@
 package com.fongmi.android.tv.player.exo;
 
+import androidx.media3.common.C;
+import androidx.media3.common.Format;
 import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.exoplayer.ExoPlayer;
 
@@ -64,7 +66,7 @@ public final class ExoPlayerEffect implements PlayerEffect {
     @Override
     public void applyVideoEffect() {
         if (player == null) return;
-        if (supportsVideoEffect()) videoEffectController.apply(player, getVideoProfile());
+        if (supportsVideoEffect()) videoEffectController.apply(player, getVideoProfile(), isHdrToSdrActive());
         else videoEffectController.clear(player);
     }
 
@@ -117,6 +119,16 @@ public final class ExoPlayerEffect implements PlayerEffect {
     @Override
     public void setSkipSilenceEnabled(boolean enabled) {
         if (player != null) player.setSkipSilenceEnabled(enabled);
+    }
+
+    // 实验开关开且当前视频确为 HDR（PQ/HLG）才挂转换，SDR 不白走 GL 管线；
+    // 轨道变化时会重新 apply，格式晚到也能补挂。预览原画时不转换。
+    private boolean isHdrToSdrActive() {
+        if (previewVideoEffect || !VideoSetting.isHdrToSdrEnabled()) return false;
+        Format format = player.getVideoFormat();
+        if (format == null || format.colorInfo == null) return false;
+        int transfer = format.colorInfo.colorTransfer;
+        return transfer == C.COLOR_TRANSFER_ST2084 || transfer == C.COLOR_TRANSFER_HLG;
     }
 
     private VideoEffectProfile getVideoProfile() {

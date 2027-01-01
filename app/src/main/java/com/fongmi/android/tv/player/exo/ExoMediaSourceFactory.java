@@ -48,7 +48,7 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
     private final DefaultMediaSourceFactory defaultMediaSourceFactory;
 
     private ExoMediaSourceFactory() {
-        this.defaultMediaSourceFactory = new DefaultMediaSourceFactory(App.get(), createDefaultExtractorsFactory());
+        this.defaultMediaSourceFactory = new DefaultMediaSourceFactory(App.get(), createDefaultExtractorsFactory()).setLoadOnlySelectedTracks(false); // 1.12 默认只加载选中轨道，保持 1.11 行为
     }
 
     static MediaSourceFactorySupplier supplier() {
@@ -160,7 +160,7 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
         // 原 libass 字幕管线、字幕转录与 MP4 内嵌 ClearKey（setMp4ClearKeys）均依赖定制库，已摘除：
         // 字幕走官方提取/渲染路径，DRM 走 MediaItem.DrmConfiguration 的标准会话管理
         DataSource.Factory dataSourceFactory = createDataSourceFactory(ExoUtil.extractHeaders(mediaItem), ExoUtil.extractAuth(mediaItem));
-        return new DefaultMediaSourceFactory(dataSourceFactory, createDefaultExtractorsFactory());
+        return new DefaultMediaSourceFactory(dataSourceFactory, createDefaultExtractorsFactory()).setLoadOnlySelectedTracks(false);
     }
 
     static DefaultExtractorsFactory createDefaultExtractorsFactory() {

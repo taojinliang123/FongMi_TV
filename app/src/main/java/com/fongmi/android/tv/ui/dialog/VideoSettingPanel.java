@@ -86,6 +86,7 @@ final class VideoSettingPanel implements Player.Listener {
         if (eventSource != null) eventSource.removeListener(this);
         binding.tabGroup.clearOnButtonCheckedListeners();
         binding.tunnel.setOnCheckedChangeListener(null);
+        binding.hdrToSdr.setOnCheckedChangeListener(null);
         binding.dolbyVisionGroup.setOnCheckedStateChangeListener(null);
         previewOriginal(false);
     }
@@ -100,6 +101,7 @@ final class VideoSettingPanel implements Player.Listener {
 
     private void bindAdvanced() {
         bindTunneling();
+        bindHdrToSdr();
         bindDolbyVision();
         binding.mpvOutput.getRoot().setVisibility(View.GONE);
     }
@@ -109,6 +111,14 @@ final class VideoSettingPanel implements Player.Listener {
         binding.tunnelRow.setVisibility(tunnelingAvailable ? View.VISIBLE : View.GONE);
         binding.tunnel.setChecked(OutputSetting.isTunnelingEnabled());
         if (tunnelingAvailable) binding.tunnel.setOnCheckedChangeListener(this::onTunnelChanged);
+    }
+
+    private void bindHdrToSdr() {
+        binding.hdrToSdr.setChecked(VideoSetting.isHdrToSdrEnabled());
+        binding.hdrToSdr.setOnCheckedChangeListener((button, enabled) -> {
+            VideoSetting.putHdrToSdrEnabled(enabled);
+            apply();
+        });
     }
 
     private void bindDolbyVision() {
@@ -292,6 +302,7 @@ final class VideoSettingPanel implements Player.Listener {
         binding.sharpness.getRoot().setVisibility(sharpnessSupported ? View.VISIBLE : View.GONE);
         binding.shadow.getRoot().setVisibility(View.VISIBLE);
         applyEnabled(binding.presetSection, effectsSupported);
+        applyEnabled(binding.hdrToSdrRow, effectsSupported); // IJK 无效果通道，灰掉不可选
         applyEnabled(binding.saturation.getRoot(), enabled);
         applyEnabled(binding.contrast.getRoot(), enabled);
         applyEnabled(binding.brightness.getRoot(), enabled);
@@ -316,6 +327,7 @@ final class VideoSettingPanel implements Player.Listener {
     }
 
     private void syncControls() {
+        binding.hdrToSdr.setChecked(VideoSetting.isHdrToSdrEnabled());
         updatePresetCheck();
         bindSliders();
         updateControls();
