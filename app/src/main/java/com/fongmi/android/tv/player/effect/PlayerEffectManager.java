@@ -49,6 +49,14 @@ public final class PlayerEffectManager {
         return getEffect().supportsHdrToSdr();
     }
 
+    public int getHdrToSdrError() {
+        return getEffect().getHdrToSdrError();
+    }
+
+    public boolean hasHdrToSdrContent() {
+        return getEffect().hasHdrToSdrContent();
+    }
+
     public int getVideoSettingError() {
         return getEffect().getVideoEffectError();
     }

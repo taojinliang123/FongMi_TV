@@ -98,7 +98,7 @@ final class ExoPlayerSession {
         for (DefaultTrackSelector selector : trackSelectors) selector.setParameters(selector.buildUponParameters().setTunnelingEnabled(enabled).build());
     }
 
-    private boolean isTunnelingEnabled() {
+    boolean isTunnelingEnabled() {
         return ((DefaultTrackSelector.Parameters) player.getTrackSelectionParameters()).tunnelingEnabled;
     }
 

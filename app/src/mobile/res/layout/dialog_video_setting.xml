@@ -401,6 +401,18 @@
 
                 </FrameLayout>
 
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/hdrToSdrUnsupported"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="@dimen/playback_dialog_inset"
+                    android:layout_marginBottom="@dimen/playback_dialog_spacing"
+                    android:text="@string/error_hdr_to_sdr_unsupported"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="?attr/colorError"
+                    android:visibility="gone" />
+
                 <com.google.android.material.textview.MaterialTextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

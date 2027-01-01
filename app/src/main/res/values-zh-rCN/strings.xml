@@ -497,6 +497,9 @@
     <string name="error_video_effect_ffmpeg">FFmpeg 软解不支持画质设置</string>
     <string name="error_video_effect_tunnel">隧道模式下不支持画质设置</string>
     <string name="error_video_effect_dolby_vision_passthrough">杜比视界直通不支持画质设置</string>
+    <string name="error_hdr_to_sdr_unsupported">当前播放方式不支持 HDR 转 SDR</string>
+    <string name="error_hdr_to_sdr_drm">DRM 视频不支持 HDR 转 SDR</string>
+    <string name="error_hdr_to_sdr_ffmpeg">FFmpeg 软解不支持 HDR 转 SDR</string>
     <string name="error_play_tvbus">错误代码：<xliff:g name="name">%s</xliff:g></string>
     <string name="error_detail">暂无播放数据</string>
     <string name="error_empty">这里什麽都没有 👀</string>

@@ -42,6 +42,10 @@ public interface PlayerEngine {
     default void setAudioOutputListener(@Nullable Runnable listener) {
     }
 
+    // 视频效果可用性变化（解码器初始化/释放、DRM 会话、输入格式）通知，画质面板刷新灰度
+    default void setVideoEffectListener(@Nullable Runnable listener) {
+    }
+
     void release();
 
     default List<DecodeMode> getSupportedDecoderModes(@C.TrackType int trackType) {

@@ -101,19 +101,44 @@ public class PlayerManager implements ParseCallback {
     private long stallBufferedPosition;
     private long stallRecoveryPosition = C.TIME_UNSET;
     private final List<Track> pendingTrackRestore = new ArrayList<>();
+    // 输出设置页改隧道时立即同步运行时（见 OutputSetting 隧道监听）
+    private final Runnable tunnelSettingListener = this::syncTunnelingRuntime;
+    @Nullable private Runnable videoEffectListener;
 
     public PlayerManager(Callback callback) {
         this.callback = callback;
         this.runnable = this::onPlayTimeout;
         this.pendingStartPositionMs = C.TIME_UNSET;
+        // 引擎构建前先解隧道+HDR 转 SDR 双开（旧版本/备份恢复）：以转换为准关隧道，
+        // 新引擎选择器直接按关后值构建，不依赖打开画质面板
+        resolveTunnelHdrConflict();
         this.engine = PlayerEngineFactory.create(listener);
         this.effects = new PlayerEffectManager(() -> engine);
         this.danmakuEnabled = DanmakuSetting.isShow();
         this.player = engine.getPlayer();
         this.timeshift = new TimeshiftPlayback(this);
+        OutputSetting.addTunnelListener(tunnelSettingListener);
+    }
+
+    // 双开解互斥：持久化关隧道，运行时经隧道监听同步选择器（引擎未建时仅清持久化）；
+    // 不可用引擎（IJK/FFmpeg/DRM）下同样清持久化双开。播放绑定/起播/引擎构建前调用
+    private void resolveTunnelHdrConflict() {
+        if (VideoSetting.isHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
+    }
+
+    // 持久化隧道值同步到运行时选择器（输出设置页后台改隧道、双开解互斥共用）；
+    // 与画质面板拨隧道开关同路径：changeDecoder 清预载并通知解码变更
+    private void syncTunnelingRuntime() {
+        if (isReleased() || engine == null) return;
+        if (engine instanceof ExoPlayerEngine exo && exo.isTunnelingEnabled() != OutputSetting.isTunnelingEnabled()) {
+            changeDecoder(() -> exo.setTunnelingEnabled(OutputSetting.isTunnelingEnabled()));
+        }
+        refreshVideoSetting();
     }
 
     public void release() {
+        OutputSetting.removeTunnelListener(tunnelSettingListener);
+        videoEffectListener = null;
         timeshift.clear();
         App.removeCallbacks(runnable);
         stopParse();
@@ -375,12 +400,32 @@ public class PlayerManager implements ParseCallback {
         return () -> current.setAudioOutputListener(null);
     }
 
+    // 画质面板订阅效果可用性变化（解码器/DRM/输入格式事件）；引擎替换时自动转绑新引擎
+    @Nullable
+    public Runnable observeVideoEffect(Runnable listener) {
+        videoEffectListener = listener;
+        if (engine != null) engine.setVideoEffectListener(listener);
+        return () -> {
+            if (videoEffectListener != listener) return;
+            videoEffectListener = null;
+            if (engine != null) engine.setVideoEffectListener(null);
+        };
+    }
+
     public boolean canSetVideoSetting() {
         return effects.canSetVideoSetting();
     }
 
     public boolean canSetHdrToSdr() {
         return effects.canSetHdrToSdr();
+    }
+
+    public int getHdrToSdrError() {
+        return effects.getHdrToSdrError();
+    }
+
+    public boolean hasHdrToSdrContent() {
+        return effects.hasHdrToSdrContent();
     }
 
     public void setHdrToSdrEnabled(boolean enabled) {
@@ -436,13 +481,14 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void setTunnelingEnabled(boolean enabled) {
-        if (!canSetTunneling() || enabled == OutputSetting.isTunnelingEnabled()) return;
-        ExoPlayerEngine exo = (ExoPlayerEngine) engine;
-        changeDecoder(() -> {
-            exo.setTunnelingEnabled(enabled);
-            OutputSetting.putTunnel(enabled); // 开隧道自动关 HDR 转 SDR（互斥）
-        });
-        refreshVideoSetting();
+        // 开隧道需 EXO+Surface 渲染面；关隧道任何引擎下都允许（清持久化）
+        if (enabled && !canSetTunneling()) return;
+        if (enabled == OutputSetting.isTunnel()) {
+            syncTunnelingRuntime();
+            return;
+        }
+        // putTunnel 通知监听器同步运行时选择器并刷新效果；开隧道自动关 HDR 转 SDR（互斥）
+        OutputSetting.putTunnel(enabled);
     }
 
     public String getPositionTime(long delta) {
@@ -741,6 +787,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void bindPlayerView(PlayerView playerView) {
+        resolveTunnelHdrConflict();
         if (engine != null) engine.bindPlayerView(playerView);
     }
 
@@ -851,6 +898,8 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void ensureEngine(PlaySpec spec) {
+        // 起播/重启前解双开：运行时选择器同步关隧道后再判引擎是否需重建，避免隧道赢、转换静默不生效
+        resolveTunnelHdrConflict();
         // 解析兜底切到 IJK 后，重启当前条目不能按设置把引擎换回 EXO，否则兜底被立即撤销
         if (ijkFallbackActive && engine != null && engine.getType() == PlayerEngine.Type.IJK) return;
         if (PlayerEngineFactory.matches(engine, spec)) return;
@@ -866,6 +915,10 @@ public class PlayerManager implements ParseCallback {
         old.release();
         engine = replacement;
         setPlayer(engine.getPlayer());
+        if (videoEffectListener != null) {
+            engine.setVideoEffectListener(videoEffectListener);
+            videoEffectListener.run();
+        }
     }
 
     public boolean browse(Result result, String key, MediaMetadata metadata, long startPositionMs) {

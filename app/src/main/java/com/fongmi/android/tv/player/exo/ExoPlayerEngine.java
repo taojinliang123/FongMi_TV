@@ -77,6 +77,9 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
 
         @Override
         public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
+            // 新条目事件未到前旧输入格式不能参与 HDR/DRM 判定（误挂/误灰），先清再按新条目已选轨重判
+            effect.resetInputFormat();
+            effect.applyVideoEffect();
             scheduleEnding();
         }
 
@@ -134,6 +137,11 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     }
 
     @Override
+    public void setVideoEffectListener(@Nullable Runnable listener) {
+        effect.setVideoEffectListener(listener);
+    }
+
+    @Override
     public void onAudioSinkError(@NonNull EventTime eventTime, @NonNull Exception error) {
         if (eventLogger == null) return;
         String message = String.valueOf(error.getMessage());
@@ -148,7 +156,24 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
 
     @Override
     public void onTracksChanged(@NonNull EventTime eventTime, @NonNull Tracks tracks) {
+        // 无已选视频轨（关视频轨/纯音频）时清输入格式，旧 HDR/DRM 格式不再参与判定
+        boolean hasSelectedVideo = false;
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
+            for (int i = 0; i < group.length; i++) if (group.isTrackSelected(i)) hasSelectedVideo = true;
+        }
+        if (!hasSelectedVideo) effect.resetInputFormat();
         effect.applyVideoEffect();
+    }
+
+    @Override
+    public void onDrmSessionAcquired(@NonNull EventTime eventTime, int sessionType) {
+        effect.onDrmSessionAcquired();
+    }
+
+    @Override
+    public void onDrmSessionReleased(@NonNull EventTime eventTime) {
+        effect.onDrmSessionReleased();
     }
 
     // 解码器实际类型（FFmpeg 扩展/安全解码）与输入格式晚到时，重新判定效果可用性与 HDR 补挂
@@ -201,6 +226,10 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
 
     public void setTunnelingEnabled(boolean enabled) {
         session.setTunnelingEnabled(enabled);
+    }
+
+    public boolean isTunnelingEnabled() {
+        return session.isTunnelingEnabled();
     }
 
     @Override
@@ -451,6 +480,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     public void stop() {
         clearPreloadQueue();
         preload.stop();
+        effect.resetInputFormat();
         cancelEnding();
         player.stop();
     }

@@ -18,6 +18,16 @@ public interface PlayerEffect {
         return supportsVideoEffect();
     }
 
+    // HDR 转 SDR 灰掉原因（高级页显示）；可用时返回 0
+    default int getHdrToSdrError() {
+        return supportsHdrToSdr() ? 0 : R.string.error_hdr_to_sdr_unsupported;
+    }
+
+    // 开关已开且当前视频确为 HDR、转换实际会挂（不计对比预览原画状态）：对比预览可用性判定
+    default boolean hasHdrToSdrContent() {
+        return false;
+    }
+
     default int getVideoEffectError() {
         return R.string.error_video_effect_unsupported;
     }
