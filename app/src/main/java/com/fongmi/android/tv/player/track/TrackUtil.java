@@ -85,6 +85,52 @@ public class TrackUtil {
         return track;
     }
 
+    /**
+     * 捕获当前手动选轨（Override，含空 Override 禁用组）供引擎切换/换提取器后恢复：
+     * 新引擎/新媒体源的 TrackGroup 身份已变，旧 Override 直接失效，须按格式描述重新匹配。
+     * includeSelected=true（IJK 等无 Override 概念的引擎）时改捕获当前已选音/字幕轨。
+     */
+    public static List<Track> captureSelections(Player player, boolean includeSelected) {
+        List<Track> result = new ArrayList<>();
+        Tracks tracks = player.getCurrentTracks();
+        if (tracks.isEmpty()) return result;
+        if (includeSelected) {
+            for (Tracks.Group group : tracks.getGroups()) {
+                if (group.getType() != C.TRACK_TYPE_AUDIO && group.getType() != C.TRACK_TYPE_TEXT) continue;
+                int ordinal = 0;
+                for (Tracks.Group other : tracks.getGroups()) {
+                    if (other.getType() != group.getType()) continue;
+                    for (int i = 0; i < other.length; i++) {
+                        if (other == group && group.isTrackSelected(i)) result.add(createSelectedTrack(group, i, ordinal, Track.ROLE_PRIMARY));
+                        ordinal++;
+                    }
+                }
+            }
+            return result;
+        }
+        for (TrackSelectionOverride override : player.getTrackSelectionParameters().overrides.values()) {
+            if (override.trackIndices.isEmpty()) {
+                // 空 Override 是禁用该组：以组内首轨格式为锚，恢复时重建空 Override
+                int ordinal = 0;
+                for (Tracks.Group group : tracks.getGroups()) {
+                    if (group.getType() != override.getType()) continue;
+                    for (int i = 0; i < group.length; i++) {
+                        if (group.getMediaTrackGroup().equals(override.mediaTrackGroup) && i == 0) {
+                            Track track = createTrack(group.getType(), "", group.getTrackFormat(i), ordinal);
+                            track.setSelected(false);
+                            result.add(track);
+                        }
+                        ordinal++;
+                    }
+                }
+            } else {
+                Track track = fromSelection(tracks, override, Track.ROLE_PRIMARY);
+                if (track != null) result.add(track);
+            }
+        }
+        return result;
+    }
+
     public static void reset(Player player) {
         player.setTrackSelectionParameters(createResetBuilder(player).build());
     }

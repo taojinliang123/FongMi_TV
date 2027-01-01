@@ -99,7 +99,12 @@ public class PlayerManager implements ParseCallback {
     private boolean initTrack;
     private final Runnable stallRunnable = this::onStallCheck;
     private boolean parsingFallbackAttempted;
+    private boolean exoFallbackAttempted;
+    private boolean exoFallbackActive;
     private boolean ijkFallbackActive;
+    // 引擎切换/换提取器前捕获的手动选轨，轨道恢复时与持久化选轨合并（捕获优先）
+    private final List<Track> fallbackTrackRestore = new ArrayList<>();
+    private long readySinceMs;
     private boolean stallReady;
     private boolean stallRecoveryAttempted;
     private long stallPosition;
@@ -175,6 +180,7 @@ public class PlayerManager implements ParseCallback {
         videoEffectListeners.clear();
         timeshift.clear();
         App.removeCallbacks(runnable);
+        App.removeCallbacks(stallRunnable);
         stopParse();
         clearSpeedPressState();
         if (player != null) player.removeListener(listener);
@@ -502,7 +508,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void setEngine(int targetEngine) {
-        ijkFallbackActive = false;
+        ijkFallbackActive = exoFallbackActive = false;
         PlayerSetting.putEngine(targetEngine);
         if (isEmpty() || PlayerEngineFactory.matches(engine, spec)) return;
         restartCurrent();
@@ -769,7 +775,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void stop() {
-        App.removeCallbacks(stallRunnable);
+        clearStallState();
         timeshift.clear();
         endSpeedPress();
         pendingPreload = null;
@@ -847,17 +853,26 @@ public class PlayerManager implements ParseCallback {
         audioOffsetMs = offsetMs;
     }
 
+    // READY 时界面层调 reset 只为撤起播超时：不得清卡顿自愈标记，
+    // 否则重载后短暂 READY 又冻住的流每轮都清标记、无限重载永不报错。
+    // 卡顿状态在新条目/stop/clear 时由 clearStallState 清理
     public void reset() {
         App.removeCallbacks(runnable);
         App.removeCallbacks(stallRunnable);
         refreshAttempted = false;
-        stallReady = false;
-        stallRecoveryAttempted = false;
-        stallRecoveryPosition = C.TIME_UNSET;
     }
 
     public void clear() {
+        clearStallState();
         spec = null;
+    }
+
+    private void clearStallState() {
+        App.removeCallbacks(stallRunnable);
+        stallReady = false;
+        stallRecoveryAttempted = false;
+        stallRecoveryPosition = C.TIME_UNSET;
+        readySinceMs = 0;
     }
 
     public boolean preload(PlaySpec spec, long startPositionMs, Object tag) {
@@ -898,7 +913,8 @@ public class PlayerManager implements ParseCallback {
             refreshAttempted = true;
             if (callback.onRefresh()) return;
         }
-        callback.onError(engine.getErrorMessage(e));
+        // 刷新重解析仍失败：再试引擎兜底（EXO→IJK / IJK→EXO），都不行才报错
+        if (!tryEngineFallback(e)) callback.onError(engine.getErrorMessage(e));
     }
 
     private void restartCurrent() {
@@ -926,44 +942,94 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void onPlayTimeout() {
+        if (player == null || spec == null) return;
+        int state = player.getPlaybackState();
+        if (state == Player.STATE_READY || state == Player.STATE_ENDED) return;
+        // 暂停中不判超时（起播缓冲时暂停、恢复类重试暂停态挂死都不误杀），恢复播放后再计时
+        if (!player.getPlayWhenReady()) {
+            App.post(runnable, Constant.TIMEOUT_PLAY);
+            return;
+        }
         callback.onError(ResUtil.getString(R.string.error_play_timeout));
         stop();
     }
 
-    // 解析兜底：EXO 报解析类错误（官方提取器拆不开：容器/清单不支持或损坏，含烂 HLS 与坏头直链文件）、
-    // 且引擎内 FFmpeg 提取器重试也已失败时，自动换 IJK 在原位置续播；每个条目只兜一次，
-    // 不改用户持久化的引擎设置，下一条目仍按设置走 EXO
-    private boolean tryParsingIjkFallback(PlaybackException e) {
-        if (parsingFallbackAttempted || spec == null || spec.getUrl() == null || engine == null) return false;
-        if (engine.getType() != PlayerEngine.Type.EXO || spec.getDrm() != null || timeshift.isActive()) return false;
-        if (!isParsingError(e)) return false;
-        parsingFallbackAttempted = true;
-        ijkFallbackActive = true;
+    // 引擎兜底（每条目每方向只兜一次，不改持久化引擎设置，下一条目仍按设置走）：
+    // EXO 报解析/解码/音频/IO 类错误（官方提取器拆不开、硬解解不动、地址类错误刷新仍失败）
+    // 且引擎内 FFmpeg 提取器重试也已失败时，自动换 IJK 原位置续播；DRM/时移不切。
+    // 反向：默认 IJK 时失败换 EXO（DRM/DASH/HDR 等 EXO 能播的流不再只换线/换源）；
+    // 已由 EXO 兜底切到 IJK 的不再回切，避免两引擎来回切
+    private boolean tryEngineFallback(PlaybackException e) {
+        if (spec == null || spec.getUrl() == null || engine == null || timeshift.isActive()) return false;
+        if (engine.getType() == PlayerEngine.Type.EXO) {
+            if (parsingFallbackAttempted || spec.getDrm() != null || !isIjkFallbackError(e)) return false;
+            parsingFallbackAttempted = true;
+            ijkFallbackActive = true;
+            switchEngineFallback(PlayerEngine.Type.IJK);
+            return true;
+        }
+        if (engine.getType() == PlayerEngine.Type.IJK) {
+            if (ijkFallbackActive || exoFallbackAttempted) return false;
+            exoFallbackAttempted = true;
+            exoFallbackActive = true;
+            switchEngineFallback(PlayerEngine.Type.EXO);
+            return true;
+        }
+        return false;
+    }
+
+    private void switchEngineFallback(PlayerEngine.Type type) {
         PlaybackSnapshot snapshot = PlaybackSnapshot.capture(this);
         boolean live = player.isCurrentMediaItemLive() && player.isCurrentMediaItemDynamic();
-        replaceEngine(PlayerEngineFactory.create(PlayerEngine.Type.IJK, listener));
+        replaceEngine(PlayerEngineFactory.create(type, listener));
         startCurrent(live ? C.TIME_UNSET : snapshot.positionMs());
         snapshot.restorePlayerState(this);
         notifyDanmakuSourceChanged();
-        return true;
     }
 
-    private boolean isParsingError(PlaybackException e) {
+    private boolean isIjkFallbackError(PlaybackException e) {
         return switch (e.errorCode) {
             case PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
                  PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
                  PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
-                 PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED -> true;
+                 PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+                 // 解码类：硬解能初始化但解不动（MTK 常见）/格式不支持/超能力，IJK 软解兜底
+                 PlaybackException.ERROR_CODE_DECODING_FAILED,
+                 PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                 PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+                 PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+                 PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                 PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+                 PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+                 // IO 类已在引擎内重试/刷新过仍失败，换引擎再试
+                 PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                 PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                 PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+                 PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+                 PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
+                 PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+                 PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE -> true;
             default -> false;
         };
     }
 
     // 播放中卡顿看门狗（仿 TVBoxOS）：起播成功后中途卡在 BUFFERING 且无任何推进，
-    // 先在原位置重载一次自愈；自愈后再卡死才按播放超时报错
+    // 先重载一次自愈（点播原位置、直播回边缘）；自愈后再卡死才按播放超时报错。
+    // 直播同样覆盖（冻住不报错不再永远转圈，超时后上层换线）；
+    // 暂停态不计时，恢复播放时由 onPlayWhenReadyChanged 重新布防
     private void armStallCheck() {
         App.removeCallbacks(stallRunnable);
         if (!stallReady || player == null || spec == null) return;
-        if (!player.getPlayWhenReady() || player.isCurrentMediaItemLive() || timeshift.isActive()) return;
+        if (!player.getPlayWhenReady() || timeshift.isActive()) return;
+        // 自愈后已持续播放足够久（READY 持续 15 秒或位置推进 5 秒）才允许下一次自愈，
+        // 短暂 READY 又冻住不重置标记，避免无限重载
+        if (stallRecoveryAttempted && ((readySinceMs > 0 && System.currentTimeMillis() - readySinceMs >= 15_000)
+                || (stallRecoveryPosition != C.TIME_UNSET && player.getCurrentPosition() - stallRecoveryPosition >= 5000))) {
+            stallRecoveryAttempted = false;
+            stallRecoveryPosition = C.TIME_UNSET;
+        }
         stallPosition = player.getCurrentPosition();
         stallBufferedPosition = player.getBufferedPosition();
         App.post(stallRunnable, Constant.TIMEOUT_STALL);
@@ -971,7 +1037,7 @@ public class PlayerManager implements ParseCallback {
 
     private void onStallCheck() {
         if (player == null || spec == null || !stallReady) return;
-        if (player.getPlaybackState() != Player.STATE_BUFFERING || !player.getPlayWhenReady() || player.isCurrentMediaItemLive() || timeshift.isActive()) return;
+        if (player.getPlaybackState() != Player.STATE_BUFFERING || !player.getPlayWhenReady() || timeshift.isActive()) return;
         long position = player.getCurrentPosition();
         long buffered = player.getBufferedPosition();
         if (position != stallPosition || buffered > stallBufferedPosition) {
@@ -990,14 +1056,16 @@ public class PlayerManager implements ParseCallback {
         }
         stallRecoveryAttempted = true;
         stallRecoveryPosition = position;
-        startCurrent(position);
+        boolean live = player.isCurrentMediaItemLive() && player.isCurrentMediaItemDynamic();
+        startCurrent(live ? C.TIME_UNSET : position);
     }
 
     private void ensureEngine(PlaySpec spec) {
         // 起播/重启前解双开：运行时选择器同步关隧道后再判引擎是否需重建，避免隧道赢、转换静默不生效
         resolveTunnelHdrConflict();
-        // 解析兜底切到 IJK 后，重启当前条目不能按设置把引擎换回 EXO，否则兜底被立即撤销
+        // 引擎兜底切走后，重启当前条目不能按设置把引擎换回，否则兜底被立即撤销
         if (ijkFallbackActive && engine != null && engine.getType() == PlayerEngine.Type.IJK) return;
+        if (exoFallbackActive && engine != null && engine.getType() == PlayerEngine.Type.EXO) return;
         if (PlayerEngineFactory.matches(engine, spec)) return;
         replaceEngine(PlayerEngineFactory.create(spec, listener));
     }
@@ -1092,7 +1160,11 @@ public class PlayerManager implements ParseCallback {
 
     private void startMediaItem(long timeout, long startPositionMs, boolean newMedia, boolean prepare) {
         endSpeedPress();
-        if (newMedia) parsingFallbackAttempted = ijkFallbackActive = false;
+        if (newMedia) {
+            parsingFallbackAttempted = exoFallbackAttempted = exoFallbackActive = ijkFallbackActive = false;
+            fallbackTrackRestore.clear();
+            clearStallState();
+        }
         if (newMedia && refreshAttempted) spec.refresh();
         MediaItem current = player.getCurrentMediaItem();
         boolean newContent = newMedia && (current == null || !TextUtils.equals(current.mediaId, spec.getKey()));
@@ -1319,7 +1391,13 @@ public class PlayerManager implements ParseCallback {
 
     private void restoreTrackSelection() {
         pendingTrackRestore.clear();
-        List<Track> tracks = Track.find(getKey());
+        List<Track> tracks = new ArrayList<>(Track.find(getKey()));
+        // 引擎切换/换提取器前捕获的手动选轨优先于持久化选轨（同类型同角色替换）
+        for (Track fallback : fallbackTrackRestore) {
+            tracks.removeIf(track -> track.getType() == fallback.getType() && track.getRole() == fallback.getRole());
+            tracks.add(fallback);
+        }
+        fallbackTrackRestore.clear();
         Track secondary = tracks.stream().filter(Track::isSecondary).findFirst().orElse(null);
         if (secondary != null) engine.restoreSecondarySubtitleSelection(null);
         pendingTrackRestore.addAll(TrackUtil.setTrackSelection(player, tracks));
@@ -1364,6 +1442,9 @@ public class PlayerManager implements ParseCallback {
         endSpeedPress();
         initTrack = false;
         pendingTrackRestore.clear();
+        parsingFallbackAttempted = exoFallbackAttempted = exoFallbackActive = ijkFallbackActive = false;
+        fallbackTrackRestore.clear();
+        clearStallState();
         reset();
         callback.onPreloadTransition(preload.tag(), oldPositionMs, duration);
         notifyDanmakuSourceChanged();
@@ -1374,13 +1455,16 @@ public class PlayerManager implements ParseCallback {
         }
     }
 
-    private record PlaybackSnapshot(long positionMs, boolean playWhenReady, PlaybackParameters playbackParameters, int repeatMode, float volume, long audioOffsetMs, SubtitleDelay subtitleOffsets) {
+    private record PlaybackSnapshot(long positionMs, boolean playWhenReady, PlaybackParameters playbackParameters, int repeatMode, float volume, long audioOffsetMs, SubtitleDelay subtitleOffsets, List<Track> tracks) {
 
         private static PlaybackSnapshot capture(PlayerManager manager) {
             Player player = manager.player;
             float volume = player.isCommandAvailable(Player.COMMAND_GET_VOLUME) ? player.getVolume() : Float.NaN;
             int repeatMode = player.getRepeatMode();
-            return new PlaybackSnapshot(manager.getPosition(), player.getPlayWhenReady(), player.getPlaybackParameters(), repeatMode, volume, manager.getAudioOffsetMs(), manager.getSubtitleOffsets());
+            // 手动选轨随快照走：切引擎后 TrackGroup 身份已变，靠格式描述在新轨道上重新匹配
+            boolean ijk = manager.engine != null && manager.engine.getType() == PlayerEngine.Type.IJK;
+            List<Track> tracks = TrackUtil.captureSelections(player, ijk);
+            return new PlaybackSnapshot(manager.getPosition(), player.getPlayWhenReady(), player.getPlaybackParameters(), repeatMode, volume, manager.getAudioOffsetMs(), manager.getSubtitleOffsets(), tracks);
         }
 
         private void restorePlayerState(PlayerManager manager) {
@@ -1389,6 +1473,8 @@ public class PlayerManager implements ParseCallback {
             if (player.isCommandAvailable(Player.COMMAND_SET_REPEAT_MODE)) player.setRepeatMode(repeatMode);
             if (!Float.isNaN(volume) && player.isCommandAvailable(Player.COMMAND_SET_VOLUME)) player.setVolume(volume);
             manager.setAudioOffsetMs(audioOffsetMs);
+            manager.fallbackTrackRestore.clear();
+            manager.fallbackTrackRestore.addAll(tracks);
             if (subtitleOffsets != null && manager.supportsSubtitleOffsets()) manager.setSubtitleOffsets(subtitleOffsets);
             if (player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)) player.setPlayWhenReady(playWhenReady);
         }
@@ -1408,16 +1494,26 @@ public class PlayerManager implements ParseCallback {
         }
 
         @Override
+        @Override
+        public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+            // 暂停期间卡顿看门狗不计时，恢复播放且仍在缓冲时重新布防
+            if (playWhenReady && player != null && player.getPlaybackState() == Player.STATE_BUFFERING) armStallCheck();
+        }
+
+        @Override
         public void onPlaybackStateChanged(int state) {
             if (state == Player.STATE_READY || state == Player.STATE_ENDED) App.removeCallbacks(runnable);
             if (state == Player.STATE_READY) {
                 stallReady = true;
+                if (readySinceMs == 0) readySinceMs = System.currentTimeMillis();
                 App.removeCallbacks(stallRunnable);
                 refreshAttempted = false;
                 startPreloadIfReady();
             } else if (state == Player.STATE_BUFFERING) {
                 armStallCheck();
+                readySinceMs = 0;
             } else if (state == Player.STATE_ENDED) {
+                readySinceMs = 0;
                 App.removeCallbacks(stallRunnable);
             }
         }
@@ -1441,14 +1537,28 @@ public class PlayerManager implements ParseCallback {
             if (LogSession.get().isRunning()) Log.e("TV-Playback", "player=" + Integer.toHexString(System.identityHashCode(player)) + " event=playerError playbackId=" + playbackId + " attempt=" + playbackAttempt + " code=" + e.getErrorCodeName());
             if (spec == null) return;
             clearPreload();
+            // 换提取器（FFmpeg）后 TrackGroup 身份变，手动选轨先捕获、轨道到齐后恢复
+            List<Track> capturedTracks = TrackUtil.captureSelections(player, engine.getType() == PlayerEngine.Type.IJK);
             PlayerEngine.ErrorAction action = engine.handleError(e);
             App.removeCallbacks(stallRunnable);
-            if (action != PlayerEngine.ErrorAction.RECOVERED) App.removeCallbacks(runnable);
             switch (action) {
-                case REFRESH -> handleRefreshError(e);
-                case RECOVERED -> notifyDanmakuSourceChanged();
+                case REFRESH -> {
+                    App.removeCallbacks(runnable);
+                    handleRefreshError(e);
+                }
+                case RECOVERED -> {
+                    fallbackTrackRestore.clear();
+                    fallbackTrackRestore.addAll(capturedTracks);
+                    if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+                            || e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED) initTrack = false;
+                    // 恢复类重试（换提取器/解码器/IO/落出窗口）后若一直缓冲，起播超时重新布防：
+                    // READY 已撤的看门狗在此补回，直播与暂停态也不再无超时挂死
+                    App.post(runnable, Constant.TIMEOUT_PLAY);
+                    notifyDanmakuSourceChanged();
+                }
                 case FATAL -> {
-                    if (!tryParsingIjkFallback(e)) callback.onError(engine.getErrorMessage(e));
+                    App.removeCallbacks(runnable);
+                    if (!tryEngineFallback(e)) callback.onError(engine.getErrorMessage(e));
                 }
             }
         }

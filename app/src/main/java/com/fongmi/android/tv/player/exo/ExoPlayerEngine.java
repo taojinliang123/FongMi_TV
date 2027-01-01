@@ -63,6 +63,12 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     private EventLogger eventLogger;
     private boolean ffmpegRetried;
     private boolean decoderInitRetried;
+    private boolean ioRetried;
+    private int behindLiveWindowRetries;
+    // 延迟重试代次：切集/切引擎/停止/释放时递增并取消回调，
+    // 迟到回调不得对新条目 prepare+seek 到旧位置或操作已释放播放器
+    private int retryGeneration;
+    @Nullable private Runnable pendingRetry;
     private PlaySpec spec;
     private PlaySpec preloadSpec;
     private MediaItem preloadItem;
@@ -87,7 +93,10 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
 
         @Override
         public void onPlaybackStateChanged(int state) {
-            if (state == Player.STATE_READY) scheduleEnding();
+            if (state == Player.STATE_READY) {
+                behindLiveWindowRetries = 0;
+                scheduleEnding();
+            }
         }
     };
 
@@ -373,6 +382,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
 
     @Override
     public void release() {
+        cancelPendingRetry();
         LogSession.get().removeListener(logListener);
         App.removeCallbacks(updateLog);
         cancelEnding();
@@ -415,10 +425,13 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
 
     @Override
     public boolean setMediaItem(PlaySpec spec, long startPositionMs) {
+        cancelPendingRetry();
         this.spec = spec;
         this.endingMs = spec.getEnding();
         ffmpegRetried = false;
         decoderInitRetried = false;
+        ioRetried = false;
+        behindLiveWindowRetries = 0;
         session.clearPreloadAudioPreference();
         effect.resetPeriodStates();
         clearPreloadQueue();
@@ -510,6 +523,11 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     @Nullable
     public PlaySpec consumePreload(MediaItem item) {
         if (!preloadAttached || player.getCurrentMediaItemIndex() <= 0 || preloadItem == null || !preloadItem.equals(item)) return null;
+        cancelPendingRetry();
+        ffmpegRetried = false;
+        decoderInitRetried = false;
+        ioRetried = false;
+        behindLiveWindowRetries = 0;
         spec = preloadSpec;
         endingMs = spec.getEnding();
         preloadSpec = null;
@@ -595,6 +613,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
 
     @Override
     public void stop() {
+        cancelPendingRetry();
         clearPreloadQueue();
         preload.stop();
         effect.resetPeriodStates();
@@ -612,10 +631,54 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         return switch (e.errorCode) {
             case PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> seekToDefaultPosition();
             case PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED -> retryWithFfmpegExtractor();
-            case PlaybackException.ERROR_CODE_DECODER_INIT_FAILED -> retryDecoderInit(e);
-            case PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> ErrorAction.REFRESH;
+            case PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED -> retryDecoderInit(e);
+            // 瞬时网络错误：原地址延迟重试一次，再失败交管理层刷新重解析/切 IJK
+            case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                 PlaybackException.ERROR_CODE_IO_UNSPECIFIED -> retryIo(e);
+            // 地址类错误（状态码/文件不存在/类型无效/明文被拒/无权限）：刷新重解析一次，
+            // 刷新仍失败由管理层切 IJK，不再直接报错停住
+            case PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                 PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+                 PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+                 PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
+                 PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+                 PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE -> ErrorAction.REFRESH;
             default -> ErrorAction.FATAL;
         };
+    }
+
+    private void cancelPendingRetry() {
+        retryGeneration++;
+        if (pendingRetry != null) App.removeCallbacks(pendingRetry);
+        pendingRetry = null;
+    }
+
+    // 延迟重试统一入口：回调带代次，期间切集/停止/释放后迟到回调直接丢弃
+    private void postRetry(long delayMs, Runnable action) {
+        cancelPendingRetry();
+        int generation = retryGeneration;
+        pendingRetry = () -> {
+            if (generation != retryGeneration) return;
+            pendingRetry = null;
+            action.run();
+        };
+        App.post(pendingRetry, delayMs);
+    }
+
+    private ErrorAction retryIo(PlaybackException e) {
+        Log.e("TV-Playback", "ioError retried=" + ioRetried + " code=" + e.getErrorCodeName() + " position=" + player.getCurrentPosition());
+        if (ioRetried) return ErrorAction.REFRESH;
+        ioRetried = true;
+        long position = player.getCurrentPosition();
+        boolean playWhenReady = player.getPlayWhenReady();
+        boolean live = player.isCurrentMediaItemLive();
+        postRetry(1000, () -> {
+            player.prepare();
+            if (!live && position > 0) player.seekTo(position);
+            player.setPlayWhenReady(playWhenReady);
+        });
+        return ErrorAction.RECOVERED;
     }
 
     // 引擎切换后旧解码器实例可能未释放完，新 EXO 申请同一硬解被拒（Decoder Init Failed）：
@@ -631,15 +694,16 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         decoderInitRetried = true;
         long position = player.getCurrentPosition();
         boolean playWhenReady = player.getPlayWhenReady();
-        App.post(() -> {
+        postRetry(600, () -> {
             player.prepare();
             if (position > 0) player.seekTo(position);
             player.setPlayWhenReady(playWhenReady);
-        }, 600);
+        });
         return ErrorAction.RECOVERED;
     }
 
     private ErrorAction retryWithFfmpegExtractor() {
+        cancelPendingRetry();
         MediaItem item = player.getCurrentMediaItem();
         if (item == null || ffmpegRetried) return ErrorAction.FATAL;
         MediaSource source = ExoMediaSourceFactory.createFfmpegMediaSource(item);
@@ -654,7 +718,10 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         return ErrorAction.RECOVERED;
     }
 
+    // 落出直播窗口：seek 回默认位置重试，但设上限——时钟偏差/DVR 窗口异常时
+    // 无条件 prepare 会无限循环；超限报 FATAL 交上层换线。READY 后计数清零
     private ErrorAction seekToDefaultPosition() {
+        if (++behindLiveWindowRetries > 3) return ErrorAction.FATAL;
         player.seekToDefaultPosition();
         player.prepare();
         return ErrorAction.RECOVERED;

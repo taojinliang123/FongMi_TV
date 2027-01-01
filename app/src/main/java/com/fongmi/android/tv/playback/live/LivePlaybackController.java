@@ -24,6 +24,9 @@ public class LivePlaybackController {
     private final LivePlaybackHost host;
     private final LiveDataSource dataSource;
     private final LivePlaybackState state;
+    // 自动换线已试线路数：到最后一条回绕第一条继续试，全部线路试过一轮才停；
+    // 成功出画（onPlaybackReady）或手动选台/切线后清零
+    private int fallbackLineTried;
 
     public LivePlaybackController(LivePlaybackHost host, LiveDataSource dataSource, LivePlaybackState state) {
         this.host = host;
@@ -33,7 +36,12 @@ public class LivePlaybackController {
 
     public void reset() {
         dataSource.cancelUrl();
+        fallbackLineTried = 0;
         state.reset();
+    }
+
+    public void onPlaybackReady() {
+        fallbackLineTried = 0;
     }
 
     public void selectGroup(Group group) {
@@ -44,6 +52,7 @@ public class LivePlaybackController {
 
     public void selectChannel(Channel channel) {
         if (channel == null) return;
+        fallbackLineTried = 0;
         LivePlayRequest activeRequest = state.getActiveRequest();
         boolean restore = activeRequest != null && activeRequest.matches(channel);
         state.setChannel(channel);
@@ -167,6 +176,7 @@ public class LivePlaybackController {
     private void switchLine(boolean next, boolean show) {
         Channel channel = state.getChannel();
         if (channel == null || channel.isOnly()) return;
+        fallbackLineTried = 0;
         channel.switchLine(next);
         host.renderLineSelection(channel, show);
         requestLive();
@@ -208,8 +218,13 @@ public class LivePlaybackController {
 
     private void fallbackAfterError() {
         Channel channel = state.getChannel();
-        if (!LiveSetting.isChange() || channel == null || channel.isLast()) return;
-        nextLine(true);
+        if (!LiveSetting.isChange() || channel == null || channel.isOnly()) return;
+        // 回绕试全部线路（含重试当前线之前未试的），试满一轮才停，不再到最后一条就放弃
+        if (fallbackLineTried >= channel.getUrls().size() - 1) return;
+        fallbackLineTried++;
+        channel.switchLine(true);
+        host.renderLineSelection(channel, true);
+        requestLive();
     }
 
     private void playNextProgram() {

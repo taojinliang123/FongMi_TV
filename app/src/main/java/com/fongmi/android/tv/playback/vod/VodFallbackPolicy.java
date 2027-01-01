@@ -8,7 +8,10 @@ import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.setting.Setting;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 class VodFallbackPolicy {
 
@@ -16,6 +19,9 @@ class VodFallbackPolicy {
     private final VodPlaybackState state;
     private final VodPlaybackHost host;
     private final VodDataSource dataSource;
+    // 已试线路（按站源+片 id 记）：手动选了最后一条失败时回绕试前面未试的，不直接跳换源
+    private final Set<String> triedLines = new HashSet<>();
+    private String triedLinesKey = "";
 
     VodFallbackPolicy(VodPlaybackController controller, VodPlaybackState state, VodPlaybackHost host, VodDataSource dataSource) {
         this.controller = controller;
@@ -65,12 +71,25 @@ class VodFallbackPolicy {
     }
 
     private boolean fallbackToNextLine() {
-        int position = state.getFlagPosition() + 1;
-        if (position >= state.getFlags().size()) return false;
-        Flag flag = state.getFlags().get(position);
-        host.showSwitchLine(flag);
-        controller.selectFlag(flag);
-        return true;
+        List<Flag> flags = state.getFlags();
+        if (flags.size() <= 1) return false;
+        String key = host.getVodKey() + "|" + host.getVodId();
+        if (!key.equals(triedLinesKey)) {
+            triedLinesKey = key;
+            triedLines.clear();
+        }
+        int current = state.getFlagPosition();
+        if (current >= 0 && current < flags.size()) triedLines.add(flags.get(current).getFlag());
+        // 先往后、再回绕到前面未试的线路，全部试过才换源
+        for (int step = 1; step < flags.size(); step++) {
+            Flag flag = flags.get((current + step) % flags.size());
+            if (triedLines.contains(flag.getFlag())) continue;
+            triedLines.add(flag.getFlag());
+            host.showSwitchLine(flag);
+            controller.selectFlag(flag);
+            return true;
+        }
+        return false;
     }
 
     private void fallbackToNextSource(boolean force) {
@@ -83,7 +102,8 @@ class VodFallbackPolicy {
         Vod item = state.removeFirstSource();
         host.renderSources(state.getSources());
         host.showSwitchSource(item);
-        state.addFailedId(host.getVodId());
+        // 失败记录带站源：不同站同为数字 id 不再互相误判已失败
+        state.addFailedId(failedKey(host.getVodKey(), host.getVodId()));
         state.setSelectFirstSource(false);
         controller.fallbackSource(item);
     }
@@ -100,9 +120,36 @@ class VodFallbackPolicy {
     }
 
     private boolean mismatch(Vod item) {
-        if (host.getVodId().equals(item.getId())) return true;
-        if (state.hasFailedId(item.getId())) return true;
-        if (state.isAutoFallback()) return !item.getName().equals(state.getSearchKeyword());
+        if (host.getVodKey().equals(item.getSiteKey()) && host.getVodId().equals(item.getId())) return true;
+        if (state.hasFailedId(failedKey(item.getSiteKey(), item.getId()))) return true;
+        if (state.isAutoFallback()) return !nameMatches(item.getName(), state.getSearchKeyword());
         return !item.getName().contains(state.getSearchKeyword());
+    }
+
+    private String failedKey(String siteKey, String id) {
+        return (siteKey == null ? "" : siteKey) + "|" + (id == null ? "" : id);
+    }
+
+    // 自动换源片名匹配：归一化（去空格/标点/大小写）后相等，或一方为另一方加
+    // 年份/季数/版本后缀（命名带年份、后缀的源不再匹配不上）
+    private boolean nameMatches(String name, String keyword) {
+        String a = normalizeName(name);
+        String b = normalizeName(keyword);
+        if (a.isEmpty() || b.isEmpty()) return false;
+        if (a.equals(b)) return true;
+        String longer = a.length() > b.length() ? a : b;
+        String shorter = a.length() > b.length() ? b : a;
+        if (!longer.startsWith(shorter)) return false;
+        String suffix = longer.substring(shorter.length());
+        return suffix.matches("(19|20)\\d{2}.*")
+                || suffix.matches("第[0-9一二三四五六七八九十]+[季部].*")
+                || suffix.matches("season\\d+.*")
+                || suffix.matches("s\\d{1,2}(e\\d{1,3})?.*")
+                || suffix.matches("(国语|粤语|中字|字幕|配音|原版|修复|完整|未删减|高清|蓝光|4k|hd|bd).*");
+    }
+
+    private String normalizeName(String name) {
+        if (name == null) return "";
+        return name.toLowerCase(Locale.ROOT).replaceAll("[\\s\\p{Punct}《》【】「」『』·・—–_]+", "");
     }
 }

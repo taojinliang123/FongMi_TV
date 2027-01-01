@@ -911,6 +911,7 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
                 showProgress();
                 break;
             case Player.STATE_READY:
+                mLive.onPlaybackReady();
                 hideProgress();
                 checkControl();
                 player().reset();

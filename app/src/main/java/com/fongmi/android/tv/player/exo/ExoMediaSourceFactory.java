@@ -160,11 +160,25 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
     @Nullable
     static MediaSource createFfmpegMediaSource(MediaItem mediaItem) {
         if (mediaItem.localConfiguration == null || mediaItem.localConfiguration.drmConfiguration != null) return null;
-        // HLS 不走这里：FFmpeg progressive 提取器读不了 m3u8 播放列表，烂 HLS 由管理层切 IJK 兜底
-        if (mediaItem.localConfiguration.uri != null && Util.inferContentType(mediaItem.localConfiguration.uri) == C.CONTENT_TYPE_HLS) return null;
+        // HLS/DASH 不走这里：FFmpeg progressive 提取器读不了播放列表/清单，烂清单由管理层切 IJK 兜底。
+        // 判定不只看 URI 后缀：无后缀清单靠 mimeType 识别，地址带查询串时也查路径段
+        if (isManifest(mediaItem)) return null;
         if (!ConcatenatingUrl.parse(mediaItem.localConfiguration.uri.toString()).isEmpty()) return null;
         DataSource.Factory dataSourceFactory = createDataSourceFactory(ExoUtil.extractHeaders(mediaItem), ExoUtil.extractAuth(mediaItem));
         return createFfmpegMediaSource(mediaItem, dataSourceFactory);
+    }
+
+    private static boolean isManifest(MediaItem mediaItem) {
+        String mimeType = mediaItem.localConfiguration.mimeType;
+        if (MimeTypes.APPLICATION_M3U8.equals(mimeType) || MimeTypes.APPLICATION_MPD.equals(mimeType)) return true;
+        android.net.Uri uri = mediaItem.localConfiguration.uri;
+        if (uri == null) return false;
+        int type = Util.inferContentType(uri);
+        if (type == C.CONTENT_TYPE_HLS || type == C.CONTENT_TYPE_DASH) return true;
+        String path = uri.getPath();
+        if (path == null) return false;
+        String lower = path.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains(".m3u8") || lower.contains(".mpd");
     }
 
     /**
