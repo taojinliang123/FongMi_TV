@@ -253,13 +253,13 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
         if (isAssSubtitle(subtitle)) return MimeTypes.TEXT_SSA;
         String mime = subtitle.mimeType == null ? "" : subtitle.mimeType.toLowerCase(java.util.Locale.ROOT).split(";", 2)[0].trim();
         switch (mime) {
-            case MimeTypes.APPLICATION_SUBRIP, "application/srt", "text/srt", "application/x-subrip", "text/x-srt" -> {
+            case MimeTypes.APPLICATION_SUBRIP, "application/srt", "text/srt", "text/x-srt" -> {
                 return MimeTypes.APPLICATION_SUBRIP;
             }
             case MimeTypes.TEXT_VTT, "application/vtt", "text/webvtt" -> {
                 return MimeTypes.TEXT_VTT;
             }
-            case MimeTypes.APPLICATION_TTML, "application/ttml+xml", "text/ttml" -> {
+            case MimeTypes.APPLICATION_TTML, "text/ttml" -> {
                 return MimeTypes.APPLICATION_TTML;
             }
             case MimeTypes.APPLICATION_MP4VTT, MimeTypes.APPLICATION_MP4CEA608 -> {
