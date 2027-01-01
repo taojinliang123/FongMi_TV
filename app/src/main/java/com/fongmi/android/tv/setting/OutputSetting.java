@@ -103,7 +103,7 @@ public class OutputSetting {
         try {
             // 先关 HDR 转 SDR 再切渲染面/开隧道：通知到达监听方时互斥已解，
             // 不会出现隧道运行时已开而转换还没关的中间状态
-            if (tunnel) VideoSetting.putHdrToSdrEnabled(false);
+            if (tunnel) VideoSetting.disableHdrToSdr();
             Prefers.put("output_tunnel", tunnel);
             if (tunnel) putRender(RENDER_SURFACE);
             notifyTunnelListeners();

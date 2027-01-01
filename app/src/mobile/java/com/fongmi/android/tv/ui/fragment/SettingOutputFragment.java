@@ -87,14 +87,14 @@ public class SettingOutputFragment extends BaseFragment {
     }
 
     private void setTunnel(View view) {
-        boolean hdrWasOn = VideoSetting.isHdrToSdrEnabled();
+        boolean hdrWasOn = VideoSetting.isAnyHdrToSdrEnabled();
         OutputSetting.putTunnel(!OutputSetting.isTunnel());
         if (OutputSetting.isTunnel() && hdrWasOn) Notify.show(R.string.player_tunnel_hdr_to_sdr_off);
         updateRenderAndTunnel();
     }
 
     private void updateRenderAndTunnel() {
-        if (VideoSetting.isHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
+        if (VideoSetting.isAnyHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
         mBinding.renderText.setText(renderModes[OutputSetting.getRender()]);
         mBinding.tunnelText.setText(Setting.getSwitch(OutputSetting.isTunnel()));
     }

@@ -27,19 +27,34 @@ public class VideoSetting {
         return Prefers.getBoolean("video_enabled");
     }
 
-    public static boolean isHdrToSdrEnabled() {
+    // HDR 转 SDR 分影视/直播两个开关；旧单开关 video_hdr_to_sdr 作为未迁移时的
+    // 两边默认值（旧开则两边都开），各自拨动后写各自新键，不再互相影响
+    public static boolean isHdrToSdrEnabled(boolean live) {
+        String key = live ? "video_hdr_to_sdr_live" : "video_hdr_to_sdr_vod";
+        if (Prefers.getPrefers().contains(key)) return Prefers.getBoolean(key);
         return Prefers.getBoolean("video_hdr_to_sdr");
     }
 
-    public static void putHdrToSdrEnabled(boolean enabled) {
-        if (isHdrToSdrEnabled() == enabled) {
+    public static boolean isAnyHdrToSdrEnabled() {
+        return isHdrToSdrEnabled(false) || isHdrToSdrEnabled(true);
+    }
+
+    public static void putHdrToSdrEnabled(boolean live, boolean enabled) {
+        if (isHdrToSdrEnabled(live) == enabled && Prefers.getPrefers().contains(live ? "video_hdr_to_sdr_live" : "video_hdr_to_sdr_vod")) {
             // 同值不重复写；但双开残留（备份恢复直写偏好）仍要解互斥
             if (enabled && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
             return;
         }
-        Prefers.put("video_hdr_to_sdr", enabled);
-        // 隧道直通绕过 GL 效果管线，与 HDR 转 SDR 不能同时生效：开转换自动关隧道
+        Prefers.put(live ? "video_hdr_to_sdr_live" : "video_hdr_to_sdr_vod", enabled);
+        // 隧道直通绕过 GL 效果管线，与 HDR 转 SDR 不能同时生效：开任一转换自动关隧道
         if (enabled) OutputSetting.putTunnel(false);
+    }
+
+    // 开隧道时影视/直播转换一并关（隧道是全局的，与任一转换都互斥）
+    public static void disableHdrToSdr() {
+        Prefers.put("video_hdr_to_sdr_vod", false);
+        Prefers.put("video_hdr_to_sdr_live", false);
+        Prefers.put("video_hdr_to_sdr", false);
     }
 
     public static int getPreset() {
@@ -143,7 +158,7 @@ public class VideoSetting {
     public static void reset() {
         putCustomProfile(VideoEffectProfile.off());
         Prefers.put("video_enabled", false);
-        Prefers.put("video_hdr_to_sdr", false);
+        disableHdrToSdr();
         Prefers.put("video_preset", VideoEffectPreset.NATURAL);
     }
 }

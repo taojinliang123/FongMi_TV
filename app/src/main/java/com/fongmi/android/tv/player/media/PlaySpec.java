@@ -175,6 +175,15 @@ public class PlaySpec {
         return danmakus.stream().filter(Danmaku::isSelected).findFirst().orElse(null);
     }
 
+    // 直播判定不靠流窗口（普通渐进流直播无直播窗口）：直播元数据带 station/TV_CHANNEL
+    // （回看 mediaType 改 VIDEO 但 station 保留），时移规格同样属直播
+    public boolean isLive() {
+        if (timeshift != null) return true;
+        if (metadata == null) return false;
+        return metadata.station != null && metadata.station.length() > 0
+                || metadata.mediaType != null && metadata.mediaType == MediaMetadata.MEDIA_TYPE_TV_CHANNEL;
+    }
+
     public MediaMetadata getMetadata() {
         return metadata;
     }

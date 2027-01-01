@@ -72,6 +72,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     private int retryGeneration;
     @Nullable private Runnable pendingRetry;
     private PlaySpec spec;
+    private boolean live;
     private PlaySpec preloadSpec;
     private MediaItem preloadItem;
     private boolean preloadAttached;
@@ -245,7 +246,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
     // 实际解码器/DRM 会话确知转换跑不了（落 FFmpeg/安全解码/DRM）而当前选的是 HDR 变体时，
     // 按实际判定重选 SDR 变体——初始选择的预测与实际不一致时在此纠正
     private void refreshIfConversionActuallyUnavailable() {
-        if (!VideoSetting.isHdrToSdrEnabled() || effect.supportsHdrToSdr()) return;
+        if (!VideoSetting.isHdrToSdrEnabled(live) || effect.supportsHdrToSdr()) return;
         refreshVideoSelection();
     }
 
@@ -371,7 +372,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
             return;
         }
         pendingVideoSelectionRefresh = false;
-        boolean conversion = VideoSetting.isHdrToSdrEnabled();
+        boolean conversion = VideoSetting.isHdrToSdrEnabled(live);
         if (selectedHdr != null) {
             boolean wantSdr = conversion || Boolean.FALSE.equals(ExoTrackSelector.displaySupportsHdr(selectedHdr));
             if (!wantSdr) return;
@@ -468,10 +469,18 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         subtitles.prepareForNewMedia();
     }
 
+    // 直播/影视上下文同步到效果层与轨道选择器（HDR 转 SDR 分开关）
+    private void setLiveContext(boolean live) {
+        this.live = live;
+        effect.setLive(live);
+        session.setLive(live);
+    }
+
     @Override
     public boolean setMediaItem(PlaySpec spec, long startPositionMs) {
         cancelPendingRetry();
         this.spec = spec;
+        setLiveContext(spec.isLive());
         this.endingMs = spec.getEnding();
         ffmpegRetried = false;
         decoderInitRetried = false;
@@ -575,6 +584,7 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
         ioRetried = false;
         behindLiveWindowRetries = 0;
         spec = preloadSpec;
+        setLiveContext(spec.isLive());
         endingMs = spec.getEnding();
         preloadSpec = null;
         preloadItem = null;

@@ -44,7 +44,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
 
     @Override
     protected void initView(Bundle savedInstanceState) {
-        if (VideoSetting.isHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
+        if (VideoSetting.isAnyHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
         setVisible();
         updateEngine();
         updateDecode();
@@ -53,7 +53,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.adblockText.setText(Setting.getSwitch(Setting.isAdblock()));
         mBinding.adblockEnhanceText.setText(Setting.getSwitch(Setting.isAdblockEnhance()));
         mBinding.autoSwitchText.setText(Setting.getSwitch(Setting.isAutoSwitchSource()));
-        mBinding.hdrToSdrText.setText(Setting.getSwitch(VideoSetting.isHdrToSdrEnabled()));
+        updateHdrToSdr();
         updateMagnet();
         mBinding.bufferText.setText(String.valueOf(PlayerSetting.getBuffer()));
         mBinding.backgroundText.setText(Setting.getSwitch(PlayerSetting.isBackgroundOn()));
@@ -68,7 +68,8 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.adblock.setOnClickListener(this::setAdblock);
         mBinding.adblockEnhance.setOnClickListener(this::setAdblockEnhance);
         mBinding.autoSwitch.setOnClickListener(this::setAutoSwitch);
-        mBinding.hdrToSdr.setOnClickListener(this::setHdrToSdr);
+        mBinding.hdrToSdrVod.setOnClickListener(view -> setHdrToSdr(false));
+        mBinding.hdrToSdrLive.setOnClickListener(view -> setHdrToSdr(true));
         mBinding.magnetEngine.setOnClickListener(view -> MagnetSettingDialogs.showEngine(this, this::updateMagnet));
         mBinding.magnetTrackerSubs.setOnClickListener(view -> MagnetSettingDialogs.showTrackerSubs(this));
         mBinding.magnetProxy.setOnClickListener(view -> MagnetSettingDialogs.showProxy(this));
@@ -85,10 +86,10 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         // 双列行回程对称：从右列（预载/后台）下行到整行后，上行回到来时的右列，
         // 不再固定回左列多走一步
         mBinding.output.setOnFocusChangeListener((view, hasFocus) -> {
-            if (hasFocus) mBinding.hdrToSdr.setNextFocusUpId(R.id.output);
+            if (hasFocus) mBinding.hdrToSdrVod.setNextFocusUpId(R.id.output);
         });
         mBinding.preload.setOnFocusChangeListener((view, hasFocus) -> {
-            if (hasFocus) mBinding.hdrToSdr.setNextFocusUpId(R.id.preload);
+            if (hasFocus) mBinding.hdrToSdrVod.setNextFocusUpId(R.id.preload);
         });
         mBinding.adblock.setOnFocusChangeListener((view, hasFocus) -> {
             if (hasFocus) {
@@ -106,11 +107,12 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         if (PlayerSetting.isBackgroundPiP()) PlayerSetting.putBackground(1);
         mBinding.parallel.setVisibility(exo ? View.VISIBLE : View.GONE);
         mBinding.buffer.setVisibility(exo ? View.VISIBLE : View.GONE);
-        mBinding.hdrToSdr.setVisibility(exo ? View.VISIBLE : View.GONE);
-        mBinding.output.setNextFocusDownId(exo ? R.id.hdrToSdr : R.id.adblock);
-        mBinding.preload.setNextFocusDownId(exo ? R.id.hdrToSdr : R.id.background);
-        mBinding.adblock.setNextFocusUpId(exo ? R.id.hdrToSdr : R.id.output);
-        mBinding.background.setNextFocusUpId(exo ? R.id.hdrToSdr : R.id.preload);
+        mBinding.hdrToSdrVod.setVisibility(exo ? View.VISIBLE : View.GONE);
+        mBinding.hdrToSdrLive.setVisibility(exo ? View.VISIBLE : View.GONE);
+        mBinding.output.setNextFocusDownId(exo ? R.id.hdrToSdrVod : R.id.adblock);
+        mBinding.preload.setNextFocusDownId(exo ? R.id.hdrToSdrVod : R.id.background);
+        mBinding.adblock.setNextFocusUpId(exo ? R.id.hdrToSdrLive : R.id.output);
+        mBinding.background.setNextFocusUpId(exo ? R.id.hdrToSdrLive : R.id.preload);
         mBinding.mpvConf.setVisibility(View.GONE);
         mBinding.decode.setNextFocusDownId(exo ? R.id.parallel : R.id.output);
         mBinding.output.setNextFocusUpId(exo ? R.id.parallel : R.id.decode);
@@ -252,12 +254,18 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.adblockEnhanceText.setText(Setting.getSwitch(Setting.isAdblockEnhance()));
     }
 
-    // 与画质面板高级页同一开关：开转换自动关隧道（VideoSetting 内互斥），播放中经偏好监听即时生效
-    private void setHdrToSdr(View view) {
+    // 影视/直播分开两开关，与画质面板高级页对应当前上下文那一个：开转换自动关隧道
+    // （VideoSetting 内互斥），播放中经偏好监听即时生效
+    private void setHdrToSdr(boolean live) {
         boolean tunnelWasOn = OutputSetting.isTunnel();
-        VideoSetting.putHdrToSdrEnabled(!VideoSetting.isHdrToSdrEnabled());
-        if (VideoSetting.isHdrToSdrEnabled() && tunnelWasOn) Notify.show(R.string.player_hdr_to_sdr_tunnel_off);
-        mBinding.hdrToSdrText.setText(Setting.getSwitch(VideoSetting.isHdrToSdrEnabled()));
+        VideoSetting.putHdrToSdrEnabled(live, !VideoSetting.isHdrToSdrEnabled(live));
+        if (VideoSetting.isHdrToSdrEnabled(live) && tunnelWasOn) Notify.show(R.string.player_hdr_to_sdr_tunnel_off);
+        updateHdrToSdr();
+    }
+
+    private void updateHdrToSdr() {
+        mBinding.hdrToSdrVodText.setText(Setting.getSwitch(VideoSetting.isHdrToSdrEnabled(false)));
+        mBinding.hdrToSdrLiveText.setText(Setting.getSwitch(VideoSetting.isHdrToSdrEnabled(true)));
     }
 
     private void setAutoSwitch(View view) {
@@ -287,11 +295,11 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
     protected void onResume() {
         super.onResume();
         if (mBinding != null) {
-            if (VideoSetting.isHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
+            if (VideoSetting.isAnyHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
             updateEngine();
             updateDecode();
             setVisible();
-            mBinding.hdrToSdrText.setText(Setting.getSwitch(VideoSetting.isHdrToSdrEnabled()));
+            updateHdrToSdr();
         }
     }
 }

@@ -48,6 +48,7 @@ final class ExoPlayerSession {
     private final boolean decoderPrewarmingEnabled;
     private final ExoPlayer player;
 
+    private boolean live;
     private boolean audioPassThrough;
     private @DolbyVisionPolicy.Mode int dolbyVisionPolicy;
     private final DecodeMode appliedAudioMode;
@@ -94,6 +95,11 @@ final class ExoPlayerSession {
         audioPassThrough = enabled;
     }
 
+    void setLive(boolean live) {
+        this.live = live;
+        for (ExoTrackSelector selector : trackSelectors) selector.setLive(live);
+    }
+
     void setTunnelingEnabled(boolean enabled) {
         for (ExoTrackSelector selector : trackSelectors) selector.setParameters(selector.buildUponParameters().setTunnelingEnabled(enabled).build());
     }
@@ -120,6 +126,7 @@ final class ExoPlayerSession {
 
     private ExoTrackSelector createTrackSelector() {
         ExoTrackSelector selector = new ExoTrackSelector(App.get());
+        selector.setLive(live);
         ExoUtil.configureTrackSelector(selector);
         trackSelectors.add(selector);
         return selector;

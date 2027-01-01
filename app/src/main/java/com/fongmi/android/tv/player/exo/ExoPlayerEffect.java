@@ -51,6 +51,12 @@ public final class ExoPlayerEffect implements PlayerEffect {
     // 本会话实际构建的视频解码模式（引擎构造时注入）：FFmpeg 预判按它判定，
     // 不读实时设置——缓冲期切模式在重建完成前不改变正在跑的渲染器集
     private DecodeMode appliedVideoMode = DecodeMode.AUTO;
+    // 当前条目属直播还是影视（引擎起播时注入）：HDR 转 SDR 分开关按此取对应值
+    private boolean live;
+
+    void setLive(boolean live) {
+        this.live = live;
+    }
     private boolean previewVideoEffect;
     private boolean previewAudioEffect;
     private boolean audioEffectFailed;
@@ -468,7 +474,7 @@ public final class ExoPlayerEffect implements PlayerEffect {
 
     @Override
     public boolean hasHdrToSdrContent() {
-        if (!VideoSetting.isHdrToSdrEnabled()) return false;
+        if (!VideoSetting.isHdrToSdrEnabled(live)) return false;
         if (!supportsHdrToSdr() || OutputSetting.isTunnelingEnabled()) return false;
         for (Format format : candidateVideoFormats()) if (HdrFormats.isHdr(format)) return true;
         return false;
@@ -478,7 +484,7 @@ public final class ExoPlayerEffect implements PlayerEffect {
     // 避免用户以为开关没生效。已选 HDR 时 hasHdrToSdrContent 为真，不走此提示
     @Override
     public boolean isSdrVariantSelected() {
-        if (player == null || !VideoSetting.isHdrToSdrEnabled() || hasHdrToSdrContent()) return false;
+        if (player == null || !VideoSetting.isHdrToSdrEnabled(live) || hasHdrToSdrContent()) return false;
         Format selectedSdr = null;
         for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
             if (group.getType() != C.TRACK_TYPE_VIDEO) continue;

@@ -70,7 +70,7 @@ public class Backup {
         // 恢复直写偏好绕过设置入口的互斥：隧道+HDR 转 SDR 双开立即解（以转换为准关隧道）。
         // 本方法在后台线程执行，putTunnel 及其播放器同步切回主线程
         App.post(() -> {
-            if (VideoSetting.isHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
+            if (VideoSetting.isAnyHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
         });
     }
 

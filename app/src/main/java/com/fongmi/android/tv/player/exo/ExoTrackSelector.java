@@ -55,8 +55,16 @@ final class ExoTrackSelector extends DefaultTrackSelector {
     private static final Map<String, Boolean> PLATFORM_SUPPORT_CACHE = new ConcurrentHashMap<>();
     private static final int PLATFORM_SUPPORT_CACHE_MAX = 256;
 
+    // 当前条目属直播还是影视（会话在起播时注入）：HDR 转 SDR 分开关按此取对应值；
+    // 预载选择器同会话注入（预载只发生在影视，值一致）
+    private volatile boolean live;
+
     ExoTrackSelector(Context context) {
         super(context);
+    }
+
+    void setLive(boolean live) {
+        this.live = live;
     }
 
     /** HDR 转 SDR 开关变化后重跑选择（调用方已确认存在可换的 SDR 变体，避免无谓重选）。 */
@@ -79,7 +87,7 @@ final class ExoTrackSelector extends DefaultTrackSelector {
             if (HdrFormats.isHdr(format) && (hdrFormat == null || bitrateOf(format) > bitrateOf(hdrFormat))) hdrFormat = format;
         }
         if (hdrFormat == null) return selected;
-        boolean conversion = VideoSetting.isHdrToSdrEnabled();
+        boolean conversion = VideoSetting.isHdrToSdrEnabled(live);
         if (!conversion && !Boolean.FALSE.equals(displaySupportsHdr(hdrFormat))) return selected;
         // SDR 变体先在已选渲染器找，没有再跨渲染器找（HDR/SDR 分属 MediaCodec/FFmpeg 渲染器时也能换）
         Pair<TrackGroup, int[]> sdr = findBestSdr(mappedTrackInfo, rendererFormatSupports, selected.second, params, hdrFormat);

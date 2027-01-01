@@ -123,14 +123,15 @@ public class PlayerManager implements ParseCallback {
     private static WeakReference<PlayerManager> activeManager;
     // 播放中偏好被外部改写（备份恢复直写等）时立即解隧道+HDR 双开并同步运行时
     private final SharedPreferences.OnSharedPreferenceChangeListener preferenceListener = (prefs, key) -> {
-        if (!"video_hdr_to_sdr".equals(key) && !"output_tunnel".equals(key) && !"output_render".equals(key)) return;
+        if (!"video_hdr_to_sdr".equals(key) && !"video_hdr_to_sdr_vod".equals(key) && !"video_hdr_to_sdr_live".equals(key) && !"output_tunnel".equals(key) && !"output_render".equals(key)) return;
         // 偏好回调在写偏好线程（备份恢复可能在后台线程）：播放器调用切回主线程，避免跨线程调播放器
         App.post(() -> {
             if (isReleased()) return;
             resolveTunnelHdrConflict();
             syncTunnelingRuntime();
             // HDR 转 SDR 开关变化：混合 HDR/SDR 变体组按新偏好重选（开=选 SDR 变体，关=恢复官方偏好）
-            if ("video_hdr_to_sdr".equals(key) && isActiveManager() && engine instanceof ExoPlayerEngine exo) exo.refreshVideoSelection();
+            boolean hdrKey = "video_hdr_to_sdr".equals(key) || (isLiveContext() ? "video_hdr_to_sdr_live" : "video_hdr_to_sdr_vod").equals(key);
+            if (hdrKey && isActiveManager() && engine instanceof ExoPlayerEngine exo) exo.refreshVideoSelection();
             refreshVideoSetting();
         });
     };
@@ -160,7 +161,17 @@ public class PlayerManager implements ParseCallback {
     // 双开解互斥：持久化关隧道，运行时经隧道监听同步选择器（引擎未建时仅清持久化）；
     // 不可用引擎（IJK/FFmpeg/DRM）下同样清持久化双开。播放绑定/起播/引擎构建前调用
     private void resolveTunnelHdrConflict() {
-        if (VideoSetting.isHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
+        if (VideoSetting.isAnyHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
+    }
+
+    // 当前播放属直播还是影视（HDR 转 SDR 分开关判定）：规格元数据为准，
+    // 时移/直播窗口兜底（普通渐进流直播靠元数据 station 识别）
+    public boolean isLiveContext() {
+        return spec != null && spec.isLive() || timeshift.isActive() || player != null && player.isCurrentMediaItemLive();
+    }
+
+    public boolean isHdrToSdrEnabled() {
+        return VideoSetting.isHdrToSdrEnabled(isLiveContext());
     }
 
     // 持久化隧道值同步到运行时选择器（输出设置页后台改隧道、双开解互斥共用）；
@@ -496,7 +507,7 @@ public class PlayerManager implements ParseCallback {
     public void setHdrToSdrEnabled(boolean enabled) {
         // 与隧道互斥：开转换先关隧道（运行时+持久化），再开转换并立即挂效果
         if (enabled && OutputSetting.isTunnelingEnabled()) setTunnelingEnabled(false);
-        VideoSetting.putHdrToSdrEnabled(enabled);
+        VideoSetting.putHdrToSdrEnabled(isLiveContext(), enabled);
         refreshVideoSetting();
     }
 

@@ -147,8 +147,9 @@ final class VideoSettingPanel implements Player.Listener {
     private void syncSwitches() {
         binding.tunnel.setOnCheckedChangeListener(null);
         binding.hdrToSdr.setOnCheckedChangeListener(null);
-        binding.tunnel.setChecked(OutputSetting.isTunnel() && !VideoSetting.isHdrToSdrEnabled()); // 双开残留时按互斥口径显示，不双显开
-        binding.hdrToSdr.setChecked(VideoSetting.isHdrToSdrEnabled());
+        binding.tunnel.setChecked(OutputSetting.isTunnel() && !VideoSetting.isAnyHdrToSdrEnabled()); // 双开残留时按互斥口径显示，不双显开
+        binding.hdrToSdr.setChecked(player.isHdrToSdrEnabled());
+        binding.hdrToSdrLabel.setText(player.isLiveContext() ? R.string.player_hdr_to_sdr_live : R.string.player_hdr_to_sdr_vod);
         binding.tunnel.setOnCheckedChangeListener(this::onTunnelChanged);
         binding.hdrToSdr.setOnCheckedChangeListener(this::onHdrToSdrChanged);
     }
@@ -181,7 +182,7 @@ final class VideoSettingPanel implements Player.Listener {
             syncSwitches();
             return;
         }
-        boolean hdrWasOn = VideoSetting.isHdrToSdrEnabled();
+        boolean hdrWasOn = VideoSetting.isAnyHdrToSdrEnabled();
         player.setTunnelingEnabled(enabled); // 开隧道自动关 HDR 转 SDR（互斥）
         if (enabled && hdrWasOn) Notify.show(R.string.player_tunnel_hdr_to_sdr_off);
         updateControls();
@@ -264,7 +265,7 @@ final class VideoSettingPanel implements Player.Listener {
     }
 
     private void resetAdvancedSettings() {
-        if (VideoSetting.isHdrToSdrEnabled()) player.setHdrToSdrEnabled(false);
+        if (player.isHdrToSdrEnabled()) player.setHdrToSdrEnabled(false);
         if (OutputSetting.isTunnel()) player.setTunnelingEnabled(false);
         if (OutputSetting.getDolbyVisionPolicy() != DolbyVisionPolicy.AUTO) {
             refreshEventSource();
@@ -372,7 +373,7 @@ final class VideoSettingPanel implements Player.Listener {
         applyEnabled(binding.hdrToSdrRow, hdrSupported);
         String hdrError = hdrSupported ? null : joinErrors(player.getHdrToSdrErrors());
         // 已选 SDR 变体时转换无事可做，提示已选 SDR 变体，避免以为开关没生效
-        if (hdrError == null && VideoSetting.isHdrToSdrEnabled() && player.isSdrVariantSelected()) {
+        if (hdrError == null && player.isHdrToSdrEnabled() && player.isSdrVariantSelected()) {
             hdrError = binding.getRoot().getContext().getString(R.string.player_hdr_to_sdr_sdr_variant);
         }
         binding.hdrToSdrUnsupported.setVisibility(hdrError != null ? View.VISIBLE : View.GONE);

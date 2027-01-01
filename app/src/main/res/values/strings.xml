@@ -421,6 +421,8 @@
     <string name="player_magnet_param_hint">Range %1$d-%2$d</string>
     <string name="player_tunnel">Tunnel mode</string>
     <string name="player_hdr_to_sdr">HDR to SDR (experimental)</string>
+    <string name="player_hdr_to_sdr_vod">VOD HDR to SDR (experimental)</string>
+    <string name="player_hdr_to_sdr_live">Live HDR to SDR (experimental)</string>
     <string name="player_buffer">Buffer time</string>
     <string name="player_output_setting">Output settings</string>
     <string name="player_preload_setting">Preload setting</string>

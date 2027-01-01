@@ -49,7 +49,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     @Override
     protected void initView() {
         // 旧版本/备份双开残留：显示前先解互斥，不再双显「开」等下次构造播放器
-        if (VideoSetting.isHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
+        if (VideoSetting.isAnyHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
         setVisible();
         updateEngine();
         updateDecode();
@@ -58,7 +58,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.adblockEnhanceText.setText(Setting.getSwitch(Setting.isAdblockEnhance()));
         mBinding.adblockEnhance.setVisibility(Setting.isAdblock() ? View.VISIBLE : View.GONE);
         mBinding.autoSwitchText.setText(Setting.getSwitch(Setting.isAutoSwitchSource()));
-        mBinding.hdrToSdrText.setText(Setting.getSwitch(VideoSetting.isHdrToSdrEnabled()));
+        updateHdrToSdr();
         updateMagnet();
         mBinding.bufferText.setText(String.valueOf(PlayerSetting.getBuffer()));
         mBinding.backgroundText.setText((background = ResUtil.getStringArray(R.array.select_background))[PlayerSetting.getBackground()]);
@@ -73,7 +73,8 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.adblock.setOnClickListener(this::setAdblock);
         mBinding.adblockEnhance.setOnClickListener(this::setAdblockEnhance);
         mBinding.autoSwitch.setOnClickListener(this::setAutoSwitch);
-        mBinding.hdrToSdr.setOnClickListener(this::setHdrToSdr);
+        mBinding.hdrToSdrVod.setOnClickListener(view -> setHdrToSdr(false));
+        mBinding.hdrToSdrLive.setOnClickListener(view -> setHdrToSdr(true));
         mBinding.magnetEngine.setOnClickListener(view -> MagnetSettingDialogs.showEngine(requireActivity(), this::updateMagnet));
         mBinding.magnetTrackerSubs.setOnClickListener(view -> MagnetSettingDialogs.showTrackerSubs(requireActivity()));
         mBinding.magnetProxy.setOnClickListener(view -> MagnetSettingDialogs.showProxy(requireActivity()));
@@ -94,7 +95,8 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.mpvConf.setVisibility(View.GONE);
         mBinding.parallel.setVisibility(exo ? View.VISIBLE : View.GONE);
         mBinding.buffer.setVisibility(exo ? View.VISIBLE : View.GONE);
-        mBinding.hdrToSdr.setVisibility(exo ? View.VISIBLE : View.GONE);
+        mBinding.hdrToSdrVod.setVisibility(exo ? View.VISIBLE : View.GONE);
+        mBinding.hdrToSdrLive.setVisibility(exo ? View.VISIBLE : View.GONE);
     }
 
     private void setEngine(View view) {
@@ -189,12 +191,18 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.adblockEnhanceText.setText(Setting.getSwitch(Setting.isAdblockEnhance()));
     }
 
-    // 与画质面板高级页同一开关：开转换自动关隧道（VideoSetting 内互斥），播放中经偏好监听即时生效
-    private void setHdrToSdr(View view) {
+    // 影视/直播分开两开关，与画质面板高级页对应当前上下文那一个：开转换自动关隧道
+    // （VideoSetting 内互斥），播放中经偏好监听即时生效
+    private void setHdrToSdr(boolean live) {
         boolean tunnelWasOn = OutputSetting.isTunnel();
-        VideoSetting.putHdrToSdrEnabled(!VideoSetting.isHdrToSdrEnabled());
-        if (VideoSetting.isHdrToSdrEnabled() && tunnelWasOn) Notify.show(R.string.player_hdr_to_sdr_tunnel_off);
-        mBinding.hdrToSdrText.setText(Setting.getSwitch(VideoSetting.isHdrToSdrEnabled()));
+        VideoSetting.putHdrToSdrEnabled(live, !VideoSetting.isHdrToSdrEnabled(live));
+        if (VideoSetting.isHdrToSdrEnabled(live) && tunnelWasOn) Notify.show(R.string.player_hdr_to_sdr_tunnel_off);
+        updateHdrToSdr();
+    }
+
+    private void updateHdrToSdr() {
+        mBinding.hdrToSdrVodText.setText(Setting.getSwitch(VideoSetting.isHdrToSdrEnabled(false)));
+        mBinding.hdrToSdrLiveText.setText(Setting.getSwitch(VideoSetting.isHdrToSdrEnabled(true)));
     }
 
     private void setAutoSwitch(View view) {
