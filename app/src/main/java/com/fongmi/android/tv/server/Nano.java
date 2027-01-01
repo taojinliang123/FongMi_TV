@@ -24,7 +24,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ArrayBlockingQueue;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -57,29 +59,43 @@ public class Nano extends NanoHTTPD {
     }
 
     private static final class BoundedRunner implements AsyncRunner {
+        // SynchronousQueue：并发超过核心数立即扩容到上限（带队列时队列未满不扩容，
+        // 实际只有 8 并发，投屏代理+本地流+爬虫会互相排队）；超上限直接关连接
         private final ThreadPoolExecutor executor = new ThreadPoolExecutor(
-                8, 96, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(128),
+                8, 96, 30, TimeUnit.SECONDS, new SynchronousQueue<>(),
                 runnable -> {
                     Thread thread = new Thread(runnable, "nano-httpd");
                     thread.setDaemon(true);
                     return thread;
                 });
+        private final Set<ClientHandler> handlers = ConcurrentHashMap.newKeySet();
+
+        BoundedRunner() {
+            executor.allowCoreThreadTimeOut(true);
+        }
 
         @Override
         public void exec(ClientHandler clientHandler) {
+            handlers.add(clientHandler);
             try {
                 executor.execute(clientHandler);
             } catch (RejectedExecutionException e) {
+                handlers.remove(clientHandler);
                 clientHandler.close();
             }
         }
 
         @Override
         public void closed(ClientHandler clientHandler) {
+            handlers.remove(clientHandler);
         }
 
         @Override
         public void closeAll() {
+            // 先关已连接 socket 终止在途连接，再停线程池（只 shutdownNow 唤不醒
+            // 阻塞在 socket 读写的连接线程，stop 后连接不终止）
+            for (ClientHandler handler : handlers) handler.close();
+            handlers.clear();
             executor.shutdownNow();
         }
     }

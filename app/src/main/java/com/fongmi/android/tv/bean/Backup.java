@@ -60,10 +60,18 @@ public class Backup {
         AppDatabase.get().getKeepDao().insertOrUpdate(getKeep());
         AppDatabase.get().getConfigDao().insertOrUpdate(getConfig());
         AppDatabase.get().getHistoryDao().insertOrUpdate(getHistory());
-        for (Map.Entry<String, ?> entry : getPrefers().entrySet()) Prefers.put(entry.getKey(), entry.getValue());
-        // 恢复直写偏好绕过设置入口的互斥：隧道+HDR 转 SDR 双开立即解（以转换为准关隧道），
-        // putTunnel 通知正在播放的 PlayerManager 同步运行时，不等下次绑定/起播
-        if (VideoSetting.isHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
+        // 单条偏好写入失败（如监听方异常）不得中断整个恢复
+        for (Map.Entry<String, ?> entry : getPrefers().entrySet()) {
+            try {
+                Prefers.put(entry.getKey(), entry.getValue());
+            } catch (RuntimeException ignored) {
+            }
+        }
+        // 恢复直写偏好绕过设置入口的互斥：隧道+HDR 转 SDR 双开立即解（以转换为准关隧道）。
+        // 本方法在后台线程执行，putTunnel 及其播放器同步切回主线程
+        App.post(() -> {
+            if (VideoSetting.isHdrToSdrEnabled() && OutputSetting.isTunnel()) OutputSetting.putTunnel(false);
+        });
     }
 
     public List<Site> getSite() {

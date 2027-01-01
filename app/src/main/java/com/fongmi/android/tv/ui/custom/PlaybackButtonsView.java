@@ -66,7 +66,8 @@ public final class PlaybackButtonsView extends LinearLayout implements SharedPre
 
     @Override
     public void onSharedPreferenceChanged(SharedPreferences preferences, String key) {
-        if (PlaybackScripts.PREFERENCE_KEY.equals(key)) refresh();
+        // 偏好回调可能在后台线程（备份恢复）：刷 UI 切回主线程
+        if (PlaybackScripts.PREFERENCE_KEY.equals(key)) post(this::refresh);
     }
 
     private void refresh() {

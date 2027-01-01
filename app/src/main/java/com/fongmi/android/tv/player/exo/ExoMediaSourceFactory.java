@@ -173,15 +173,23 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
 
     private static boolean isManifest(MediaItem mediaItem) {
         String mimeType = mediaItem.localConfiguration.mimeType;
-        if (MimeTypes.APPLICATION_M3U8.equals(mimeType) || MimeTypes.APPLICATION_MPD.equals(mimeType)) return true;
+        if (mimeType != null) {
+            String mime = mimeType.toLowerCase(java.util.Locale.ROOT).split(";", 2)[0].trim();
+            if (mime.equals(MimeTypes.APPLICATION_M3U8) || mime.equals(MimeTypes.APPLICATION_MPD)
+                    || mime.equals("application/x-mpegurl") || mime.equals("application/vnd.apple.mpegurl")
+                    || mime.equals("audio/mpegurl") || mime.equals("audio/x-mpegurl")
+                    || mime.equals("application/dash+xml") || mime.equals("video/vnd.mpeg.dash.mpd")
+                    || mime.equals("application/vnd.ms-sstr+xml")) return true;
+        }
         android.net.Uri uri = mediaItem.localConfiguration.uri;
         if (uri == null) return false;
         int type = Util.inferContentType(uri);
-        if (type == C.CONTENT_TYPE_HLS || type == C.CONTENT_TYPE_DASH) return true;
+        if (type == C.CONTENT_TYPE_HLS || type == C.CONTENT_TYPE_DASH || type == C.CONTENT_TYPE_SS) return true;
         String path = uri.getPath();
         if (path == null) return false;
         String lower = path.toLowerCase(java.util.Locale.ROOT);
-        return lower.contains(".m3u8") || lower.contains(".mpd");
+        return lower.contains(".m3u8") || lower.contains(".mpd") || lower.endsWith(".m3u")
+                || lower.contains(".ism/manifest") || lower.contains(".isml/manifest");
     }
 
     /**
@@ -211,7 +219,8 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
         DefaultSubtitleParserFactory parsers = new DefaultSubtitleParserFactory();
         if (mediaItem.localConfiguration != null) {
             for (MediaItem.SubtitleConfiguration subtitle : mediaItem.localConfiguration.subtitleConfigurations) {
-                sources.add(createSidecarSource(subtitle, dataSourceFactory, parsers));
+                MediaSource sidecar = createSidecarSource(subtitle, dataSourceFactory, parsers);
+                if (sidecar != null) sources.add(sidecar);
             }
         }
         MediaSource merged = sources.size() == 1 ? video : new MergingMediaSource(sources.toArray(new MediaSource[0]));
@@ -224,15 +233,46 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
     // 并非公开接口，0.21.0 包里不存在）：Format 沿用字幕配置，官方 SubtitleExtractor 解析。
     // ASS 别名/无 mime 时归一为 TEXT_SSA，保证解析器找得到；加载错误策略用工厂默认，
     // 与主链 DefaultMediaSourceFactory 一致。
+    @Nullable
     private static MediaSource createSidecarSource(MediaItem.SubtitleConfiguration subtitle, DataSource.Factory dataSourceFactory, DefaultSubtitleParserFactory parsers) {
-        String mimeType = isAssSubtitle(subtitle) ? MimeTypes.TEXT_SSA : subtitle.mimeType;
+        String mimeType = normalizeSubtitleMime(subtitle);
         Format format = new Format.Builder().setId(subtitle.id).setSampleMimeType(mimeType)
                 .setLanguage(subtitle.language).setLabel(subtitle.label).setSelectionFlags(subtitle.selectionFlags)
                 .setRoleFlags(subtitle.roleFlags).setSubsampleOffsetUs(0).build();
+        // 异形/不支持的 mime 直接跳过该外挂字幕，不抛异常炸掉整个 FFmpeg 兜底起播
+        if (!parsers.supportsFormat(format)) return null;
         ExtractorsFactory extractors = () -> new Extractor[]{new SubtitleExtractor(parsers.create(format), format)};
         return new ProgressiveMediaSource.Factory(dataSourceFactory, extractors)
                 .setLoadOnlySelectedTracks(false)
                 .createMediaSource(MediaItem.fromUri(subtitle.uri));
+    }
+
+    // 外挂字幕 mime 归一：srt/vtt/ttml 等异形写法映射到官方解析器认的 mime，
+    // 无 mime/通用 mime 时按地址后缀判，仍判不出时默认 SubRip
+    private static String normalizeSubtitleMime(MediaItem.SubtitleConfiguration subtitle) {
+        if (isAssSubtitle(subtitle)) return MimeTypes.TEXT_SSA;
+        String mime = subtitle.mimeType == null ? "" : subtitle.mimeType.toLowerCase(java.util.Locale.ROOT).split(";", 2)[0].trim();
+        switch (mime) {
+            case MimeTypes.APPLICATION_SUBRIP, "application/srt", "text/srt", "application/x-subrip", "text/x-srt" -> {
+                return MimeTypes.APPLICATION_SUBRIP;
+            }
+            case MimeTypes.TEXT_VTT, "application/vtt", "text/webvtt" -> {
+                return MimeTypes.TEXT_VTT;
+            }
+            case MimeTypes.APPLICATION_TTML, "application/ttml+xml", "text/ttml" -> {
+                return MimeTypes.APPLICATION_TTML;
+            }
+            case MimeTypes.APPLICATION_MP4VTT, MimeTypes.APPLICATION_MP4CEA608 -> {
+                return mime;
+            }
+            default -> {
+            }
+        }
+        if (!mime.isEmpty() && !mime.equals("application/octet-stream") && !mime.equals("text/plain")) return mime;
+        String uri = subtitle.uri == null ? "" : subtitle.uri.toString().toLowerCase(java.util.Locale.ROOT).split("[?#]", 2)[0];
+        if (uri.endsWith(".vtt")) return MimeTypes.TEXT_VTT;
+        if (uri.endsWith(".ttml") || uri.endsWith(".dfxp") || uri.endsWith(".xml")) return MimeTypes.APPLICATION_TTML;
+        return MimeTypes.APPLICATION_SUBRIP;
     }
 
     // ASS 判定不只认 text/x-ssa 精确匹配：带参数 mime（text/x-ssa; charset=...）、

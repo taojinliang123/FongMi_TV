@@ -454,10 +454,42 @@ public class CastProxy implements Process {
         return registrable(a).equals(registrable(b));
     }
 
+    // 常见二级公共后缀：example.co.uk 的可注册域是三段，只取后两段会把
+    // a.co.uk 与 b.co.uk 判同站、把 Cookie/Authorization 带到异站
+    private static final java.util.Set<String> SECOND_LEVEL_SUFFIXES = java.util.Set.of(
+            "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "net.uk",
+            "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "ac.cn",
+            "com.tw", "org.tw", "net.tw", "com.hk", "org.hk", "net.hk",
+            "com.au", "net.au", "org.au", "co.jp", "or.jp", "ne.jp", "ac.jp",
+            "co.kr", "or.kr", "ne.kr", "com.br", "com.mx", "co.in", "com.in",
+            "com.sg", "com.my", "co.nz", "org.nz", "com.ar", "com.co",
+            "com.pe", "com.vn", "com.ph", "com.tr", "co.za", "com.ng",
+            "com.pk", "com.bd", "com.eg", "com.sa", "com.ae", "co.id",
+            "com.th", "co.th", "com.ua", "com.pl", "co.il", "com.kh");
+
     private static String registrable(String host) {
+        String normalized = host.endsWith(".") ? host.substring(0, host.length() - 1) : host;
+        // IP 主机（v4/v6）本身就是站点，不同 IP 永不同站
+        if (isIpHost(normalized)) return normalized;
+        String[] parts = normalized.split("\\.");
+        if (parts.length <= 2) return normalized;
+        String lastTwo = parts[parts.length - 2] + "." + parts[parts.length - 1];
+        if (SECOND_LEVEL_SUFFIXES.contains(lastTwo) && parts.length > 3) {
+            return parts[parts.length - 3] + "." + lastTwo;
+        }
+        if (SECOND_LEVEL_SUFFIXES.contains(lastTwo)) return normalized;
+        return lastTwo;
+    }
+
+    private static boolean isIpHost(String host) {
+        if (host.contains(":")) return true;
         String[] parts = host.split("\\.");
-        if (parts.length <= 2) return host;
-        return parts[parts.length - 2] + "." + parts[parts.length - 1];
+        if (parts.length != 4) return false;
+        for (String part : parts) {
+            if (part.isEmpty() || part.length() > 3) return false;
+            for (int i = 0; i < part.length(); i++) if (!Character.isDigit(part.charAt(i))) return false;
+        }
+        return true;
     }
 
     private static final class SlotInputStream extends FilterInputStream {

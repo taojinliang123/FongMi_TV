@@ -1,5 +1,8 @@
 package com.fongmi.android.tv.setting;
 
+import android.os.Looper;
+
+import com.fongmi.android.tv.App;
 import com.github.catvod.utils.Prefers;
 
 import java.util.List;
@@ -11,7 +14,8 @@ public class OutputSetting {
     public static final int RENDER_TEXTURE = 1;
 
     // 隧道运行时同步监听（PlayerManager 注册）：输出设置页改隧道也要立即作用到正在播放的引擎，
-    // 不能只改持久化等下次重建。回调在调用 putTunnel/putRender 的线程执行（均为 UI 线程）
+    // 不能只改持久化等下次重建。监听方会调播放器，回调统一切主线程（备份恢复在后台
+    // 线程直写偏好/putTunnel 时不在后台线程碰播放器）
     private static final List<Runnable> TUNNEL_LISTENERS = new CopyOnWriteArrayList<>();
 
     public static void addTunnelListener(Runnable listener) {
@@ -27,19 +31,25 @@ public class OutputSetting {
     private static int tunnelBatchDepth;
     private static boolean tunnelNotifyPending;
 
-    private static void notifyTunnelListeners() {
+    private static synchronized void notifyTunnelListeners() {
         if (tunnelBatchDepth > 0) {
             tunnelNotifyPending = true;
             return;
         }
-        for (Runnable listener : TUNNEL_LISTENERS) listener.run();
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            for (Runnable listener : TUNNEL_LISTENERS) listener.run();
+        } else {
+            App.post(() -> {
+                for (Runnable listener : TUNNEL_LISTENERS) listener.run();
+            });
+        }
     }
 
-    private static void beginTunnelBatch() {
+    private static synchronized void beginTunnelBatch() {
         tunnelBatchDepth++;
     }
 
-    private static void endTunnelBatch() {
+    private static synchronized void endTunnelBatch() {
         if (--tunnelBatchDepth == 0 && tunnelNotifyPending) {
             tunnelNotifyPending = false;
             notifyTunnelListeners();

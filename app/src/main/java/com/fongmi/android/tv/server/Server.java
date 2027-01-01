@@ -26,7 +26,7 @@ public class Server {
         return service;
     }
 
-    public void setService(PlaybackService service) {
+    public synchronized void setService(PlaybackService service) {
         this.service = service;
     }
 
@@ -75,25 +75,29 @@ public class Server {
     }
 
     public void releaseKeepAlive() {
-        PlaybackService expectedService;
-        Nano expectedNano;
+        Nano toStop = null;
         synchronized (this) {
             if (keepAlive > 0) keepAlive--;
             if (keepAlive > 0 || !stopDeferred) return;
-            expectedService = deferredService;
-            expectedNano = deferredNano;
+            PlaybackService expectedService = deferredService;
+            Nano expectedNano = deferredNano;
             stopDeferred = false;
             deferredService = null;
             deferredNano = null;
+            // 判定与状态变更在同一临界区完成：新页面注册（setService/start 均同步）
+            // 不可能插在判定与停服之间被误停
+            if (service == expectedService && nano == expectedNano) {
+                LogSession.get().stop();
+                service = null;
+                nano = null;
+                toStop = expectedNano;
+            } else if (expectedNano != null && expectedNano != nano) {
+                // 已被新页面接管的是新 server；旧 server 无人停会常驻，单独停旧的
+                toStop = expectedNano;
+            }
+            // expectedNano == nano（新页面复用同一 server）时不停车，归新页面所有
         }
-        // The deferred stop belongs to the page that requested it. If a
-        // new playback page has since registered its service (e.g. the
-        // user re-entered and stopped the cast from there), stopping now
-        // would kill the new page's service/server before local resume.
-        synchronized (this) {
-            if (service != expectedService || nano != expectedNano) return;
-        }
-        stop();
+        if (toStop != null) Task.execute(toStop::stop);
     }
 
     public synchronized void stop() {
