@@ -3,6 +3,7 @@ package com.fongmi.android.tv.player.exo;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
+import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.util.Util;
@@ -24,9 +25,11 @@ import androidx.media3.exoplayer.source.MergingMediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaExtractor;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.exoplayer.source.preload.MediaSourceFactorySupplier;
-import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy;
 import androidx.media3.extractor.DefaultExtractorsFactory;
+import androidx.media3.extractor.Extractor;
+import androidx.media3.extractor.ExtractorsFactory;
+import androidx.media3.extractor.text.SubtitleExtractor;
 import androidx.media3.extractor.ts.TsExtractor;
 import androidx.media3.extractor.text.DefaultSubtitleParserFactory;
 
@@ -208,16 +211,28 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
         DefaultSubtitleParserFactory parsers = new DefaultSubtitleParserFactory();
         if (mediaItem.localConfiguration != null) {
             for (MediaItem.SubtitleConfiguration subtitle : mediaItem.localConfiguration.subtitleConfigurations) {
-                // createSidecarSource/withPublicMediaItem 是 NextLib 内部接口（无公开等价物），
-                // 升级 NextLib 时需核对签名；DRM 参数传 null 因兜底入口已排除 DRM 条目，
-                // 加载错误策略与主链 DefaultMediaSourceFactory 默认一致，不传 null
-                sources.add(FfmpegSubtitleSourceKt.createSidecarSource(subtitle, dataSourceFactory, isAssSubtitle(subtitle), null, parsers, new DefaultLoadErrorHandlingPolicy()));
+                sources.add(createSidecarSource(subtitle, dataSourceFactory, parsers));
             }
         }
         MediaSource merged = sources.size() == 1 ? video : new MergingMediaSource(sources.toArray(new MediaSource[0]));
         MediaSource clipped = mediaItem.clippingConfiguration.equals(MediaItem.ClippingConfiguration.UNSET) ? merged
                 : new ClippingMediaSource.Builder(merged).setClippingConfiguration(mediaItem.clippingConfiguration).build();
         return FfmpegSubtitleSourceKt.withPublicMediaItem(clipped, mediaItem);
+    }
+
+    // 外挂字幕源按 NextLib FfmpegMediaSourceFactory 内部组装方式复刻（其 createSidecarSource
+    // 并非公开接口，0.21.0 包里不存在）：Format 沿用字幕配置，官方 SubtitleExtractor 解析。
+    // ASS 别名/无 mime 时归一为 TEXT_SSA，保证解析器找得到；加载错误策略用工厂默认，
+    // 与主链 DefaultMediaSourceFactory 一致。
+    private static MediaSource createSidecarSource(MediaItem.SubtitleConfiguration subtitle, DataSource.Factory dataSourceFactory, DefaultSubtitleParserFactory parsers) {
+        String mimeType = isAssSubtitle(subtitle) ? MimeTypes.TEXT_SSA : subtitle.mimeType;
+        Format format = new Format.Builder().setId(subtitle.id).setSampleMimeType(mimeType)
+                .setLanguage(subtitle.language).setLabel(subtitle.label).setSelectionFlags(subtitle.selectionFlags)
+                .setRoleFlags(subtitle.roleFlags).setSubsampleOffsetUs(0).build();
+        ExtractorsFactory extractors = () -> new Extractor[]{new SubtitleExtractor(parsers.create(format), format)};
+        return new ProgressiveMediaSource.Factory(dataSourceFactory, extractors)
+                .setLoadOnlySelectedTracks(false)
+                .createMediaSource(MediaItem.fromUri(subtitle.uri));
     }
 
     // ASS 判定不只认 text/x-ssa 精确匹配：带参数 mime（text/x-ssa; charset=...）、

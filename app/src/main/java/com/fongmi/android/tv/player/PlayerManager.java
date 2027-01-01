@@ -1494,7 +1494,6 @@ public class PlayerManager implements ParseCallback {
         }
 
         @Override
-        @Override
         public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
             // 暂停期间卡顿看门狗不计时，恢复播放且仍在缓冲时重新布防
             if (playWhenReady && player != null && player.getPlaybackState() == Player.STATE_BUFFERING) armStallCheck();

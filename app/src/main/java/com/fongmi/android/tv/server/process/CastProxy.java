@@ -198,17 +198,17 @@ public class CastProxy implements Process {
             try {
                 upstream = client().newCall(request).execute();
             } catch (IOException e) {
-                return Nano.error(Status.BAD_GATEWAY, "Cast proxy fetch failed");
+                return Nano.error(Status.INTERNAL_ERROR, "Cast proxy fetch failed");
             }
             int code = upstream.code();
             String location = upstream.header("Location");
             if (code >= 300 && code < 400 && location != null && code != 304) {
                 upstream.close();
-                if (hop == MAX_REDIRECTS) return Nano.error(Status.BAD_GATEWAY, "Cast proxy fetch failed");
+                if (hop == MAX_REDIRECTS) return Nano.error(Status.INTERNAL_ERROR, "Cast proxy fetch failed");
                 try {
                     current = URI.create(current).resolve(location.trim()).toString();
                 } catch (IllegalArgumentException e) {
-                    return Nano.error(Status.BAD_GATEWAY, "Cast proxy fetch failed");
+                    return Nano.error(Status.INTERNAL_ERROR, "Cast proxy fetch failed");
                 }
                 // A redirect target is chosen by the origin server, so it
                 // joins the allowlist; sensitive headers are still stripped
@@ -221,10 +221,10 @@ public class CastProxy implements Process {
                 return toResponse(session, token, entry, current, upstream);
             } catch (IOException e) {
                 upstream.close();
-                return Nano.error(Status.BAD_GATEWAY, "Cast proxy fetch failed");
+                return Nano.error(Status.INTERNAL_ERROR, "Cast proxy fetch failed");
             }
         }
-        return Nano.error(Status.BAD_GATEWAY, "Cast proxy fetch failed");
+        return Nano.error(Status.INTERNAL_ERROR, "Cast proxy fetch failed");
     }
 
     private Request buildRequest(IHTTPSession session, Entry entry, String target) {
@@ -298,7 +298,7 @@ public class CastProxy implements Process {
         if (status == null) {
             // Unknown upstream status: do not stream its body under a made-up code.
             upstream.close();
-            return Nano.error(Status.BAD_GATEWAY, "Cast proxy fetch failed");
+            return Nano.error(Status.INTERNAL_ERROR, "Cast proxy fetch failed");
         }
         boolean head = session.getMethod() == Method.HEAD;
         // A 206 slice of a playlist is not a playlist; pass it through.
