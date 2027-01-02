@@ -221,8 +221,8 @@ public class TrackUtil {
         if (track.isSecondary()) return null;
         TrackInfo info = find(tracks, track);
         if (info != null) return createOverride(track, info);
-        if (track.isSelected() || track.getType() != C.TRACK_TYPE_TEXT) return null;
-        for (Tracks.Group group : tracks.getGroups()) if (group.getType() == C.TRACK_TYPE_TEXT) return new TrackSelectionOverride(group.getMediaTrackGroup(), List.of());
+        if (track.isSelected() || (track.getType() != C.TRACK_TYPE_TEXT && track.getType() != C.TRACK_TYPE_VIDEO)) return null;
+        for (Tracks.Group group : tracks.getGroups()) if (group.getType() == track.getType()) return new TrackSelectionOverride(group.getMediaTrackGroup(), List.of());
         return null;
     }
 
