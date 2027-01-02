@@ -176,12 +176,27 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
      */
     private MediaSource createRtspMediaSource(MediaItem mediaItem) {
         MediaItem primary = mediaItem.buildUpon().setSubtitleConfigurations(List.of()).setClippingConfiguration(MediaItem.ClippingConfiguration.UNSET).build();
-        RtspMediaSource.Factory factory = new RtspMediaSource.Factory().setForceUseRtpTcp(RtspTransport.useTcp());
         String userAgent = findUserAgent(ExoUtil.extractHeaders(mediaItem));
-        if (userAgent != null) factory.setUserAgent(userAgent);
-        MediaSource video = factory.createMediaSource(primary);
+        MediaSource video;
+        if (isPltv(mediaItem)) {
+            // 电信 PLTV 的 SDP 是 RTP/MP2T（PT33），官方 RtspMediaSource 不支持该载荷，
+            // 握手后拿不到轨道一直转圈；改自研握手剥 RTP 头、TS 直通 TsExtractor
+            DataSource.Factory tsFactory = new RtspTsDataSource.Factory(RtspTransport.useTcp(), userAgent);
+            video = new ProgressiveMediaSource.Factory(tsFactory, createDefaultExtractorsFactory())
+                    .setLoadOnlySelectedTracks(false).createMediaSource(primary);
+        } else {
+            RtspMediaSource.Factory factory = new RtspMediaSource.Factory().setForceUseRtpTcp(RtspTransport.useTcp());
+            if (userAgent != null) factory.setUserAgent(userAgent);
+            video = factory.createMediaSource(primary);
+        }
         DataSource.Factory dataSourceFactory = createDataSourceFactory(ExoUtil.extractHeaders(mediaItem), ExoUtil.extractAuth(mediaItem));
         return mergeSidecarsAndClip(mediaItem, video, dataSourceFactory, false);
+    }
+
+    private static boolean isPltv(MediaItem mediaItem) {
+        if (mediaItem.localConfiguration == null || mediaItem.localConfiguration.uri == null) return false;
+        String path = mediaItem.localConfiguration.uri.getPath();
+        return path != null && path.toLowerCase(java.util.Locale.ROOT).contains("/pltv/");
     }
 
     @Nullable
