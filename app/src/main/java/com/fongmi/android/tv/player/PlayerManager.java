@@ -542,6 +542,7 @@ public class PlayerManager implements ParseCallback {
 
     public void setEngine(int targetEngine) {
         ijkFallbackActive = exoFallbackActive = false;
+        RtspTransport.reset();
         PlayerSetting.putEngine(targetEngine);
         if (isEmpty() || PlayerEngineFactory.matches(engine, spec)) return;
         restartCurrent();
@@ -955,8 +956,8 @@ public class PlayerManager implements ParseCallback {
             refreshAttempted = true;
             if (callback.onRefresh()) return;
         }
-        // 刷新重解析仍失败：再试引擎兜底（EXO→IJK / IJK→EXO），都不行才报错
-        if (!tryEngineFallback(e)) callback.onError(errorMessageFor(e));
+        // 刷新重解析仍失败：再试引擎兜底（EXO→IJK / IJK→EXO）与 RTSP 切 UDP，都不行才报错
+        if (!tryEngineFallback(e) && !tryRtspUdpFallback(e)) callback.onError(errorMessageFor(e));
     }
 
     private boolean isDecodingError(PlaybackException e) {
@@ -1011,6 +1012,8 @@ public class PlayerManager implements ParseCallback {
             App.post(runnable, Constant.TIMEOUT_PLAY);
             return;
         }
+        // RTSP TCP 起播挂死（无轨道、无报错）先切 UDP 重试一次；已出画后卡死不切（TCP 已证明能通）
+        if (!stallReady && tryRtspUdpFallback(null)) return;
         callback.onError(ResUtil.getString(R.string.error_play_timeout));
         stop();
     }
@@ -1040,6 +1043,36 @@ public class PlayerManager implements ParseCallback {
             return true;
         }
         return false;
+    }
+
+    // RTSP 传输兜底：默认 TCP，引擎兜底也失败（或起播超时挂死）后切 UDP 在当前引擎重试一次，
+    // 覆盖只支持 UDP 的摄像头/老 PLTV 源；每条目只切一次（RtspTransport 状态，新条目重置回 TCP）。
+    // 只认 IO 类错误（传输层失败），解码类错误切传输没用、不拖延报错。e 为 null 表示起播超时。
+    private boolean tryRtspUdpFallback(@Nullable PlaybackException e) {
+        if (spec == null || !RtspTransport.isRtsp(spec.getUrl()) || engine == null || timeshift.isActive()) return false;
+        if (e != null && !isRtspTransportError(e)) return false;
+        if (!RtspTransport.fallbackToUdp()) return false;
+        PlaybackSnapshot snapshot = PlaybackSnapshot.capture(this);
+        boolean live = player.isCurrentMediaItemLive() && player.isCurrentMediaItemDynamic();
+        startCurrent(live ? C.TIME_UNSET : snapshot.positionMs());
+        snapshot.restorePlayerState(this);
+        notifyDanmakuSourceChanged();
+        return true;
+    }
+
+    private boolean isRtspTransportError(PlaybackException e) {
+        return switch (e.errorCode) {
+            case PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                 PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                 PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+                 PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+                 PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
+                 PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+                 PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE -> true;
+            default -> false;
+        };
     }
 
     private void switchEngineFallback(PlayerEngine.Type type) {
@@ -1227,6 +1260,7 @@ public class PlayerManager implements ParseCallback {
         endSpeedPress();
         if (newMedia) {
             parsingFallbackAttempted = exoFallbackAttempted = exoFallbackActive = ijkFallbackActive = false;
+            RtspTransport.reset();
             fallbackTrackRestore.clear();
             clearStallState();
         }
@@ -1518,6 +1552,7 @@ public class PlayerManager implements ParseCallback {
         initTrack = false;
         pendingTrackRestore.clear();
         parsingFallbackAttempted = exoFallbackAttempted = exoFallbackActive = ijkFallbackActive = false;
+        RtspTransport.reset();
         fallbackTrackRestore.clear();
         clearStallState();
         reset();
@@ -1640,7 +1675,7 @@ public class PlayerManager implements ParseCallback {
                 }
                 case FATAL -> {
                     App.removeCallbacks(runnable);
-                    if (!tryEngineFallback(e)) callback.onError(errorMessageFor(e));
+                    if (!tryEngineFallback(e) && !tryRtspUdpFallback(e)) callback.onError(errorMessageFor(e));
                 }
             }
         }

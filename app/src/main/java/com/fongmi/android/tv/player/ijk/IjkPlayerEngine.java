@@ -12,6 +12,7 @@ import androidx.media3.common.TrackSelectionOverride;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.player.DecodeMode;
+import com.fongmi.android.tv.player.RtspTransport;
 import com.fongmi.android.tv.player.effect.PlayerEffect;
 import com.fongmi.android.tv.player.engine.PlayerEngine;
 import com.fongmi.android.tv.player.media.MediaItemFactory;
@@ -232,11 +233,11 @@ public final class IjkPlayerEngine implements PlayerEngine {
         // 解码线程按核数给（旧值写死 2）：硬解被静默回退 avcodec 时软解不至于只有 2 线程硬扛 4K，
         // mediacodec 路径不吃该参数；上限 4 控发热与内存
         appliedDecoderThreads = Math.clamp(Runtime.getRuntime().availableProcessors() - 2, 2, 4);
-        // RTSP 强制 RTP over TCP（与 EXO 的 forceUseRtpTcp 对齐）：FFmpeg 默认 UDP，
-        // NAT/防火墙后收不到 RTP 包就一直缓冲无轨道，电信 PLTV 等源尤其明显。
-        // 非 RTSP 显式写回 udp，避免上一条 RTSP 的选项残留到下一条目
+        // RTSP 默认 RTP over TCP（与 EXO 的 forceUseRtpTcp 共用 RtspTransport 状态）：FFmpeg 默认 UDP，
+        // NAT/防火墙后收不到 RTP 包就一直缓冲无轨道，电信 PLTV 等源尤其明显；
+        // TCP 失败/超时后 PlayerManager 切 UDP 重试。非 RTSP 显式写回 udp，避免选项残留到下一条目
         String scheme = spec == null || spec.getUrl() == null ? null : spec.getUri().getScheme();
-        appliedRtspTcp = "rtsp".equalsIgnoreCase(scheme);
+        appliedRtspTcp = RtspTransport.isRtspScheme(scheme) && RtspTransport.useTcp();
         // 选项与 TVBoxOS 的默认 IJK 预设（软/硬解码组）+ 固定项逐项对齐：
         // 同一 ijk 构建在 TVBox 上靠 BUFFERING_END 正常收尾，选项不一致会让它漏发该事件、界面一直转圈
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", hardware ? 1 : 0);

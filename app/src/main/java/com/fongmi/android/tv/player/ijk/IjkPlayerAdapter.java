@@ -1098,6 +1098,20 @@ public final class IjkPlayerAdapter extends BasePlayer {
         return selectTrack(audio ? defaultAudioTrack : defaultVideoTrack, audio);
     }
 
+    // 关轨：真 deselect 当前轨，只记禁用不 deselect 的话内核照常出画/出声
+    private boolean deselectTrack(boolean audio) {
+        int global = audio ? selectedAudioTrack : selectedVideoTrack;
+        if (global < 0) return false;
+        try {
+            ijk.deselectTrack(global);
+        } catch (Throwable ignored) {
+            return false;
+        }
+        if (audio) selectedAudioTrack = -1;
+        else selectedVideoTrack = -1;
+        return true;
+    }
+
     @NonNull
     @Override
     public Tracks getCurrentTracks() {
@@ -1117,10 +1131,19 @@ public final class IjkPlayerAdapter extends BasePlayer {
         boolean changed = false;
         boolean audioOverridden = false;
         boolean videoOverridden = false;
+        boolean audioDisabled = parameters.disabledTrackTypes.contains(C.TRACK_TYPE_AUDIO);
+        boolean videoDisabled = parameters.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO);
         for (Map.Entry<TrackGroup, TrackSelectionOverride> entry : parameters.overrides.entrySet()) {
             TrackSelectionOverride override = entry.getValue();
-            if (override.trackIndices.isEmpty()) continue; // 空列表=禁用该组，ijk 无对应操作
             TrackGroup group = entry.getKey();
+            if (override.trackIndices.isEmpty()) {
+                // 空 Override=禁用该组：按组首轨判类型，整类型关轨（与 EXO 空 Override+禁用一致）
+                if (group.length == 0) continue;
+                Integer type = trackTypes.get(parseGlobal(group.getFormat(0)));
+                if (type != null && type == C.TRACK_TYPE_AUDIO) audioDisabled = true;
+                else if (type != null && type == C.TRACK_TYPE_VIDEO) videoDisabled = true;
+                continue;
+            }
             int within = override.trackIndices.get(0);
             if (within < 0 || within >= group.length) continue;
             int global = parseGlobal(group.getFormat(within));
@@ -1134,9 +1157,12 @@ public final class IjkPlayerAdapter extends BasePlayer {
                 changed |= selectTrack(global, false);
             }
         }
+        // 禁用且无已选 Override 时真 deselect；已选 Override 优先于禁用标记
+        if (audioDisabled && !audioOverridden) changed |= deselectTrack(true);
+        if (videoDisabled && !videoOverridden) changed |= deselectTrack(false);
         // 无 override 且未被显式禁用时回到内核默认轨，与 EXO 清 override 后回自动选择一致
-        if (!audioOverridden && !parameters.disabledTrackTypes.contains(C.TRACK_TYPE_AUDIO)) changed |= selectDefault(true);
-        if (!videoOverridden && !parameters.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO)) changed |= selectDefault(false);
+        if (!audioOverridden && !audioDisabled) changed |= selectDefault(true);
+        if (!videoOverridden && !videoDisabled) changed |= selectDefault(false);
         if (changed) rebuildTracks();
     }
 

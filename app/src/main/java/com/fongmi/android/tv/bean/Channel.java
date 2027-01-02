@@ -9,6 +9,7 @@ import androidx.annotation.Nullable;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.gson.HeaderAdapter;
+import com.fongmi.android.tv.player.RtspTransport;
 import com.fongmi.android.tv.utils.Formatters;
 import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.ResUtil;
@@ -354,7 +355,7 @@ public class Channel {
     }
 
     public boolean isRtsp() {
-        return getCurrent().startsWith("rtsp");
+        return RtspTransport.isRtsp(getCurrent());
     }
 
     public boolean hasCatchup() {

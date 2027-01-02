@@ -128,6 +128,22 @@ public class TrackUtil {
                 if (track != null) result.add(track);
             }
         }
+        // 整类型禁用（如关视频轨）可能没有对应空 Override：以该类型首轨为锚补一条未选轨，
+        // 否则切引擎/换提取器恢复时禁用丢失、画面自己回来
+        for (int type : player.getTrackSelectionParameters().disabledTrackTypes) {
+            if (result.stream().anyMatch(track -> track.getType() == type && !track.isSelected())) continue;
+            int ordinal = 0;
+            for (Tracks.Group group : tracks.getGroups()) {
+                if (group.getType() != type) continue;
+                if (group.length > 0) {
+                    Track track = createTrack(type, "", group.getTrackFormat(0), ordinal);
+                    track.setSelected(false);
+                    result.add(track);
+                    break;
+                }
+                ordinal += group.length;
+            }
+        }
         return result;
     }
 
@@ -212,7 +228,11 @@ public class TrackUtil {
     public static boolean setTrackSelection(Player player, Track track) {
         TrackSelectionOverride override = findRestorationOverride(player.getCurrentTracks(), track);
         if (override == null) return false;
-        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setOverrideForType(override).build());
+        TrackSelectionParameters.Builder builder = player.getTrackSelectionParameters().buildUpon().setOverrideForType(override);
+        // 关视频/音频轨须整类型禁用：空 Override 只禁一组，DASH 多 adaptation set 的第二组会被自动选中。
+        // 字幕不整类型禁用（会连副轨一起关）；重新选轨时解除禁用，空 Override 保留作恢复锚点。
+        if (track.getType() == C.TRACK_TYPE_VIDEO || track.getType() == C.TRACK_TYPE_AUDIO) builder.setTrackTypeDisabled(track.getType(), !track.isSelected());
+        player.setTrackSelectionParameters(builder.build());
         return true;
     }
 
@@ -221,7 +241,7 @@ public class TrackUtil {
         if (track.isSecondary()) return null;
         TrackInfo info = find(tracks, track);
         if (info != null) return createOverride(track, info);
-        if (track.isSelected() || (track.getType() != C.TRACK_TYPE_TEXT && track.getType() != C.TRACK_TYPE_VIDEO)) return null;
+        if (track.isSelected()) return null;
         for (Tracks.Group group : tracks.getGroups()) if (group.getType() == track.getType()) return new TrackSelectionOverride(group.getMediaTrackGroup(), List.of());
         return null;
     }
@@ -233,6 +253,14 @@ public class TrackUtil {
         Tracks currentTracks = player.getCurrentTracks();
         for (Track track : tracks) putOverride(currentTracks, track, overridesByType, pending);
         overridesByType.values().forEach(builder::setOverrideForType);
+        // 跨集恢复关视频/音频轨同样整类型禁用（多组只禁一组不够）；同类型有已选轨时不禁用，字幕不整类型禁用。
+        // 轨道未到齐的关轨进 pending，retryPendingTrackSelection 走单条版补禁用。
+        for (int type : new int[]{C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO}) {
+            boolean selected = tracks.stream().anyMatch(track -> track.getType() == type && track.isSelected() && !track.isSecondary());
+            boolean disabled = tracks.stream().anyMatch(track -> track.getType() == type && !track.isSelected() && !track.isSecondary()
+                    && overridesByType.containsKey(type));
+            if (disabled && !selected) builder.setTrackTypeDisabled(type, true);
+        }
         player.setTrackSelectionParameters(builder.build());
         return pending;
     }

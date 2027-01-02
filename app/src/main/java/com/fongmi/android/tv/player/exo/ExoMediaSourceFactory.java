@@ -35,6 +35,7 @@ import androidx.media3.extractor.ts.TsExtractor;
 import androidx.media3.extractor.text.DefaultSubtitleParserFactory;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.player.RtspTransport;
 import com.fongmi.android.tv.player.media.ConcatenatingUrl;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.PreloadSetting;
@@ -162,18 +163,20 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
 
     private static boolean isRtsp(MediaItem mediaItem) {
         return mediaItem.localConfiguration != null && mediaItem.localConfiguration.uri != null
-                && "rtsp".equalsIgnoreCase(mediaItem.localConfiguration.uri.getScheme());
+                && RtspTransport.isRtspScheme(mediaItem.localConfiguration.uri.getScheme());
     }
 
     /**
-     * RTSP 强制 RTP over TCP：DefaultMediaSourceFactory 内部创建的 RtspMediaSource 默认先走 UDP，
+     * RTSP 默认强制 RTP over TCP：DefaultMediaSourceFactory 内部创建的 RtspMediaSource 默认先走 UDP，
      * NAT/防火墙后收不到 RTP 包时要等超时才切 TCP，电信 PLTV 等源表现为长时间转圈、无轨道。
-     * 这里直接用官方 RtspMediaSource.Factory 打开 forceUseRtpTcp；外挂字幕与裁剪仍按主链合并，
+     * 这里直接用官方 RtspMediaSource.Factory 按 RtspTransport 状态设 forceUseRtpTcp
+     * （TCP 失败/超时后 PlayerManager 切 UDP 重试，覆盖只支持 UDP 的源；rtsps 同样走这里）；
+     * 外挂字幕与裁剪仍按主链合并（与 Default 工厂的 sidecar 合并方式一致），
      * UA 从频道 headers 里带过去（官方 RTSP 工厂只支持 UA，不支持任意 headers）。
      */
     private MediaSource createRtspMediaSource(MediaItem mediaItem) {
         MediaItem primary = mediaItem.buildUpon().setSubtitleConfigurations(List.of()).setClippingConfiguration(MediaItem.ClippingConfiguration.UNSET).build();
-        RtspMediaSource.Factory factory = new RtspMediaSource.Factory().setForceUseRtpTcp(true);
+        RtspMediaSource.Factory factory = new RtspMediaSource.Factory().setForceUseRtpTcp(RtspTransport.useTcp());
         String userAgent = findUserAgent(ExoUtil.extractHeaders(mediaItem));
         if (userAgent != null) factory.setUserAgent(userAgent);
         MediaSource video = factory.createMediaSource(primary);
