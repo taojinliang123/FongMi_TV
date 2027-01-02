@@ -40,6 +40,7 @@ public final class IjkPlayerEngine implements PlayerEngine {
     private int appliedMaxCachedDurationMs;
     private int appliedMaxBufferSizeBytes;
     private int appliedDecoderThreads;
+    private boolean appliedRtspTcp;
     @Nullable private String cachedDecoderName;
     private long cachedDecoderNameAtMs;
 
@@ -83,6 +84,7 @@ public final class IjkPlayerEngine implements PlayerEngine {
         body.addProperty("requestedMaxBufferSizeBytes", appliedMaxBufferSizeBytes);
         body.addProperty("maxCachedDurationMs", appliedMaxCachedDurationMs);
         body.addProperty("decoderThreads", appliedDecoderThreads);
+        body.addProperty("rtspTransport", appliedRtspTcp ? "tcp" : "udp");
         if (!player.isPrepared() || player.isReleased()) return body;
         try {
             IjkMediaPlayer ijk = player.getIjk();
@@ -230,6 +232,11 @@ public final class IjkPlayerEngine implements PlayerEngine {
         // 解码线程按核数给（旧值写死 2）：硬解被静默回退 avcodec 时软解不至于只有 2 线程硬扛 4K，
         // mediacodec 路径不吃该参数；上限 4 控发热与内存
         appliedDecoderThreads = Math.clamp(Runtime.getRuntime().availableProcessors() - 2, 2, 4);
+        // RTSP 强制 RTP over TCP（与 EXO 的 forceUseRtpTcp 对齐）：FFmpeg 默认 UDP，
+        // NAT/防火墙后收不到 RTP 包就一直缓冲无轨道，电信 PLTV 等源尤其明显。
+        // 非 RTSP 显式写回 udp，避免上一条 RTSP 的选项残留到下一条目
+        String scheme = spec == null || spec.getUrl() == null ? null : spec.getUri().getScheme();
+        appliedRtspTcp = "rtsp".equalsIgnoreCase(scheme);
         // 选项与 TVBoxOS 的默认 IJK 预设（软/硬解码组）+ 固定项逐项对齐：
         // 同一 ijk 构建在 TVBox 上靠 BUFFERING_END 正常收尾，选项不一致会让它漏发该事件、界面一直转圈
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", hardware ? 1 : 0);
@@ -255,6 +262,7 @@ public final class IjkPlayerEngine implements PlayerEngine {
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "dns_cache_timeout", -1);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "safe", 0);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "infbuf", 0);
+        ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "rtsp_transport", appliedRtspTcp ? "tcp" : "udp");
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "protocol_whitelist", "ijkio,ffio,async,cache,crypto,file,dash,http,https,ijkhttphook,ijkinject,ijklivehook,ijklongurl,ijksegment,ijktcphook,pipe,rtp,tcp,tls,udp,ijkurlhook,data");
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_loop_filter", 48);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "threads", String.valueOf(appliedDecoderThreads));
@@ -275,6 +283,7 @@ public final class IjkPlayerEngine implements PlayerEngine {
         appliedMaxCachedDurationMs = 0;
         appliedMaxBufferSizeBytes = 0;
         appliedDecoderThreads = 0;
+        appliedRtspTcp = false;
         cachedDecoderName = null;
         cachedDecoderNameAtMs = 0;
     }

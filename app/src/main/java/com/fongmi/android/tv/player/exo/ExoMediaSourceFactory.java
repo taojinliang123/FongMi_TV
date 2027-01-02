@@ -17,6 +17,7 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
 import androidx.media3.datasource.cache.SimpleCache;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider;
+import androidx.media3.exoplayer.rtsp.RtspMediaSource;
 import androidx.media3.exoplayer.source.ClippingMediaSource;
 import androidx.media3.exoplayer.source.ConcatenatingMediaSource2;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -149,10 +150,44 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
     public MediaSource createMediaSource(@NonNull MediaItem mediaItem) {
         List<ConcatenatingUrl.Segment> segments = ConcatenatingUrl.parse(mediaItem.localConfiguration.uri.toString());
         MediaSource.Factory factory = createMediaSourceFactory(mediaItem);
-        if (segments.isEmpty()) return factory.createMediaSource(mediaItem);
+        if (segments.isEmpty()) return createMediaSource(mediaItem, factory);
         ConcatenatingMediaSource2.Builder builder = new ConcatenatingMediaSource2.Builder().setMediaItem(mediaItem);
-        for (ConcatenatingUrl.Segment segment : segments) builder.add(factory.createMediaSource(mediaItem.buildUpon().setUri(UriUtil.uri(segment.url())).build()), segment.durationMs());
+        for (ConcatenatingUrl.Segment segment : segments) builder.add(createMediaSource(mediaItem.buildUpon().setUri(UriUtil.uri(segment.url())).build(), factory), segment.durationMs());
         return builder.build();
+    }
+
+    private MediaSource createMediaSource(MediaItem mediaItem, MediaSource.Factory factory) {
+        return isRtsp(mediaItem) ? createRtspMediaSource(mediaItem) : factory.createMediaSource(mediaItem);
+    }
+
+    private static boolean isRtsp(MediaItem mediaItem) {
+        return mediaItem.localConfiguration != null && mediaItem.localConfiguration.uri != null
+                && "rtsp".equalsIgnoreCase(mediaItem.localConfiguration.uri.getScheme());
+    }
+
+    /**
+     * RTSP 强制 RTP over TCP：DefaultMediaSourceFactory 内部创建的 RtspMediaSource 默认先走 UDP，
+     * NAT/防火墙后收不到 RTP 包时要等超时才切 TCP，电信 PLTV 等源表现为长时间转圈、无轨道。
+     * 这里直接用官方 RtspMediaSource.Factory 打开 forceUseRtpTcp；外挂字幕与裁剪仍按主链合并，
+     * UA 从频道 headers 里带过去（官方 RTSP 工厂只支持 UA，不支持任意 headers）。
+     */
+    private MediaSource createRtspMediaSource(MediaItem mediaItem) {
+        MediaItem primary = mediaItem.buildUpon().setSubtitleConfigurations(List.of()).setClippingConfiguration(MediaItem.ClippingConfiguration.UNSET).build();
+        RtspMediaSource.Factory factory = new RtspMediaSource.Factory().setForceUseRtpTcp(true);
+        String userAgent = findUserAgent(ExoUtil.extractHeaders(mediaItem));
+        if (userAgent != null) factory.setUserAgent(userAgent);
+        MediaSource video = factory.createMediaSource(primary);
+        DataSource.Factory dataSourceFactory = createDataSourceFactory(ExoUtil.extractHeaders(mediaItem), ExoUtil.extractAuth(mediaItem));
+        return mergeSidecarsAndClip(mediaItem, video, dataSourceFactory, false);
+    }
+
+    @Nullable
+    private static String findUserAgent(Map<String, String> headers) {
+        if (headers == null) return null;
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if ("User-Agent".equalsIgnoreCase(entry.getKey()) && entry.getValue() != null && !entry.getValue().isEmpty()) return entry.getValue();
+        }
+        return null;
     }
 
     /**
@@ -214,8 +249,15 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
             return new FfmpegProgressiveMediaExtractor(source, SubtitleRenderingMode.FFMPEG);
         };
         MediaSource video = new ProgressiveMediaSource.Factory(factory, extractorFactory).setLoadOnlySelectedTracks(false).createMediaSource(primary);
+        return mergeSidecarsAndClip(mediaItem, video, dataSourceFactory, true);
+    }
+
+    // 主源已剥掉外挂字幕与裁剪配置时，在外层补回：字幕逐个建 sidecar 合并，裁剪套 ClippingMediaSource。
+    // preservePublicMediaItem 为真时恒用原 MediaItem 对外（FFmpeg 兜底既有行为）；
+    // 为假时无字幕无裁剪直接返回主源，避免给 RTSP 等主链源多套一层转发包装。
+    private static MediaSource mergeSidecarsAndClip(MediaItem mediaItem, MediaSource primarySource, DataSource.Factory dataSourceFactory, boolean preservePublicMediaItem) {
         List<MediaSource> sources = new ArrayList<>();
-        sources.add(video);
+        sources.add(primarySource);
         DefaultSubtitleParserFactory parsers = new DefaultSubtitleParserFactory();
         if (mediaItem.localConfiguration != null) {
             for (MediaItem.SubtitleConfiguration subtitle : mediaItem.localConfiguration.subtitleConfigurations) {
@@ -223,10 +265,11 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
                 if (sidecar != null) sources.add(sidecar);
             }
         }
-        MediaSource merged = sources.size() == 1 ? video : new MergingMediaSource(sources.toArray(new MediaSource[0]));
-        MediaSource clipped = mediaItem.clippingConfiguration.equals(MediaItem.ClippingConfiguration.UNSET) ? merged
-                : new ClippingMediaSource.Builder(merged).setClippingConfiguration(mediaItem.clippingConfiguration).build();
-        return FfmpegSubtitleSourceKt.withPublicMediaItem(clipped, mediaItem);
+        boolean clipped = !mediaItem.clippingConfiguration.equals(MediaItem.ClippingConfiguration.UNSET);
+        if (!preservePublicMediaItem && sources.size() == 1 && !clipped) return primarySource;
+        MediaSource merged = sources.size() == 1 ? primarySource : new MergingMediaSource(sources.toArray(new MediaSource[0]));
+        MediaSource result = clipped ? new ClippingMediaSource.Builder(merged).setClippingConfiguration(mediaItem.clippingConfiguration).build() : merged;
+        return FfmpegSubtitleSourceKt.withPublicMediaItem(result, mediaItem);
     }
 
     // 外挂字幕源按 NextLib FfmpegMediaSourceFactory 内部组装方式复刻（其 createSidecarSource
