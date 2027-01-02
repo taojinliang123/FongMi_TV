@@ -17,6 +17,7 @@ import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
+import androidx.media3.exoplayer.ExoPlaybackException;
 import androidx.media3.ui.PlayerView;
 
 import com.fongmi.android.tv.App;
@@ -543,6 +544,7 @@ public class PlayerManager implements ParseCallback {
     public void setEngine(int targetEngine) {
         ijkFallbackActive = exoFallbackActive = false;
         RtspTransport.reset();
+        ExoAudioFallback.reset();
         PlayerSetting.putEngine(targetEngine);
         if (isEmpty() || PlayerEngineFactory.matches(engine, spec)) return;
         restartCurrent();
@@ -1045,6 +1047,43 @@ public class PlayerManager implements ParseCallback {
         return false;
     }
 
+    // EXO 音频 FFmpeg 兜底：音频解码初始化/解码失败（典型为播放列表声明 AAC、
+    // 实际 MP2，选轨绑了 MediaCodec 后初始化失败）时，先在 EXO 内切 FFmpeg 音频
+    // 渲染器重建重试一次（ExoAudioFallback 状态，新条目重置），仍失败再走引擎兜底切 IJK。
+    // DRM 音频 FFmpeg 解不了、时移重建无意义，均不切
+    private boolean tryExoAudioFallback(PlaybackException e) {
+        if (spec == null || spec.getUrl() == null || engine == null || timeshift.isActive()) return false;
+        if (engine.getType() != PlayerEngine.Type.EXO || spec.getDrm() != null) return false;
+        if (!isAudioDecodingError(e)) return false;
+        if (!ExoAudioFallback.fallbackToFfmpeg()) return false;
+        Log.e("TV-Playback", "exoAudioFallback to ffmpeg code=" + e.getErrorCodeName());
+        PlaybackSnapshot snapshot = PlaybackSnapshot.capture(this);
+        boolean live = player.isCurrentMediaItemLive() && player.isCurrentMediaItemDynamic();
+        // 直接换新 EXO 引擎（新渲染器集只留 FFmpeg 音频）；不走 ensureEngine，
+        // 它在 exoFallbackActive（IJK 兜底切来的 EXO）时会跳过重建、重试仍绑旧渲染器
+        replaceEngine(PlayerEngineFactory.create(PlayerEngine.Type.EXO, listener));
+        startCurrent(live ? C.TIME_UNSET : snapshot.positionMs());
+        snapshot.restorePlayerState(this);
+        notifyDanmakuSourceChanged();
+        return true;
+    }
+
+    private boolean isAudioDecodingError(PlaybackException e) {
+        boolean audio = e instanceof ExoPlaybackException exo
+                && exo.rendererFormat != null
+                && exo.rendererFormat.sampleMimeType != null
+                && exo.rendererFormat.sampleMimeType.startsWith("audio/");
+        if (!audio) return false;
+        return switch (e.errorCode) {
+            case PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                 PlaybackException.ERROR_CODE_DECODING_FAILED,
+                 PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                 PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+                 PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED -> true;
+            default -> false;
+        };
+    }
+
     // RTSP 传输兜底：默认 TCP，引擎兜底也失败（或起播超时挂死）后切 UDP 在当前引擎重试一次，
     // 覆盖只支持 UDP 的摄像头/老 PLTV 源；每条目只切一次（RtspTransport 状态，新条目重置回 TCP）。
     // 只认 IO 类错误（传输层失败），解码类错误切传输没用、不拖延报错。e 为 null 表示起播超时。
@@ -1261,6 +1300,7 @@ public class PlayerManager implements ParseCallback {
         if (newMedia) {
             parsingFallbackAttempted = exoFallbackAttempted = exoFallbackActive = ijkFallbackActive = false;
             RtspTransport.reset();
+            ExoAudioFallback.reset();
             fallbackTrackRestore.clear();
             clearStallState();
         }
@@ -1553,6 +1593,7 @@ public class PlayerManager implements ParseCallback {
         pendingTrackRestore.clear();
         parsingFallbackAttempted = exoFallbackAttempted = exoFallbackActive = ijkFallbackActive = false;
         RtspTransport.reset();
+        ExoAudioFallback.reset();
         fallbackTrackRestore.clear();
         clearStallState();
         reset();
@@ -1675,7 +1716,7 @@ public class PlayerManager implements ParseCallback {
                 }
                 case FATAL -> {
                     App.removeCallbacks(runnable);
-                    if (!tryEngineFallback(e) && !tryRtspUdpFallback(e)) callback.onError(errorMessageFor(e));
+                    if (!tryExoAudioFallback(e) && !tryEngineFallback(e) && !tryRtspUdpFallback(e)) callback.onError(errorMessageFor(e));
                 }
             }
         }

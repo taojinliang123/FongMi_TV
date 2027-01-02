@@ -14,6 +14,7 @@ import androidx.media3.common.Timeline;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
 import androidx.media3.exoplayer.DecoderReuseEvaluation;
+import androidx.media3.exoplayer.ExoPlaybackException;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.PlayerMessage;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
@@ -759,6 +760,9 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
             chain.append(cause.getClass().getSimpleName()).append(": ").append(cause.getMessage());
         }
         Log.e("TV-Playback", "decoderInitFailed retried=" + decoderInitRetried + " position=" + player.getCurrentPosition() + " causes=" + chain);
+        // 音频渲染器初始化失败多为声明与实际编码不一致（如声明 AAC 实际 MP2）：
+        // 同渲染器延迟重试必然再失败，直接交管理层切 FFmpeg 音频渲染器重建重试
+        if (e.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED && isAudioRendererError(e)) return ErrorAction.FATAL;
         if (decoderInitRetried) return ErrorAction.FATAL;
         decoderInitRetried = true;
         long position = player.getCurrentPosition();
@@ -769,6 +773,13 @@ public class ExoPlayerEngine implements PlayerEngine, AnalyticsListener {
             player.setPlayWhenReady(playWhenReady);
         });
         return ErrorAction.RECOVERED;
+    }
+
+    static boolean isAudioRendererError(PlaybackException e) {
+        return e instanceof ExoPlaybackException exo
+                && exo.rendererFormat != null
+                && exo.rendererFormat.sampleMimeType != null
+                && exo.rendererFormat.sampleMimeType.startsWith("audio/");
     }
 
     private ErrorAction retryWithFfmpegExtractor() {

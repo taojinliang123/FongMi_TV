@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.trackselection.TrackSelector;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.bean.Track;
 import com.fongmi.android.tv.player.DecodeMode;
+import com.fongmi.android.tv.player.ExoAudioFallback;
 import com.fongmi.android.tv.player.track.TrackUtil;
 import com.fongmi.android.tv.setting.DolbyVisionPolicy;
 import com.fongmi.android.tv.setting.OutputSetting;
@@ -54,6 +55,7 @@ final class ExoPlayerSession {
     private final DecodeMode appliedAudioMode;
     private final DecodeMode appliedVideoMode;
     private final int appliedBuffer;
+    private final boolean appliedForceFfmpegAudio;
 
     @Nullable
     private PreloadRequest preloadRequest;
@@ -65,6 +67,7 @@ final class ExoPlayerSession {
         this.appliedAudioMode = PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_EXO, C.TRACK_TYPE_AUDIO);
         this.appliedVideoMode = PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_EXO, C.TRACK_TYPE_VIDEO);
         this.appliedBuffer = PlayerSetting.getBuffer();
+        this.appliedForceFfmpegAudio = ExoAudioFallback.forceFfmpeg();
         DefaultPreloadManager.Builder builder = createPreloadManagerBuilder(audioProcessor);
         this.preloadManager = builder.build();
         this.preloadManager.addListener(new PreloadListener());
@@ -85,7 +88,8 @@ final class ExoPlayerSession {
                 || dolbyVisionPolicy != OutputSetting.getDolbyVisionPolicy()
                 || effective(appliedAudioMode) != effective(PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_EXO, C.TRACK_TYPE_AUDIO))
                 || effective(appliedVideoMode) != effective(PlayerSetting.getDecoderMode(PlayerSetting.ENGINE_EXO, C.TRACK_TYPE_VIDEO))
-                || appliedBuffer != PlayerSetting.getBuffer();
+                || appliedBuffer != PlayerSetting.getBuffer()
+                || appliedForceFfmpegAudio != ExoAudioFallback.forceFfmpeg();
     }
 
     void setDolbyVisionOutputPolicy(@DolbyVisionPolicy.Mode int policy) {

@@ -15,6 +15,7 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.LoadControl;
 import androidx.media3.exoplayer.Renderer;
 import androidx.media3.exoplayer.audio.AudioRendererEventListener;
+import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer;
 import androidx.media3.exoplayer.analytics.PlayerId;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
@@ -27,6 +28,7 @@ import androidx.media3.exoplayer.video.VideoRendererEventListener;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.player.DecodeMode;
+import com.fongmi.android.tv.player.ExoAudioFallback;
 import com.fongmi.android.tv.player.track.LangUtil;
 import com.fongmi.android.tv.setting.OutputSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
@@ -161,6 +163,10 @@ public final class ExoUtil {
         @Override
         protected void buildAudioRenderers(Context context, int extensionRendererMode, MediaCodecSelector mediaCodecSelector, boolean enableDecoderFallback, AudioSink audioSink, Handler eventHandler, AudioRendererEventListener eventListener, ArrayList<Renderer> out) {
             super.buildAudioRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out);
+            // 音频兜底重试（声明与实际编码不一致、MediaCodec 初始化失败后重建）：
+            // 只留 FFmpeg 音频渲染器，选轨无从再选回 MediaCodec；仅本条目，
+            // 直通随之失效（该条目本来就播不了），下一条目重置恢复正常链
+            if (ExoAudioFallback.forceFfmpeg()) out.removeIf(renderer -> renderer instanceof MediaCodecAudioRenderer);
         }
 
         @Override
